@@ -644,7 +644,10 @@
     <string name="folder_delete_all_events">حذف الأحداث</string>
     <string name="folder_name_hint">اسم المجلد</string>
     <string name="folder_collapse_all">طي الكل</string>
-    <string name="folder_reorder_disabled_hint">اطوِ جميع المجلدات لإعادة الترتيب</string>
+    <string name="folder_move_event">نقل إلى مجلد</string>
+    <string name="folder_move_up">نقل المجلد لأعلى</string>
+    <string name="folder_move_down">نقل المجلد لأسفل</string>
+    <string name="folder_expand_all">توسيع الكل</string>
     <string name="generic_cancel">إلغاء</string>
     <string name="generic_create">إنشاء</string>
     <string name="action_combine_with_new_swipe">دمج مع حركة سحب جديدة</string>

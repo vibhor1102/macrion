@@ -32,7 +32,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,36 +152,23 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
                 reorder.move(from.key, to.key)
             }
-            val detector = remember {
-                screenEventDragDetector(current = { reorder }) {
+            fun detectorFor(folder: ScenarioListItem.FolderHeader? = null) =
+                screenEventDragDetector(
+                    current = { reorder },
+                    folder = folder?.name,
+                    keepHandleVisible = { rows ->
+                        if (folder != null) {
+                            val handle = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == folder.key }
+                            val index = rows.indexOfFirst { it.key == folder.key }
+                            if (handle != null && index >= 0) lazyListState.requestScrollToItem(index, -handle.offset)
+                        }
+                    },
+                ) {
                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 }
-            }
-
-            val allFolderNames = remember(sourceItems, folders) {
-                ((sourceItems ?: emptyList()).mapNotNull { it.folder } + folders.map { it.name }).distinct()
-            }
-            val allFoldersCollapsed = remember(allFolderNames, collapsedFolders) {
-                allFolderNames.isNotEmpty() && allFolderNames.none { it !in collapsedFolders }
-            }
-
-            val snackbarHostState = remember { SnackbarHostState() }
-            val coroutineScope = rememberCoroutineScope()
-
-            val onDisabledFolderDragClick: () -> Unit = remember(allFolderNames) {
-                {
-                    coroutineScope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val result = snackbarHostState.showSnackbar(
-                            message = context.getString(R.string.folder_reorder_disabled_hint),
-                            actionLabel = context.getString(R.string.folder_collapse_all),
-                            duration = SnackbarDuration.Short,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.setCollapsedFolders(allFolderNames.toSet())
-                        }
-                    }
-                }
+            val detector = remember { detectorFor() }
+            val allFolderNames = remember(itemsToDisplay) {
+                itemsToDisplay.filterIsInstance<ScenarioListItem.FolderHeader>().map { it.name }
             }
 
             DisposableEffect(Unit) {
@@ -199,107 +185,110 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 }
             }
 
-            Box(Modifier.fillMaxSize()) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                    when {
-                        sourceItems == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        sourceItems.isEmpty() && folders.isEmpty() -> EmptyState(R.string.message_empty_screen_event_title, R.string.message_empty_screen_event_desc)
-                        else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            state = lazyListState,
-                        ) {
-                            itemsIndexed(
-                                items = itemsToDisplay,
-                                key = { _, item -> item.key },
-                                contentType = { _, item ->
-                                    when (item) {
-                                        is ScenarioListItem.FolderHeader -> "folder_header_item"
-                                        is ScenarioListItem.FolderEndBoundary -> "folder_end_item"
-                                        is ScenarioListItem.EventItem -> "image_event_item"
-                                    }
-                                },
-                            ) { index, listItem ->
-                                when (listItem) {
-                                    is ScenarioListItem.FolderHeader -> {
-                                        val canDragFolder = !listItem.isExpanded && allFoldersCollapsed
-                                        ReorderableItem(
-                                            state = reorderableState,
-                                            key = listItem.key,
-                                            enabled = canDragFolder,
-                                        ) { isBeingDragged ->
-                                            val folderInteractionSource = remember { MutableInteractionSource() }
-                                            val reorderHandleModifier = if (canDragFolder) {
-                                                Modifier
-                                                    .draggableHandle(
-                                                        dragGestureDetector = detector,
-                                                        interactionSource = folderInteractionSource,
-                                                    )
-                                                    .clearAndSetSemantics { }
-                                            } else Modifier
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                when {
+                    sourceItems == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    sourceItems.isEmpty() && folders.isEmpty() -> EmptyState(R.string.message_empty_screen_event_title, R.string.message_empty_screen_event_desc)
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = lazyListState,
+                        // Let the last folder menu and event destination button clear Add and Copy.
+                        contentPadding = PaddingValues(bottom = 144.dp),
+                    ) {
+                        itemsIndexed(
+                            items = itemsToDisplay,
+                            key = { _, item -> item.key },
+                            contentType = { _, item ->
+                                when (item) {
+                                    is ScenarioListItem.FolderHeader -> "folder_header_item"
+                                    is ScenarioListItem.FolderEndBoundary -> "folder_end_item"
+                                    is ScenarioListItem.EventItem -> "image_event_item"
+                                }
+                            },
+                        ) { index, listItem ->
+                            when (listItem) {
+                                is ScenarioListItem.FolderHeader -> {
+                                    val folderDetector = remember(listItem.name) { detectorFor(listItem) }
+                                    val next = ScenarioFolderReorderHelper.folderEnd(itemsToDisplay, index) + 1
+                                    ReorderableItem(
+                                        state = reorderableState,
+                                        key = listItem.key,
+                                    ) { isBeingDragged ->
+                                        val folderInteractionSource = remember { MutableInteractionSource() }
+                                        val reorderHandleModifier = Modifier
+                                            .draggableHandle(
+                                                dragGestureDetector = folderDetector,
+                                                interactionSource = folderInteractionSource,
+                                            )
+                                            .clearAndSetSemantics { }
 
-                                            Column {
-                                                FolderHeaderRow(
-                                                    name = listItem.name,
-                                                    isExpanded = listItem.isExpanded,
-                                                    showReorderHandle = canDragFolder,
-                                                    onDisabledHandleClick = if (!canDragFolder) onDisabledFolderDragClick else null,
-                                                    onToggleExpand = {
-                                                        viewModel.setCollapsedFolders(if (listItem.isExpanded) {
-                                                            collapsedFolders + listItem.name
-                                                        } else {
-                                                            collapsedFolders - listItem.name
-                                                        })
-                                                    },
-                                                    onRenameClick = { folderDialog = FolderDialog.Rename(listItem.name) },
-                                                    onDeleteClick = { folderDialog = FolderDialog.Delete(listItem.name) },
-                                                    onAddEventClick = {
-                                                        showEventConfigDialog(
-                                                            viewModel.createNewEventInFolder(context, listItem.name)
-                                                        )
-                                                    },
-                                                    reorderHandleModifier = reorderHandleModifier,
-                                                    handleInteractionSource = folderInteractionSource,
-                                                    isBeingDragged = isBeingDragged,
+                                        Column {
+                                            FolderHeaderRow(
+                                                name = listItem.name,
+                                                isExpanded = listItem.isExpanded,
+                                                onCollapseAll = { viewModel.setCollapsedFolders(allFolderNames.toSet()) },
+                                                onExpandAll = { viewModel.setCollapsedFolders(emptySet()) },
+                                                onMoveUp = if (index > 0) {
+                                                    { reorder.moveOnce(index, index - 1) }
+                                                } else null,
+                                                onMoveDown = if (next < itemsToDisplay.size) {
+                                                    { reorder.moveOnce(index, next) }
+                                                } else null,
+                                                onToggleExpand = {
+                                                    viewModel.setCollapsedFolders(if (listItem.isExpanded) {
+                                                        collapsedFolders + listItem.name
+                                                    } else {
+                                                        collapsedFolders - listItem.name
+                                                    })
+                                                },
+                                                onRenameClick = { folderDialog = FolderDialog.Rename(listItem.name) },
+                                                onDeleteClick = { folderDialog = FolderDialog.Delete(listItem.name) },
+                                                onAddEventClick = {
+                                                    showEventConfigDialog(
+                                                        viewModel.createNewEventInFolder(context, listItem.name)
+                                                    )
+                                                },
+                                                reorderHandleModifier = reorderHandleModifier,
+                                                handleInteractionSource = folderInteractionSource,
+                                                isBeingDragged = isBeingDragged,
+                                            )
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
+                                    }
+                                }
+                                is ScenarioListItem.FolderEndBoundary -> {
+                                    ReorderableItem(
+                                        state = reorderableState,
+                                        key = listItem.key,
+                                    ) { _ ->
+                                        FolderEndBoundaryRow(folderName = listItem.folderName)
+                                    }
+                                }
+                                is ScenarioListItem.EventItem -> {
+                                    ImageEventListItem(
+                                        item = listItem.item,
+                                        index = index,
+                                        isLastIndex = index == itemsToDisplay.lastIndex,
+                                        touchExplorationEnabled = touchExplorationEnabled,
+                                        reorderableState = reorderableState,
+                                        currentFolderContext = listItem.folderName,
+                                        onMoveToFolder = if (allFolderNames.isEmpty()) null else {
+                                            {
+                                                folderDialog = FolderDialog.Move(
+                                                    listItem.item.event.id, listItem.item.name, listItem.folderName,
                                                 )
-                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             }
-                                        }
-                                    }
-                                    is ScenarioListItem.FolderEndBoundary -> {
-                                        ReorderableItem(
-                                            state = reorderableState,
-                                            key = listItem.key,
-                                        ) { _ ->
-                                            FolderEndBoundaryRow(folderName = listItem.folderName)
-                                        }
-                                    }
-                                    is ScenarioListItem.EventItem -> {
-                                        ImageEventListItem(
-                                            item = listItem.item,
-                                            index = index,
-                                            isLastIndex = index == itemsToDisplay.lastIndex,
-                                            touchExplorationEnabled = touchExplorationEnabled,
-                                            reorderableState = reorderableState,
-                                            currentFolderContext = ScenarioFolderReorderHelper.getEffectiveFolderAt(itemsToDisplay, index),
-                                            isInFolder = listItem.folderName != null,
-                                            onEventClick = remember(listItem.item.event) { { onEventItemClicked(listItem.item.event) } },
-                                            dragGestureDetector = detector,
-                                            onMoveEvent = reorder::moveOnce,
-                                            context = context,
-                                        )
-                                    }
+                                        },
+                                        onEventClick = remember(listItem.item.event) { { onEventItemClicked(listItem.item.event) } },
+                                        dragGestureDetector = detector,
+                                        onMoveEvent = reorder::moveOnce,
+                                        context = context,
+                                    )
                                 }
                             }
                         }
                     }
                 }
-
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 88.dp, bottom = 12.dp),
-                )
             }
 
             folderDialog?.let { dialog ->
@@ -313,6 +302,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                             existingNames = allFolderNames,
                             onDismiss = { folderDialog = null },
                             onCreate = viewModel::createFolder,
+                            onMove = { id, folder -> viewModel.moveToFolder(id, folder) },
                             onRename = { oldName, newName ->
                                 viewModel.renameFolder(oldName, newName)
                                 if (oldName in collapsedFolders) {
@@ -338,10 +328,10 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         touchExplorationEnabled: Boolean,
         reorderableState: sh.calvin.reorderable.ReorderableLazyListState,
         currentFolderContext: String?,
-        isInFolder: Boolean = false,
         onEventClick: () -> Unit,
         dragGestureDetector: DragGestureDetector,
         onMoveEvent: (Int, Int) -> Boolean,
+        onMoveToFolder: (() -> Unit)?,
         context: Context,
     ) {
         val anchorType = when (index) {
@@ -399,7 +389,8 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     reorderHandleModifier = reorderHandleModifier,
                     handleInteractionSource = handleInteractionSource,
                     accessibilityActions = accessibilityActions,
-                    isInFolder = isInFolder,
+                    isInFolder = currentFolderContext != null,
+                    onMoveToFolder = onMoveToFolder,
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }

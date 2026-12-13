@@ -614,7 +614,10 @@
     <string name="folder_delete_all_events">Excluir eventos</string>
     <string name="folder_name_hint">Nome da pasta</string>
     <string name="folder_collapse_all">Recolher tudo</string>
-    <string name="folder_reorder_disabled_hint">Recolha todas as pastas para reordenar</string>
+    <string name="folder_move_event">Mover para pasta</string>
+    <string name="folder_move_up">Mover pasta para cima</string>
+    <string name="folder_move_down">Mover pasta para baixo</string>
+    <string name="folder_expand_all">Expandir tudo</string>
     <string name="generic_cancel">Cancelar</string>
     <string name="generic_create">Criar</string>
     <string name="action_combine_with_new_swipe">Combinar com novo deslize</string>

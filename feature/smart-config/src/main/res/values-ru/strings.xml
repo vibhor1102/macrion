@@ -530,7 +530,10 @@
     <string name="folder_delete_all_events">Удалить события</string>
     <string name="folder_name_hint">Название папки</string>
     <string name="folder_collapse_all">Свернуть все папки</string>
-    <string name="folder_reorder_disabled_hint">Чтобы изменить порядок, сверните все папки</string>
+    <string name="folder_move_event">Переместить в папку</string>
+    <string name="folder_move_up">Переместить папку вверх</string>
+    <string name="folder_move_down">Переместить папку вниз</string>
+    <string name="folder_expand_all">Развернуть все</string>
     <string name="generic_cancel">Отмена</string>
     <string name="generic_create">Создать</string>
     <string name="action_combine_with_new_swipe">Объединить с новым смахиванием</string>

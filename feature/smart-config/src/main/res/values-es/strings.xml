@@ -567,7 +567,10 @@
     <string name="folder_delete_all_events">Eliminar eventos</string>
     <string name="folder_name_hint">Nombre de la carpeta</string>
     <string name="folder_collapse_all">Contraer todo</string>
-    <string name="folder_reorder_disabled_hint">Contrae todas las carpetas para reordenarlas</string>
+    <string name="folder_move_event">Mover a carpeta</string>
+    <string name="folder_move_up">Subir carpeta</string>
+    <string name="folder_move_down">Bajar carpeta</string>
+    <string name="folder_expand_all">Expandir todo</string>
     <string name="generic_cancel">Cancelar</string>
     <string name="generic_create">Crear</string>
     <string name="action_combine_with_new_swipe">Combinar con un nuevo deslizamiento</string>

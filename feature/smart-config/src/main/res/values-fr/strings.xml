@@ -597,7 +597,10 @@
     <string name="folder_delete_all_events">Supprimer les événements</string>
     <string name="folder_name_hint">Nom du dossier</string>
     <string name="folder_collapse_all">Tout réduire</string>
-    <string name="folder_reorder_disabled_hint">Réduisez tous les dossiers pour les réorganiser</string>
+    <string name="folder_move_event">Déplacer vers un dossier</string>
+    <string name="folder_move_up">Monter le dossier</string>
+    <string name="folder_move_down">Descendre le dossier</string>
+    <string name="folder_expand_all">Tout développer</string>
     <string name="generic_cancel">Annuler</string>
     <string name="generic_create">Créer</string>
     <string name="action_combine_with_new_swipe">Combiner avec un nouveau geste glissé</string>

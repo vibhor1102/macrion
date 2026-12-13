@@ -574,7 +574,10 @@
     <string name="folder_delete_all_events">刪除事件</string>
     <string name="folder_name_hint">資料夾名稱</string>
     <string name="folder_collapse_all">全部收合</string>
-    <string name="folder_reorder_disabled_hint">請先收合所有資料夾再排序</string>
+    <string name="folder_move_event">移動到資料夾</string>
+    <string name="folder_move_up">上移資料夾</string>
+    <string name="folder_move_down">下移資料夾</string>
+    <string name="folder_expand_all">全部展開</string>
     <string name="generic_cancel">取消</string>
     <string name="generic_create">建立</string>
     <string name="action_combine_with_new_swipe">與新的滑動合併</string>

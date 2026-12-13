@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevents
 
 import android.content.Context
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
@@ -94,13 +95,22 @@ class ImageEventListViewModel @Inject constructor(
 
     /** Store events and header positions in the scenario draft. Save persists both together. */
     fun updateLayout(original: List<ScenarioListItem>, moved: List<ScenarioListItem>): Boolean {
-        val scenario = editionRepository.editionState.getScenario() ?: return false
         val collapsed = _collapsedFolders.value ?: return false
+        return editLayout { events, folders ->
+            ScenarioFolderReorderHelper.applyLayout(original, moved, events, folders, collapsed)
+        }
+    }
+
+    fun moveToFolder(eventId: Identifier, destination: String?) = editLayout { events, folders ->
+        ScenarioFolderReorderHelper.moveToFolder(events, folders, eventId, destination)
+    }
+
+    private fun editLayout(
+        edit: (List<UiImageEvent>, List<ScenarioFolder>) -> ReorderedScenarioLayout?,
+    ): Boolean {
+        val scenario = editionRepository.editionState.getScenario() ?: return false
         val currentEvents = editionRepository.getScreenEvents()
-        val layout = ScenarioFolderReorderHelper.applyLayout(
-            original, moved, currentEvents.map { it.toUiImageEvent(inError = !it.isComplete()) },
-            scenario.folders, collapsed,
-        ) ?: return false
+        val layout = edit(currentEvents.map { it.toUiImageEvent(!it.isComplete()) }, scenario.folders) ?: return false
         if (layout.events == currentEvents && layout.folders == scenario.folders) return false
 
         editionRepository.updateImageEventsOrder(layout.events)

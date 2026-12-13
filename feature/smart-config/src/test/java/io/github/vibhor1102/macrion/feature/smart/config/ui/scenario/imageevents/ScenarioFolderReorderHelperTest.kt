@@ -276,7 +276,7 @@ class ScenarioFolderReorderHelperTest {
 
         // Reconstruct events: Event 3 is first, followed by ALL events of F1 together!
         val reconstructed = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
-            visible, moved, events, emptyList(), emptySet(),
+            visible, moved, events, emptyList(), setOf("F1"),
         )).events
         assertEquals(3, reconstructed.size)
         assertEquals("Event 3", reconstructed[0].name)
@@ -371,8 +371,7 @@ class ScenarioFolderReorderHelperTest {
         repeat(100) {
             var visible = ScenarioFolderReorderHelper.buildVisibleItems(events, folders, collapsed)
             val original = visible
-            val allCollapsed = visible.none { it is ScenarioListItem.FolderHeader && it.isExpanded }
-            val movable = visible.filter { it is ScenarioListItem.EventItem || (it is ScenarioListItem.FolderHeader && allCollapsed) }
+            val movable = visible.filter { it !is ScenarioListItem.FolderEndBoundary }
             val key = movable[random.nextInt(movable.size)].key
             repeat(5) {
                 val from = visible.indexOfFirst { it.key == key }
@@ -443,6 +442,58 @@ class ScenarioFolderReorderHelperTest {
         val layout = assertRoundTrip(original, moved, listOf(member, added), folders, collapsed)
         assertEquals(listOf(ScenarioFolder("Group", 0), ScenarioFolder("Empty", 2)), layout.folders)
         assertEquals(listOf(member.event.id, added.event.id), layout.events.map { it.id })
+    }
+
+    @Test
+    fun folderDragRestoresMixedExpansionAndKeepsEveryMemberOnDropOrCancel() {
+        val events = listOf(
+            createTestEvent(1, "A1", "A"), createTestEvent(2, "A2", "A"),
+            createTestEvent(3, "B1", "B"), createTestEvent(4, "Root"),
+        ).map { it.toUiImageEvent(false) }
+        val folders = listOf(ScenarioFolder("A", 0), ScenarioFolder("B", 2), ScenarioFolder("Empty", 3))
+        val collapsed = setOf("B")
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(events, folders, collapsed)
+        val state = ScreenEventReorderState(original) { before, moved ->
+            val layout = assertRoundTrip(before, moved, events, folders, collapsed)
+            assertEquals(listOf("B1", "A1", "A2", "Root"), layout.events.map { it.name })
+            assertEquals(listOf("B", "Empty", "A"), layout.folders.map { it.name })
+            true
+        }
+        state.start("A")
+        assertEquals(4, state.items.size)
+        state.move(state.items.first().key, state.items.last().key)
+        state.cancel()
+        assertEquals(original, state.items)
+
+        state.start("A")
+        state.move(state.items.first().key, state.items[2].key)
+        assertTrue(state.finish())
+        assertEquals(listOf(false, true, true),
+            state.items.filterIsInstance<ScenarioListItem.FolderHeader>().map { it.isExpanded })
+        assertEquals(original.size, state.items.size)
+    }
+
+    @Test
+    fun directMovesAppendInEitherDirectionAndUngroupAfterTheSource() {
+        var events = listOf(
+            createTestEvent(1, "A1", "A"), createTestEvent(2, "Move", "A"),
+            createTestEvent(3, "B1", "B"), createTestEvent(4, "Root"),
+        ).map { it.toUiImageEvent(false) }
+        var folders = listOf(ScenarioFolder("A", 0), ScenarioFolder("B", 2), ScenarioFolder("Empty", 4))
+        val id = events[1].event.id
+        fun move(destination: String?, expected: List<String>) {
+            val layout = checkNotNull(ScenarioFolderReorderHelper.moveToFolder(events, folders, id, destination))
+            assertEquals(expected, layout.events.map { it.name })
+            assertEquals(destination, layout.events.single { it.id == id }.folder)
+            events = layout.events.map { it.toUiImageEvent(false) }
+            folders = layout.folders
+        }
+        assertNull(ScenarioFolderReorderHelper.moveToFolder(events, folders, id, "Missing"))
+        assertNull(ScenarioFolderReorderHelper.moveToFolder(events, folders, id, "A"))
+        move("B", listOf("A1", "B1", "Move", "Root"))
+        move("A", listOf("A1", "Move", "B1", "Root"))
+        move(null, listOf("A1", "Move", "B1", "Root"))
+        move("Empty", listOf("A1", "B1", "Root", "Move"))
     }
 
     @Test

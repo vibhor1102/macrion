@@ -75,6 +75,7 @@ internal fun EventListRow(
     dragFolderFeedback: String? = null,
     accessibilityActions: List<CustomAccessibilityAction> = emptyList(),
     isInFolder: Boolean = false,
+    onMoveToFolder: (() -> Unit)? = null,
 ) {
     val rowBackground by animateColorAsState(
         if (isBeingDragged) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -185,13 +186,21 @@ internal fun EventListRow(
                 }
             }
         }
-        Spacer(Modifier.width(16.dp))
+        if (onMoveToFolder != null) {
+            IconButton(onClick = onMoveToFolder) {
+                Icon(
+                    painter = painterResource(UiR.drawable.ic_folder),
+                    contentDescription = androidx.compose.ui.res.stringResource(R.string.folder_move_event),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else Spacer(Modifier.width(16.dp))
     }
 }
 
 /** Gives the active drag a visible state without reducing its 48dp touch target. */
 @Composable
-private fun DragHandle(
+internal fun DragHandle(
     modifier: Modifier,
     isBeingDragged: Boolean,
     interactionSource: MutableInteractionSource,

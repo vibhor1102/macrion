@@ -558,7 +558,10 @@
     <string name="folder_delete_keep_events">Залишити події (розгрупувати)</string>
     <string name="folder_menu_options">Параметри теки</string>
     <string name="folder_name_hint">Назва теки</string>
-    <string name="folder_reorder_disabled_hint">Згорніть усі теки, щоб змінити порядок</string>
+    <string name="folder_move_event">Перемістити до теки</string>
+    <string name="folder_move_up">Перемістити теку вгору</string>
+    <string name="folder_move_down">Перемістити теку вниз</string>
+    <string name="folder_expand_all">Розгорнути все</string>
     <string name="folder_ungrouped_label">Без групи</string>
     <string name="generic_cancel">Скасувати</string>
     <string name="generic_create">Створити</string>

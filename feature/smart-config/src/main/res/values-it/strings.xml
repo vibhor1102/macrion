@@ -594,7 +594,10 @@
     <string name="folder_delete_all_events">Elimina eventi</string>
     <string name="folder_name_hint">Nome cartella</string>
     <string name="folder_collapse_all">Comprimi tutte</string>
-    <string name="folder_reorder_disabled_hint">Comprimi tutte le cartelle per riordinarle</string>
+    <string name="folder_move_event">Sposta nella cartella</string>
+    <string name="folder_move_up">Sposta cartella in alto</string>
+    <string name="folder_move_down">Sposta cartella in basso</string>
+    <string name="folder_expand_all">Espandi tutto</string>
     <string name="generic_cancel">Annulla</string>
     <string name="generic_create">Crea</string>
     <string name="action_combine_with_new_swipe">Combina con un nuovo scorrimento</string>

@@ -13,14 +13,43 @@ internal class ScreenEventReorderState(
 ) {
     var items by mutableStateOf(initial)
         private set
-    private var origin: List<ScenarioListItem>? = null
 
-    fun start() {
-        origin = items
+    private data class Drag(
+        val original: List<ScenarioListItem>,
+        val groups: Map<Any, List<ScenarioListItem>> = emptyMap(),
+    )
+
+    private var drag: Drag? = null
+
+    fun start(folder: String? = null) {
+        if (folder == null) {
+            drag = Drag(items)
+            return
+        }
+
+        // A folder drag presents one row per top-level unit. This keeps the handle on
+        // screen when crossing tall folders without editing any expansion preferences.
+        val groups = mutableMapOf<Any, List<ScenarioListItem>>()
+        val compact = mutableListOf<ScenarioListItem>()
+        var index = 0
+        while (index < items.size) {
+            val row = items[index]
+            if (row is ScenarioListItem.FolderHeader && row.isExpanded) {
+                val end = ScenarioFolderReorderHelper.folderEnd(items, index)
+                groups[row.key] = items.subList(index, end + 1)
+                compact.add(row.copy(isExpanded = false))
+                index = end + 1
+            } else {
+                compact.add(row)
+                index++
+            }
+        }
+        drag = Drag(items, groups)
+        items = compact
     }
 
     fun move(fromKey: Any, toKey: Any) {
-        if (origin == null) return
+        if (drag == null) return
         move(items.indexOfFirst { it.key == fromKey }, items.indexOfFirst { it.key == toKey })
     }
 
@@ -29,15 +58,19 @@ internal class ScreenEventReorderState(
     }
 
     fun moveOnce(from: Int, to: Int): Boolean {
-        if (origin != null) return false
+        if (drag != null) return false
         start()
         move(from, to)
         return finish()
     }
 
     fun finish(): Boolean {
-        val before = origin ?: return false
-        origin = null
+        val session = drag ?: return false
+        drag = null
+        val before = session.original
+        if (session.groups.isNotEmpty()) {
+            items = items.flatMap { session.groups[it.key] ?: listOf(it) }
+        }
         if (before == items) return false
         if (save(before, items)) return true
         items = before
@@ -45,8 +78,8 @@ internal class ScreenEventReorderState(
     }
 
     fun cancel() {
-        items = origin ?: return
-        origin = null
+        items = drag?.original ?: return
+        drag = null
     }
 }
 
@@ -54,23 +87,32 @@ internal class ScreenEventReorderState(
 // cancellation and release. Read the current layout at pickup and commit only on release.
 internal fun screenEventDragDetector(
     current: () -> ScreenEventReorderState,
+    folder: String? = null,
+    keepHandleVisible: (List<ScenarioListItem>) -> Unit = {},
     onPickup: () -> Unit,
 ) = DragGestureDetector { start, end, cancel, drag ->
     var active: ScreenEventReorderState? = null
     try {
         detectDragGestures(
             onDragStart = { position ->
-                active = current().also { it.start() }
+                active = current().also { it.start(folder) }
+                active?.let { keepHandleVisible(it.items) }
                 start(position)
                 onPickup()
             },
             onDragEnd = {
                 end()
-                active?.takeIf { it === current() }?.finish()
+                active?.takeIf { it === current() }?.let {
+                    it.finish()
+                    keepHandleVisible(it.items)
+                }
                 active = null
             },
             onDragCancel = {
-                active?.cancel()
+                active?.let {
+                    it.cancel()
+                    keepHandleVisible(it.items)
+                }
                 active = null
                 cancel()
             },

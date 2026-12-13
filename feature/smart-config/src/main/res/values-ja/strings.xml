@@ -438,7 +438,10 @@
     <string name="folder_delete_all_events">イベントを削除</string>
     <string name="folder_name_hint">フォルダー名</string>
     <string name="folder_collapse_all">すべてのフォルダーを折りたたむ</string>
-    <string name="folder_reorder_disabled_hint">並べ替えるには、すべてのフォルダーを折りたたんでください</string>
+    <string name="folder_move_event">フォルダーに移動</string>
+    <string name="folder_move_up">フォルダーを上に移動</string>
+    <string name="folder_move_down">フォルダーを下に移動</string>
+    <string name="folder_expand_all">すべて展開</string>
     <string name="generic_cancel">キャンセル</string>
     <string name="generic_create">作成</string>
     <string name="action_combine_with_new_swipe">新しいスワイプと結合</string>
