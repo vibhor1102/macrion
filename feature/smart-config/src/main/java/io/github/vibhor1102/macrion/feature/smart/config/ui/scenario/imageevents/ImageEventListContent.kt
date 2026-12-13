@@ -27,7 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +66,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.Fold
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.FolderHeaderRow
 import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
+import sh.calvin.reorderable.DragGestureDetector
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -123,10 +124,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             val folders = draft?.folders.orEmpty()
             val storedCollapsedFolders by viewModel.collapsedFolders.collectAsStateWithLifecycle()
             val collapsedFolders = storedCollapsedFolders ?: return@CompositionLocalProvider
-            var dragOrigin by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
-            var draggedItems by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
-            var committedPreview by remember { mutableStateOf<LayoutPreview?>(null) }
-
             var folderDialog by remember { mutableStateOf<FolderDialog?>(null) }
 
             val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -145,46 +142,21 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 onDispose { accessibilityManager?.removeTouchExplorationStateChangeListener(listener) }
             }
 
-            val visibleItems = remember(sourceItems, folders, collapsedFolders) {
-                ScenarioFolderReorderHelper.buildVisibleItems(sourceItems ?: emptyList(), folders, collapsedFolders)
-            }
-
-            val preview = committedPreview?.takeIf { it.source === draft && it.collapsedFolders == collapsedFolders }
-            val itemsToDisplay = draggedItems ?: preview?.items ?: visibleItems
-            val lazyListState = rememberLazyListState()
-
-            val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-                val current = draggedItems ?: return@rememberReorderableLazyListState
-                draggedItems = ScenarioFolderReorderHelper.moveItem(
-                    current, current.indexOfFirst { it.key == from.key }, current.indexOfFirst { it.key == to.key },
+            val reorder by rememberUpdatedState(remember(draft, collapsedFolders) {
+                ScreenEventReorderState(
+                    ScenarioFolderReorderHelper.buildVisibleItems(sourceItems.orEmpty(), folders, collapsedFolders),
+                    viewModel::updateLayout,
                 )
+            })
+            val itemsToDisplay = reorder.items
+            val lazyListState = rememberLazyListState()
+            val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
+                reorder.move(from.key, to.key)
             }
-
-            LaunchedEffect(draft, collapsedFolders) {
-                if (committedPreview?.source !== draft || committedPreview?.collapsedFolders != collapsedFolders) {
-                    committedPreview = null
+            val detector = remember {
+                screenEventDragDetector(current = { reorder }) {
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 }
-            }
-
-            val onDragStarted: (androidx.compose.ui.geometry.Offset) -> Unit = {
-                dragOrigin = itemsToDisplay
-                draggedItems = itemsToDisplay
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-            }
-
-            fun commitLayout(original: List<ScenarioListItem>, items: List<ScenarioListItem>) {
-                if (original.map { it.key } == items.map { it.key }) return
-                committedPreview = if (viewModel.updateLayout(original, items)) {
-                    LayoutPreview(draft, collapsedFolders, items)
-                } else null
-            }
-
-            val onDragStopped: () -> Unit = {
-                val original = dragOrigin
-                val items = draggedItems
-                if (original != null && items != null) commitLayout(original, items)
-                dragOrigin = null
-                draggedItems = null
             }
 
             val allFolderNames = remember(sourceItems, folders) {
@@ -259,8 +231,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                             val reorderHandleModifier = if (canDragFolder) {
                                                 Modifier
                                                     .draggableHandle(
-                                                        onDragStarted = onDragStarted,
-                                                        onDragStopped = onDragStopped,
+                                                        dragGestureDetector = detector,
                                                         interactionSource = folderInteractionSource,
                                                     )
                                                     .clearAndSetSemantics { }
@@ -312,13 +283,8 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                             currentFolderContext = ScenarioFolderReorderHelper.getEffectiveFolderAt(itemsToDisplay, index),
                                             isInFolder = listItem.folderName != null,
                                             onEventClick = remember(listItem.item.event) { { onEventItemClicked(listItem.item.event) } },
-                                            onDragStarted = onDragStarted,
-                                            onDragStopped = onDragStopped,
-                                            onMoveEvent = { fromIdx, toIdx ->
-                                                val current = itemsToDisplay
-                                                val updated = ScenarioFolderReorderHelper.moveItem(current, fromIdx, toIdx)
-                                                commitLayout(current, updated)
-                                            },
+                                            dragGestureDetector = detector,
+                                            onMoveEvent = reorder::moveOnce,
                                             context = context,
                                         )
                                     }
@@ -374,9 +340,8 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         currentFolderContext: String?,
         isInFolder: Boolean = false,
         onEventClick: () -> Unit,
-        onDragStarted: (androidx.compose.ui.geometry.Offset) -> Unit,
-        onDragStopped: () -> Unit,
-        onMoveEvent: (Int, Int) -> Unit,
+        dragGestureDetector: DragGestureDetector,
+        onMoveEvent: (Int, Int) -> Boolean,
         context: Context,
     ) {
         val anchorType = when (index) {
@@ -398,11 +363,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 buildList {
                     if (index > 0) add(CustomAccessibilityAction(context.getString(R.string.action_move_event_up)) {
                         onMoveEvent(index, index - 1)
-                        true
                     })
                     if (!isLastIndex) add(CustomAccessibilityAction(context.getString(R.string.action_move_event_down)) {
                         onMoveEvent(index, index + 1)
-                        true
                     })
                 }
             }
@@ -415,8 +378,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             val handleInteractionSource = remember { MutableInteractionSource() }
             val reorderHandleModifier = Modifier
                 .draggableHandle(
-                    onDragStarted = onDragStarted,
-                    onDragStopped = onDragStopped,
+                    dragGestureDetector = dragGestureDetector,
                     interactionSource = handleInteractionSource,
                 )
                 .clearAndSetSemantics { }
@@ -488,9 +450,3 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         )
     }
 }
-
-private data class LayoutPreview(
-    val source: ImageEventListState?,
-    val collapsedFolders: Set<String>,
-    val items: List<ScenarioListItem>,
-)
