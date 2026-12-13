@@ -21,7 +21,27 @@ internal class ScreenEventReorderState(
 
     private var drag: Drag? = null
 
-    fun start(folder: String? = null) {
+    // Only keep the rows that were on screen at pickup for the short exit animation.
+    // These are display-only rows, excluded from drop targets and the saved order.
+    var foldingRows by mutableStateOf<Map<Any, List<ScenarioListItem>>>(emptyMap())
+        private set
+
+    fun displayItems(): List<ScenarioListItem> {
+        if (foldingRows.isEmpty()) return items
+        return buildList {
+            for (item in items) {
+                add(item)
+                foldingRows[item.key]?.let { addAll(it) }
+            }
+        }
+    }
+
+    fun endFold() {
+        foldingRows = emptyMap()
+    }
+
+    fun start(folder: String? = null, visibleKeys: Set<Any> = emptySet()) {
+        endFold()
         if (folder == null) {
             drag = Drag(items)
             return
@@ -44,6 +64,11 @@ internal class ScreenEventReorderState(
                 index++
             }
         }
+        if (visibleKeys.isNotEmpty()) {
+            foldingRows = groups.mapValues { (_, group) ->
+                group.filter { it !is ScenarioListItem.FolderHeader && it.key in visibleKeys }
+            }.filterValues { it.isNotEmpty() }
+        }
         drag = Drag(items, groups)
         items = compact
     }
@@ -65,6 +90,7 @@ internal class ScreenEventReorderState(
     }
 
     fun finish(): Boolean {
+        endFold()
         val session = drag ?: return false
         drag = null
         val before = session.original
@@ -78,6 +104,7 @@ internal class ScreenEventReorderState(
     }
 
     fun cancel() {
+        endFold()
         items = drag?.original ?: return
         drag = null
     }
@@ -88,6 +115,7 @@ internal class ScreenEventReorderState(
 internal fun screenEventDragDetector(
     current: () -> ScreenEventReorderState,
     folder: String? = null,
+    visibleKeys: () -> Set<Any> = { emptySet() },
     keepHandleVisible: (List<ScenarioListItem>) -> Unit = {},
     onPickup: () -> Unit,
 ) = DragGestureDetector { start, end, cancel, drag ->
@@ -95,8 +123,8 @@ internal fun screenEventDragDetector(
     try {
         detectDragGestures(
             onDragStart = { position ->
-                active = current().also { it.start(folder) }
-                active?.let { keepHandleVisible(it.items) }
+                active = current().also { it.start(folder, visibleKeys()) }
+                active?.let { keepHandleVisible(it.displayItems()) }
                 start(position)
                 onPickup()
             },

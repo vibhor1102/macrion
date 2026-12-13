@@ -20,6 +20,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Column
@@ -93,7 +94,14 @@ internal fun EventListRow(
                 if (accessibilityActions.isEmpty()) Modifier
                 else Modifier.semantics { customActions = accessibilityActions },
             )
-            .clickable(onClick = onClick),
+            .then(
+                if (onMoveToFolder == null) Modifier.clickable(onClick = onClick)
+                else Modifier.combinedClickable(
+                    onClick = onClick,
+                    onLongClickLabel = androidx.compose.ui.res.stringResource(R.string.folder_move_event),
+                    onLongClick = onMoveToFolder,
+                ),
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showReorderHandle) {
@@ -186,15 +194,7 @@ internal fun EventListRow(
                 }
             }
         }
-        if (onMoveToFolder != null) {
-            IconButton(onClick = onMoveToFolder) {
-                Icon(
-                    painter = painterResource(UiR.drawable.ic_folder),
-                    contentDescription = androidx.compose.ui.res.stringResource(R.string.folder_move_event),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(16.dp))
     }
 }
 

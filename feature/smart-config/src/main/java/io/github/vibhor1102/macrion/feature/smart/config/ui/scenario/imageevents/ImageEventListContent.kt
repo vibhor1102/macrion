@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevent
 import android.content.Context
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -147,7 +152,17 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     viewModel::updateLayout,
                 )
             })
-            val itemsToDisplay = reorder.items
+            val folding = reorder.foldingRows
+            val itemsToDisplay = remember(reorder.items, folding) { reorder.displayItems() }
+            val foldModifier = if (folding.isEmpty()) null else {
+                val progress = remember(reorder, folding) { Animatable(1f) }
+                val owner = reorder
+                LaunchedEffect(progress) {
+                    progress.animateTo(0f, tween(210))
+                    owner.endFold()
+                }
+                Modifier.foldIntoHeader { progress.value }
+            }
             val lazyListState = rememberLazyListState()
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
                 reorder.move(from.key, to.key)
@@ -156,6 +171,10 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 screenEventDragDetector(
                     current = { reorder },
                     folder = folder?.name,
+                    visibleKeys = {
+                        if (folder == null) emptySet()
+                        else lazyListState.layoutInfo.visibleItemsInfo.mapTo(mutableSetOf()) { it.key }
+                    },
                     keepHandleVisible = { rows ->
                         if (folder != null) {
                             val handle = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == folder.key }
@@ -192,7 +211,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         state = lazyListState,
-                        // Let the last folder menu and event destination button clear Add and Copy.
+                        // Let the last folder menu clear Add and Copy.
                         contentPadding = PaddingValues(bottom = 144.dp),
                     ) {
                         itemsIndexed(
@@ -209,7 +228,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                             when (listItem) {
                                 is ScenarioListItem.FolderHeader -> {
                                     val folderDetector = remember(listItem.name) { detectorFor(listItem) }
-                                    val next = ScenarioFolderReorderHelper.folderEnd(itemsToDisplay, index) + 1
                                     ReorderableItem(
                                         state = reorderableState,
                                         key = listItem.key,
@@ -228,12 +246,16 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                                 isExpanded = listItem.isExpanded,
                                                 onCollapseAll = { viewModel.setCollapsedFolders(allFolderNames.toSet()) },
                                                 onExpandAll = { viewModel.setCollapsedFolders(emptySet()) },
-                                                onMoveUp = if (index > 0) {
-                                                    { reorder.moveOnce(index, index - 1) }
-                                                } else null,
-                                                onMoveDown = if (next < itemsToDisplay.size) {
-                                                    { reorder.moveOnce(index, next) }
-                                                } else null,
+                                                eventCount = listItem.totalCount,
+                                                accessibilityActions = if (touchExplorationEnabled && folding.isEmpty()) buildList {
+                                                    val next = ScenarioFolderReorderHelper.folderEnd(itemsToDisplay, index) + 1
+                                                    if (index > 0) add(CustomAccessibilityAction(context.getString(R.string.folder_move_up)) {
+                                                        reorder.moveOnce(index, index - 1)
+                                                    })
+                                                    if (next < itemsToDisplay.size) add(CustomAccessibilityAction(context.getString(R.string.folder_move_down)) {
+                                                        reorder.moveOnce(index, next)
+                                                    })
+                                                } else emptyList(),
                                                 onToggleExpand = {
                                                     viewModel.setCollapsedFolders(if (listItem.isExpanded) {
                                                         collapsedFolders + listItem.name
@@ -260,6 +282,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                     ReorderableItem(
                                         state = reorderableState,
                                         key = listItem.key,
+                                        enabled = folding.isEmpty(),
+                                        modifier = foldModifier ?: Modifier,
+                                        animateItemModifier = if (folding.isEmpty()) Modifier.animateItem() else Modifier,
                                     ) { _ ->
                                         FolderEndBoundaryRow(folderName = listItem.folderName)
                                     }
@@ -272,6 +297,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                         touchExplorationEnabled = touchExplorationEnabled,
                                         reorderableState = reorderableState,
                                         currentFolderContext = listItem.folderName,
+                                        foldingModifier = if (listItem.folderName != null) foldModifier else null,
                                         onMoveToFolder = if (allFolderNames.isEmpty()) null else {
                                             {
                                                 folderDialog = FolderDialog.Move(
@@ -328,6 +354,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         touchExplorationEnabled: Boolean,
         reorderableState: sh.calvin.reorderable.ReorderableLazyListState,
         currentFolderContext: String?,
+        foldingModifier: Modifier?,
         onEventClick: () -> Unit,
         dragGestureDetector: DragGestureDetector,
         onMoveEvent: (Int, Int) -> Boolean,
@@ -364,6 +391,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         ReorderableItem(
             state = reorderableState,
             key = item.event.id.toLazyListKey(),
+            modifier = foldingModifier ?: Modifier,
+            enabled = foldingModifier == null,
+            animateItemModifier = if (foldingModifier == null) Modifier.animateItem() else Modifier,
         ) { isBeingDragged ->
             val handleInteractionSource = remember { MutableInteractionSource() }
             val reorderHandleModifier = Modifier
@@ -439,5 +469,15 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             ),
             hideCurrent = true,
         )
+    }
+}
+
+// Clip the bottom of each child as the rows close up. The content keeps its natural
+// size, so text stays legible and the drag handle never waits for the animation.
+private fun Modifier.foldIntoHeader(fraction: () -> Float) = clipToBounds().layout { measurable, constraints ->
+    val child = measurable.measure(constraints)
+    val remaining = fraction()
+    layout(child.width, (child.height * remaining).toInt()) {
+        child.placeWithLayer(0, 0) { alpha = remaining }
     }
 }

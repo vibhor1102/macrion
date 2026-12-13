@@ -19,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +43,8 @@ internal fun FolderHeaderRow(
     isBeingDragged: Boolean = false,
     onCollapseAll: () -> Unit,
     onExpandAll: () -> Unit,
-    onMoveUp: (() -> Unit)?,
-    onMoveDown: (() -> Unit)?,
+    eventCount: Int,
+    accessibilityActions: List<CustomAccessibilityAction>,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
@@ -59,6 +62,7 @@ internal fun FolderHeaderRow(
             .fillMaxWidth()
             .height(52.dp)
             .background(rowBackground)
+            .semantics { customActions = accessibilityActions }
             .clickable(onClick = onToggleExpand),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -100,7 +104,23 @@ internal fun FolderHeaderRow(
 
         Spacer(Modifier.width(8.dp))
 
-        Box {
+        if (isBeingDragged) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(UiR.drawable.ic_screen_event), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(eventCount.toString(), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        } else Box {
             IconButton(
                 onClick = { menuExpanded = true },
             ) {
@@ -145,14 +165,6 @@ internal fun FolderHeaderRow(
                             modifier = Modifier.size(24.dp),
                         )
                     },
-                )
-                if (onMoveUp != null) DropdownMenuItem(
-                    text = { Text(stringResource(R.string.folder_move_up)) },
-                    onClick = { menuExpanded = false; onMoveUp() },
-                )
-                if (onMoveDown != null) DropdownMenuItem(
-                    text = { Text(stringResource(R.string.folder_move_down)) },
-                    onClick = { menuExpanded = false; onMoveDown() },
                 )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.folder_collapse_all)) },

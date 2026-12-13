@@ -474,6 +474,42 @@ class ScenarioFolderReorderHelperTest {
     }
 
     @Test
+    fun foldingRowsFollowTheirHeadersButNeverBecomeDropTargets() {
+        val events = listOf(
+            createTestEvent(1, "A1", "A"), createTestEvent(2, "A2", "A"),
+            createTestEvent(3, "B1", "B"),
+        ).map { it.toUiImageEvent(false) }
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(events, emptyList(), emptySet())
+        val members = original.filterIsInstance<ScenarioListItem.EventItem>()
+        val visible = setOf(members.first().key, members.last().key)
+        val state = ScreenEventReorderState(original) { before, moved ->
+            val layout = assertRoundTrip(before, moved, events, emptyList(), emptySet())
+            assertEquals(listOf("B1", "A1", "A2"), layout.events.map { it.name })
+            true
+        }
+        state.start("A", visible)
+        assertEquals(2, state.items.size)
+        assertEquals(4, state.displayItems().size)
+        state.move(state.items.first().key, members.last().key)
+        assertEquals("A", (state.items.first() as ScenarioListItem.FolderHeader).name)
+        state.cancel()
+        assertEquals(original, state.displayItems())
+
+        state.start("A", visible)
+        state.endFold()
+        assertEquals(state.items, state.displayItems())
+        state.cancel()
+
+        // A fast drop can finish before the animation does.
+        state.start("A", visible)
+        state.move(state.items.first().key, state.items.last().key)
+        assertEquals(members.last(), state.displayItems()[1])
+        assertTrue(state.finish())
+        assertEquals(original.size, state.displayItems().size)
+        assertTrue(state.foldingRows.isEmpty())
+    }
+
+    @Test
     fun directMovesAppendInEitherDirectionAndUngroupAfterTheSource() {
         var events = listOf(
             createTestEvent(1, "A1", "A"), createTestEvent(2, "Move", "A"),
