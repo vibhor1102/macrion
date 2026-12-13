@@ -9,9 +9,11 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevent
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.UiImageEvent
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.toUiImageEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -173,7 +175,9 @@ class ScenarioFolderReorderHelperTest {
         assertEquals("Event 2", droppedItem.item.name)
 
         // Reconstruct events: Event 2 must now have folder = null!
-        val reconstructed = ScenarioFolderReorderHelper.reconstructEvents(moved, events)
+        val reconstructed = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            visible, moved, events, emptyList(), emptySet(),
+        )).events
         assertEquals(3, reconstructed.size)
         assertEquals("Event 1", reconstructed[0].name)
         assertEquals("F1", reconstructed[0].folder)
@@ -204,7 +208,9 @@ class ScenarioFolderReorderHelperTest {
         assertTrue(moved[3] is ScenarioListItem.FolderEndBoundary)
 
         // Reconstruct events: Event 2 must now have folder = "F1"!
-        val reconstructed = ScenarioFolderReorderHelper.reconstructEvents(moved, events)
+        val reconstructed = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            visible, moved, events, emptyList(), emptySet(),
+        )).events
         assertEquals(2, reconstructed.size)
         assertEquals("Event 1", reconstructed[0].name)
         assertEquals("F1", reconstructed[0].folder)
@@ -235,7 +241,9 @@ class ScenarioFolderReorderHelperTest {
         assertTrue(moved[2] is ScenarioListItem.FolderHeader)
 
         // Reconstruct: Event 2 is now outside/above F1 (folder = null)!
-        val reconstructed = ScenarioFolderReorderHelper.reconstructEvents(moved, events)
+        val reconstructed = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            visible, moved, events, emptyList(), emptySet(),
+        )).events
         assertEquals(3, reconstructed.size)
         assertEquals("Event 1", reconstructed[0].name)
         assertNull(reconstructed[0].folder)
@@ -267,7 +275,9 @@ class ScenarioFolderReorderHelperTest {
         assertTrue(moved[1] is ScenarioListItem.FolderHeader)
 
         // Reconstruct events: Event 3 is first, followed by ALL events of F1 together!
-        val reconstructed = ScenarioFolderReorderHelper.reconstructEvents(moved, events)
+        val reconstructed = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            visible, moved, events, emptyList(), emptySet(),
+        )).events
         assertEquals(3, reconstructed.size)
         assertEquals("Event 3", reconstructed[0].name)
         assertNull(reconstructed[0].folder)
@@ -299,13 +309,16 @@ class ScenarioFolderReorderHelperTest {
         assertEquals("FolderA", (moved[1] as ScenarioListItem.FolderHeader).name)
 
         // Reconstruct folders: FolderB is first, then FolderA
-        val folders = ScenarioFolderReorderHelper.reconstructFolders(moved, events)
+        val layout = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            visible, moved, events, emptyList(), setOf("FolderA", "FolderB"),
+        ))
+        val folders = layout.folders
         assertEquals(2, folders.size)
         assertEquals("FolderB", folders[0].name)
         assertEquals("FolderA", folders[1].name)
 
         // Reconstruct events: All FolderB events precede All FolderA events!
-        val reconstructed = ScenarioFolderReorderHelper.reconstructEvents(moved, events)
+        val reconstructed = layout.events
         assertEquals(4, reconstructed.size)
         assertEquals("Event B1", reconstructed[0].name)
         assertEquals("FolderB", reconstructed[0].folder)
@@ -323,10 +336,8 @@ class ScenarioFolderReorderHelperTest {
             .map { it.toUiImageEvent(false) }
         val visible = ScenarioFolderReorderHelper.buildVisibleItems(source, emptyList(), emptySet())
         val moved = ScenarioFolderReorderHelper.moveItem(visible, 2, 1)
-        val folders = ScenarioFolderReorderHelper.reconstructFolders(moved, source)
-        val events = ScenarioFolderReorderHelper.reconstructEvents(moved, source).map { it.toUiImageEvent(false) }
-        assertEquals(listOf(ScenarioFolder("F", 2)), folders)
-        assertEquals(moved.map { it.key }, ScenarioFolderReorderHelper.buildVisibleItems(events, folders, emptySet()).map { it.key })
+        val layout = assertRoundTrip(visible, moved, source, emptyList(), emptySet())
+        assertEquals(listOf(ScenarioFolder("F", 2)), layout.folders)
     }
 
     @Test
@@ -343,7 +354,7 @@ class ScenarioFolderReorderHelperTest {
             val visible = ScenarioFolderReorderHelper.buildVisibleItems(events, folders, collapsed)
             for (from in visible.indices) for (to in visible.indices) {
                 val moved = ScenarioFolderReorderHelper.moveItem(visible, from, to)
-                assertRoundTrip(moved, events, collapsed)
+                assertRoundTrip(visible, moved, events, folders, collapsed)
             }
         }
     }
@@ -359,6 +370,7 @@ class ScenarioFolderReorderHelperTest {
         var collapsed = events.mapNotNull { it.folder }.filterIndexed { index, _ -> index % 3 != 0 }.toSet()
         repeat(100) {
             var visible = ScenarioFolderReorderHelper.buildVisibleItems(events, folders, collapsed)
+            val original = visible
             val allCollapsed = visible.none { it is ScenarioListItem.FolderHeader && it.isExpanded }
             val movable = visible.filter { it is ScenarioListItem.EventItem || (it is ScenarioListItem.FolderHeader && allCollapsed) }
             val key = movable[random.nextInt(movable.size)].key
@@ -367,14 +379,87 @@ class ScenarioFolderReorderHelperTest {
                 val to = (from + if (random.nextBoolean()) 1 else -1).coerceIn(0, visible.lastIndex)
                 visible = ScenarioFolderReorderHelper.moveItem(visible, from, to)
             }
-            assertRoundTrip(visible, events, collapsed)
-            folders = ScenarioFolderReorderHelper.reconstructFolders(visible, events)
-            events = ScenarioFolderReorderHelper.reconstructEvents(visible, events).map { it.toUiImageEvent(false) }
+            val layout = assertRoundTrip(original, visible, events, folders, collapsed)
+            folders = layout.folders
+            events = layout.events.map { it.toUiImageEvent(false) }
             if (it % 10 == 0) collapsed = folders.filter { random.nextBoolean() }.map { it.name }.toSet()
         }
     }
 
-    private fun assertRoundTrip(items: List<ScenarioListItem>, source: List<io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.UiImageEvent>, collapsed: Set<String>) {
+    @Test
+    fun repeatedDropsAcrossAdjacentEmptyFoldersUseTheLastAcceptedOrder() {
+        var events = listOf(createTestEvent(1, "Move me").toUiImageEvent(false))
+        var folders = listOf(ScenarioFolder("A", 1), ScenarioFolder("B", 1))
+        val initial = ScenarioFolderReorderHelper.buildVisibleItems(events, folders, emptySet())
+        val state = ScreenEventReorderState(initial) { before, moved ->
+            val layout = assertRoundTrip(before, moved, events, folders, emptySet())
+            events = layout.events.map { it.toUiImageEvent(false) }
+            folders = layout.folders
+            true
+        }
+        val eventKey = initial.first().key
+        for (name in listOf("A", "B")) {
+            val header = state.items.filterIsInstance<ScenarioListItem.FolderHeader>().single { it.name == name }
+            state.start()
+            state.move(eventKey, header.key)
+            assertTrue(state.finish())
+            assertEquals(name, events.single().folder)
+        }
+        assertEquals(listOf(ScenarioFolder("A", 0), ScenarioFolder("B", 0)), folders)
+    }
+
+    @Test
+    fun cancelledAndRejectedMovesRollBackBeforeTheNextPickup() {
+        val events = listOf(createTestEvent(1, "A"), createTestEvent(2, "B")).map { it.toUiImageEvent(false) }
+        val initial = ScenarioFolderReorderHelper.buildVisibleItems(events, emptyList(), emptySet())
+        var saves = 0
+        val state = ScreenEventReorderState(initial) { _, _ -> ++saves == 2 }
+        state.start()
+        state.move(initial.first().key, initial.last().key)
+        assertFalse(state.moveOnce(0, 1))
+        state.cancel()
+        assertFalse(state.finish())
+        assertEquals(0, saves)
+        assertEquals(initial, state.items)
+
+        assertFalse(state.moveOnce(0, 1))
+        assertEquals(initial, state.items)
+        state.start()
+        state.move(initial.first().key, initial.last().key)
+        assertTrue(state.finish())
+        assertEquals(initial.reversed(), state.items)
+        assertEquals(2, saves)
+    }
+
+    @Test
+    fun collapsedGroupUsesCurrentHiddenMembersWhenPositioningTheNextFolder() {
+        val member = createTestEvent(1, "First", "Group").toUiImageEvent(false)
+        val added = createTestEvent(2, "Added during drag", "Group").toUiImageEvent(false)
+        val folders = listOf(ScenarioFolder("Empty", 0), ScenarioFolder("Group", 0))
+        val collapsed = setOf("Empty", "Group")
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(listOf(member), folders, collapsed)
+        val moved = ScenarioFolderReorderHelper.moveItem(original, 1, 0)
+
+        val layout = assertRoundTrip(original, moved, listOf(member, added), folders, collapsed)
+        assertEquals(listOf(ScenarioFolder("Group", 0), ScenarioFolder("Empty", 2)), layout.folders)
+        assertEquals(listOf(member.event.id, added.event.id), layout.events.map { it.id })
+    }
+
+    @Test
+    fun mismatchedFolderBoundariesCannotChangeMembership() {
+        val folders = listOf(ScenarioFolder("A", 0), ScenarioFolder("B", 0))
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(emptyList(), folders, emptySet())
+        val crossed = listOf(original[0], original[3], original[2], original[1])
+        assertNull(ScenarioFolderReorderHelper.applyLayout(original, crossed, emptyList(), folders, emptySet()))
+    }
+
+    private fun assertRoundTrip(
+        original: List<ScenarioListItem>,
+        items: List<ScenarioListItem>,
+        source: List<UiImageEvent>,
+        currentFolders: List<ScenarioFolder>,
+        collapsed: Set<String>,
+    ): ReorderedScenarioLayout {
         var open: String? = null
         items.forEach { item ->
             when (item) {
@@ -390,12 +475,17 @@ class ScenarioFolderReorderHelperTest {
             }
         }
         assertNull(open)
-        val events = ScenarioFolderReorderHelper.reconstructEvents(items, source)
+        val layout = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            original, items, source, currentFolders, collapsed,
+        ))
+        val events = layout.events
+        assertEquals(events.indices.toList(), events.map { it.priority })
         assertEquals(source.size, events.size)
         assertEquals(source.map { it.event.id }.toSet(), events.map { it.id }.toSet())
-        val folders = ScenarioFolderReorderHelper.reconstructFolders(items, source)
+        val folders = layout.folders
         val reloaded = ScenarioFolderReorderHelper.buildVisibleItems(events.map { it.toUiImageEvent(false) }, folders, collapsed)
         assertEquals(items.map { it.key }, reloaded.map { it.key })
+        return layout
     }
 
 }
