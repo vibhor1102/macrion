@@ -75,6 +75,8 @@ class FloatingActionButtonsView(val context: Context) {
         this.secondaryIcon.intValue = secondaryIcon
         this.onPrimary = onPrimary
         this.onSecondary = onSecondary
+        // Clear the previous tab's buttons before STARTED observers publish availability.
+        this.secondaryVisible.value = false
         this.tertiaryVisible.value = false
     }
 

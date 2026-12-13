@@ -50,6 +50,21 @@ class FloatingActionButtonsTests {
         }
     }
 
+    @Test fun tabSwitchHidesCopyUntilTheNewTabReportsAvailability() {
+        withRenderedButtons(
+            configure = { buttons -> buttons.setSecondaryVisible(true) },
+        ) { buttons, clickAll ->
+            clickAll(2)
+            buttons.configure(R.drawable.ic_add, R.drawable.ic_copy, {}, {})
+            pumpFrames()
+            clickAll(1)
+
+            buttons.setSecondaryVisible(true)
+            pumpFrames()
+            clickAll(2)
+        }
+    }
+
     @Test fun unchangedTertiaryButtonUsesItsReplacementHandler() {
         val calls = mutableListOf<String>()
         withRenderedButtons(

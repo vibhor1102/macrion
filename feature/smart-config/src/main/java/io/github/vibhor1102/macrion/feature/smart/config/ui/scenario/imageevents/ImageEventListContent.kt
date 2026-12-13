@@ -96,10 +96,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         }
     }
 
-    override fun onStart() {
-        dialogController.floatingActionButtons.setSecondaryVisible(false)
-    }
-
     override fun onPrimaryFloatingActionButtonClicked() {
         debounceUserInteraction {
             showEventConfigDialog(viewModel.createNewEvent(context))
