@@ -116,7 +116,7 @@ internal fun screenEventDragDetector(
     current: () -> ScreenEventReorderState,
     folder: String? = null,
     visibleKeys: () -> Set<Any> = { emptySet() },
-    keepHandleVisible: (List<ScenarioListItem>) -> Unit = {},
+    keepHandleVisible: (List<ScenarioListItem>, Boolean) -> Unit = { _, _ -> },
     onPickup: () -> Unit,
 ) = DragGestureDetector { start, end, cancel, drag ->
     var active: ScreenEventReorderState? = null
@@ -124,7 +124,7 @@ internal fun screenEventDragDetector(
         detectDragGestures(
             onDragStart = { position ->
                 active = current().also { it.start(folder, visibleKeys()) }
-                active?.let { keepHandleVisible(it.displayItems()) }
+                active?.let { keepHandleVisible(it.displayItems(), true) }
                 start(position)
                 onPickup()
             },
@@ -132,14 +132,14 @@ internal fun screenEventDragDetector(
                 end()
                 active?.takeIf { it === current() }?.let {
                     it.finish()
-                    keepHandleVisible(it.items)
+                    keepHandleVisible(it.items, false)
                 }
                 active = null
             },
             onDragCancel = {
                 active?.let {
                     it.cancel()
-                    keepHandleVisible(it.items)
+                    keepHandleVisible(it.items, false)
                 }
                 active = null
                 cancel()
@@ -148,6 +148,9 @@ internal fun screenEventDragDetector(
         )
     } finally {
         // The handle may leave composition mid-gesture.
-        active?.cancel()
+        active?.let {
+            it.cancel()
+            keepHandleVisible(it.items, false)
+        }
     }
 }

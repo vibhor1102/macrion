@@ -180,7 +180,7 @@ internal class ScenarioEditor {
         }
     }
 
-    /** Keep the duplicate next to its source, including in membership-only legacy scenarios. */
+    /** Insert beside the source in the draft. Only screen events persist an execution priority. */
     fun insertDuplicate(source: Event, copy: Event) {
         val scenario = editedScenario.value ?: return
         when (copy) {

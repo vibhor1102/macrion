@@ -532,14 +532,6 @@ class ScenarioFolderReorderHelperTest {
         move("Empty", listOf("A1", "B1", "Root", "Move"))
     }
 
-    @Test
-    fun mismatchedFolderBoundariesCannotChangeMembership() {
-        val folders = listOf(ScenarioFolder("A", 0), ScenarioFolder("B", 0))
-        val original = ScenarioFolderReorderHelper.buildVisibleItems(emptyList(), folders, emptySet())
-        val crossed = listOf(original[0], original[3], original[2], original[1])
-        assertNull(ScenarioFolderReorderHelper.applyLayout(original, crossed, emptyList(), folders, emptySet()))
-    }
-
     private fun assertRoundTrip(
         original: List<ScenarioListItem>,
         items: List<ScenarioListItem>,

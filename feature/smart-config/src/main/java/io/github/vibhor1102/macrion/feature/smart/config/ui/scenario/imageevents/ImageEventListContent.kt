@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -153,18 +155,23 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     viewModel::updateLayout,
                 )
             })
+            val lazyListState = rememberLazyListState()
+            var pickup by remember { mutableStateOf<FolderPickup?>(null) }
+            val anchor = pickup?.takeIf { it.owner === reorder }
             val folding = reorder.foldingRows
             val itemsToDisplay = remember(reorder.items, folding) { reorder.displayItems() }
             val foldModifier = if (folding.isEmpty()) null else {
                 val progress = remember(reorder, folding) { Animatable(1f) }
                 val owner = reorder
                 LaunchedEffect(progress) {
-                    progress.animateTo(0f, tween(210))
+                    progress.animateTo(0f, tween(210)) {
+                        anchor?.pin(lazyListState, itemsToDisplay)
+                    }
                     owner.endFold()
+                    anchor?.pin(lazyListState, owner.items)
                 }
                 Modifier.foldIntoHeader { progress.value }
             }
-            val lazyListState = rememberLazyListState()
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
                 reorder.move(from.key, to.key)
             }
@@ -176,17 +183,23 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                         if (folder == null) emptySet()
                         else lazyListState.layoutInfo.visibleItemsInfo.mapTo(mutableSetOf()) { it.key }
                     },
-                    keepHandleVisible = { rows ->
+                    keepHandleVisible = { rows, starting ->
                         if (folder != null) {
                             val handle = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == folder.key }
                             val index = rows.indexOfFirst { it.key == folder.key }
-                            if (handle != null && index >= 0) lazyListState.requestScrollToItem(index, -handle.offset)
+                            pickup = if (starting && handle != null && index >= 0) {
+                                FolderPickup(reorder, folder.key, handle.offset, lazyListState.layoutInfo.viewportSize.height)
+                            } else null
+                            if (handle != null && index >= 0) {
+                                lazyListState.requestScrollToItem(index + if (starting) 1 else 0, -handle.offset)
+                            }
                         }
                     },
                 ) {
                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 }
             val detector = remember { detectorFor() }
+            val density = LocalDensity.current
             val allFolderNames = remember(itemsToDisplay) {
                 itemsToDisplay.filterIsInstance<ScenarioListItem.FolderHeader>().map { it.name }
             }
@@ -215,6 +228,11 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                         // Let the last folder menu clear Add and Copy.
                         contentPadding = PaddingValues(bottom = 144.dp),
                     ) {
+                        // Real list rows supply scroll room without changing the drag library's
+                        // content coordinates. Neither spacer is a drop target.
+                        if (anchor != null) item(key = "pickup-before") {
+                            Spacer(Modifier.height(with(density) { anchor.before.toDp() }))
+                        }
                         itemsIndexed(
                             items = itemsToDisplay,
                             key = { _, item -> item.key },
@@ -307,6 +325,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                     )
                                 }
                             }
+                        }
+                        if (anchor != null) item(key = "pickup-after") {
+                            Spacer(Modifier.height(with(density) { anchor.after.toDp() }))
                         }
                     }
                 }
@@ -476,5 +497,26 @@ private fun Modifier.foldIntoHeader(fraction: () -> Float) = clipToBounds().layo
     val remaining = fraction()
     layout(child.width, (child.height * remaining).toInt()) {
         child.placeWithLayer(0, 0) { alpha = remaining }
+    }
+}
+
+// Folding can make the entire list shorter than the viewport. Reserve space on both
+// sides of the pickup until release, and stop pinning once reordering or scrolling starts.
+private class FolderPickup(
+    val owner: ScreenEventReorderState,
+    private val key: Any,
+    private val offset: Int,
+    viewportHeight: Int,
+) {
+    val before = offset.coerceAtLeast(0)
+    val after = (viewportHeight - before).coerceAtLeast(0)
+    private val initial = owner.items
+    private var scrolling = false
+
+    fun pin(state: LazyListState, rows: List<ScenarioListItem>) {
+        if (state.isScrollInProgress) scrolling = true
+        if (scrolling || owner.items !== initial) return
+        val index = rows.indexOfFirst { it.key == key }
+        if (index >= 0) state.requestScrollToItem(index + 1, -offset)
     }
 }
