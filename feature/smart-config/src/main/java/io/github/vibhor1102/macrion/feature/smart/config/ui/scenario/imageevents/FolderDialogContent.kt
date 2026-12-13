@@ -35,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,16 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.config.R
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal sealed interface FolderDialog {
-    data class Move(val id: Identifier, val name: String, val folder: String?) : FolderDialog
     data object Create : FolderDialog
     data class Rename(val name: String) : FolderDialog
     data class Delete(val name: String) : FolderDialog
@@ -75,43 +70,11 @@ internal fun FolderDialogContent(
     existingNames: Collection<String>,
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
-    onMove: (Identifier, String?) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String, Boolean) -> Unit,
 ) {
     key(dialog) {
         when (dialog) {
-            is FolderDialog.Move -> InlineModalDialogContent(
-                onDismissRequest = onDismiss,
-                title = { Text(stringResource(R.string.folder_move_event)) },
-                text = {
-                    Column {
-                        Text(dialog.name, style = MaterialTheme.typography.titleSmall)
-                        val destinations = listOf(null) + existingNames
-                        destinations.forEach { destination ->
-                            TextButton(
-                                enabled = destination != dialog.folder,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    onMove(dialog.id, destination)
-                                    onDismiss()
-                                },
-                            ) {
-                                Icon(
-                                    painterResource(if (destination == null) UiR.drawable.ic_move else UiR.drawable.ic_folder),
-                                    contentDescription = null,
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    destination ?: stringResource(R.string.folder_ungrouped_label),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.generic_cancel)) } },
-            )
             FolderDialog.Create -> FolderNameDialog(
                 originalName = null,
                 existingNames = existingNames,

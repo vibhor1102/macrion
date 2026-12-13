@@ -66,6 +66,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.Local
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.UiImageEvent
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.EventListRow
+import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.EventFolders
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.FolderEndBoundaryRow
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.FolderHeaderRow
 import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
@@ -298,13 +299,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                         reorderableState = reorderableState,
                                         currentFolderContext = listItem.folderName,
                                         foldingModifier = if (listItem.folderName != null) foldModifier else null,
-                                        onMoveToFolder = if (allFolderNames.isEmpty()) null else {
-                                            {
-                                                folderDialog = FolderDialog.Move(
-                                                    listItem.item.event.id, listItem.item.name, listItem.folderName,
-                                                )
-                                            }
-                                        },
+                                        folderNames = allFolderNames,
                                         onEventClick = remember(listItem.item.event) { { onEventItemClicked(listItem.item.event) } },
                                         dragGestureDetector = detector,
                                         onMoveEvent = reorder::moveOnce,
@@ -328,7 +323,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                             existingNames = allFolderNames,
                             onDismiss = { folderDialog = null },
                             onCreate = viewModel::createFolder,
-                            onMove = { id, folder -> viewModel.moveToFolder(id, folder) },
                             onRename = { oldName, newName ->
                                 viewModel.renameFolder(oldName, newName)
                                 if (oldName in collapsedFolders) {
@@ -358,7 +352,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         onEventClick: () -> Unit,
         dragGestureDetector: DragGestureDetector,
         onMoveEvent: (Int, Int) -> Boolean,
-        onMoveToFolder: (() -> Unit)?,
+        folderNames: List<String>,
         context: Context,
     ) {
         val anchorType = when (index) {
@@ -421,7 +415,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     handleInteractionSource = handleInteractionSource,
                     accessibilityActions = accessibilityActions,
                     isInFolder = currentFolderContext != null,
-                    onMoveToFolder = onMoveToFolder,
+                    folders = if (folderNames.isEmpty()) null else EventFolders(folderNames, currentFolderContext) {
+                        viewModel.moveToFolder(item.event.id, it)
+                    },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }

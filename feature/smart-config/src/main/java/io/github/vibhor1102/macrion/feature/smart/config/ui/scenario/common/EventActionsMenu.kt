@@ -1,6 +1,9 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -24,25 +27,43 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EventListActions
 
-private enum class EventMenuStep { Options, Duplicate, CopyFailed, ConfirmDelete }
+internal class EventFolders(
+    val names: List<String>,
+    val current: String?,
+    val move: (String?) -> Unit,
+)
+
+private enum class EventMenuStep { Options, Folders, Duplicate, CopyFailed, ConfirmDelete }
 
 @Composable
 internal fun EventActionsMenu(
     actions: EventListActions,
     onEdit: () -> Unit,
-    onMoveToFolder: (() -> Unit)?,
+    folders: EventFolders?,
     onDismiss: () -> Unit,
 ) {
     var step by remember(actions) { mutableStateOf(EventMenuStep.Options) }
     val event = actions.event
     when (step) {
-        EventMenuStep.Options -> DropdownMenu(
+        EventMenuStep.Options, EventMenuStep.Folders -> DropdownMenu(
+            scrollState = key(step) { rememberScrollState() },
             expanded = true,
             onDismissRequest = onDismiss,
             offset = DpOffset(16.dp, 0.dp),
             shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ) {
+            if (step == EventMenuStep.Folders && folders != null) {
+                FolderDestinations(
+                    folders = folders,
+                    onBack = { step = EventMenuStep.Options },
+                    onSelect = { destination ->
+                        onDismiss()
+                        if (actions.isCurrent()) folders.move(destination)
+                    },
+                )
+                return@DropdownMenu
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.generic_modify)) },
                 leadingIcon = { Icon(painterResource(UiR.drawable.ic_write), null) },
@@ -56,13 +77,10 @@ internal fun EventActionsMenu(
                 leadingIcon = { Icon(painterResource(UiR.drawable.ic_copy), null) },
                 onClick = { step = EventMenuStep.Duplicate },
             )
-            if (onMoveToFolder != null) DropdownMenuItem(
+            if (folders != null) DropdownMenuItem(
                 text = { Text(stringResource(R.string.folder_move_event)) },
                 leadingIcon = { Icon(painterResource(UiR.drawable.ic_folder), null) },
-                onClick = {
-                    onDismiss()
-                    if (actions.isCurrent()) onMoveToFolder()
-                },
+                onClick = { step = EventMenuStep.Folders },
             )
             DropdownMenuItem(
                 text = {
@@ -111,6 +129,34 @@ internal fun EventActionsMenu(
                 actions.delete()
             },
             onDismissRequest = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun FolderDestinations(
+    folders: EventFolders,
+    onBack: () -> Unit,
+    onSelect: (String?) -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.folder_move_event), style = MaterialTheme.typography.titleSmall) },
+        leadingIcon = { Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.event_menu_options)) },
+        onClick = onBack,
+    )
+    HorizontalDivider()
+    for (name in folders.names) {
+        if (name == folders.current) continue
+        DropdownMenuItem(
+            text = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(painterResource(UiR.drawable.ic_folder), null) },
+            onClick = { onSelect(name) },
+        )
+    }
+    if (folders.current != null) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.folder_ungrouped_label)) },
+            onClick = { onSelect(null) },
         )
     }
 }

@@ -81,7 +81,7 @@ internal fun EventListRow(
     dragFolderFeedback: String? = null,
     accessibilityActions: List<CustomAccessibilityAction> = emptyList(),
     isInFolder: Boolean = false,
-    onMoveToFolder: (() -> Unit)? = null,
+    folders: EventFolders? = null,
 ) {
     var menu by remember(event) { mutableStateOf<EventListActions?>(null) }
     val rowBackground by animateColorAsState(
@@ -111,7 +111,7 @@ internal fun EventListRow(
             EventActionsMenu(
                 actions = actions,
                 onEdit = onClick,
-                onMoveToFolder = onMoveToFolder,
+                folders = folders,
                 onDismiss = { menu = null },
             )
         }
