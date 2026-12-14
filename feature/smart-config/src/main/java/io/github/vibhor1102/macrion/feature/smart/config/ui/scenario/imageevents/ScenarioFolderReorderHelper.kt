@@ -108,121 +108,114 @@ object ScenarioFolderReorderHelper {
         val movedKeys = moved.map { it.key }
         if (movedKeys.size != startingKeys.size || movedKeys.toSet() != startingKeys.toSet()) return null
 
-        return ReorderedScenarioLayout(
-            events = reconstructEvents(moved, currentEvents).mapIndexed { priority, event -> event.copy(priority = priority) },
-            folders = reconstructFolders(moved, currentEvents),
-        )
-    }
+        // Folder positions and priorities both count actual events, including hidden members.
+        val events = ArrayList<ScreenEvent>(currentEvents.size)
+        val folders = mutableListOf<ScenarioFolder>()
+        val remaining = currentEvents.associateByTo(mutableMapOf()) { it.event.id }
+        val members = currentEvents.groupBy { it.folder?.trim()?.ifEmpty { null } }
+        var openFolder: String? = null
 
-    /** Capture every header, even an empty one, at its position in the full event sequence. */
-    fun reconstructFolders(
-        items: List<ScenarioListItem>,
-        allSourceEvents: List<UiImageEvent>,
-    ): List<ScenarioFolder> {
-        val counts = allSourceEvents.groupingBy { it.folder?.trim() }.eachCount()
-        var eventIndex = 0
-        return buildList {
-            items.forEach { item ->
-                when (item) {
-                    is ScenarioListItem.FolderHeader -> {
-                        add(ScenarioFolder(item.name, eventIndex))
-                        if (!item.isExpanded) eventIndex += counts[item.name] ?: 0
-                    }
-                    is ScenarioListItem.EventItem -> eventIndex++
-                    is ScenarioListItem.FolderEndBoundary -> Unit
-                }
-            }
+        fun append(item: UiImageEvent, folder: String?): Boolean {
+            val event = remaining.remove(item.event.id)?.event ?: return false
+            events.add(event.copy(folder = folder, priority = events.size))
+            return true
         }
-    }
 
-    /**
-     * Computes the effective folder context at [targetIndex] in the list.
-     * Returns null if [targetIndex] is outside any folder or after a folder boundary.
-     */
-    fun getEffectiveFolderAt(items: List<ScenarioListItem>, targetIndex: Int): String? {
-        var activeFolder: String? = null
-        for (i in 0 until targetIndex.coerceAtMost(items.size)) {
-            when (val item = items[i]) {
+        for (row in moved) {
+            when (row) {
                 is ScenarioListItem.FolderHeader -> {
-                    activeFolder = if (item.isExpanded) item.name else null
+                    if (openFolder != null || row.isExpanded != (row.name !in collapsedFolders)) return null
+                    folders.add(ScenarioFolder(row.name, events.size))
+                    if (row.isExpanded) {
+                        openFolder = row.name
+                    } else {
+                        for (member in members[row.name].orEmpty()) {
+                            if (!append(member, row.name)) return null
+                        }
+                    }
                 }
                 is ScenarioListItem.FolderEndBoundary -> {
-                    activeFolder = null
+                    if (openFolder != row.folderName) return null
+                    openFolder = null
                 }
-                is ScenarioListItem.EventItem -> { /* preserves current activeFolder */ }
+                is ScenarioListItem.EventItem -> if (!append(row.item, openFolder)) return null
             }
         }
-        return activeFolder
+        if (openFolder != null || events.size != currentEvents.size) return null
+        return ReorderedScenarioLayout(events, folders)
     }
 
-    /**
-     * Moves an item from [fromIndex] to [toIndex] respecting folder boundaries and
-     * collapsed folder integrity.
-     */
+    /** Rows record their preview membership, so feedback does not scan the list for every row. */
+    fun getEffectiveFolderAt(items: List<ScenarioListItem>, targetIndex: Int): String? =
+        when (val previous = items.getOrNull(targetIndex - 1)) {
+            is ScenarioListItem.FolderHeader -> previous.name.takeIf { previous.isExpanded }
+            is ScenarioListItem.EventItem -> previous.folderName
+            else -> null
+        }
+
+    internal fun folderEnd(items: List<ScenarioListItem>, index: Int): Int {
+        val header = items[index] as ScenarioListItem.FolderHeader
+        if (!header.isExpanded) return index
+        return (index + 1..items.lastIndex).first { items[it] is ScenarioListItem.FolderEndBoundary }
+    }
+
+    /** A folder and its members move as a single unit, including for menu actions. */
+    private fun blockAt(items: List<ScenarioListItem>, index: Int): IntRange {
+        val start = when (val row = items[index]) {
+            is ScenarioListItem.FolderHeader -> index
+            is ScenarioListItem.FolderEndBoundary -> indexOfHeader(items, row.folderName)
+            is ScenarioListItem.EventItem -> row.folderName?.let { indexOfHeader(items, it) } ?: return index..index
+        }
+        return start..folderEnd(items, start)
+    }
+
+    private fun indexOfHeader(items: List<ScenarioListItem>, name: String) =
+        items.indexOfFirst { it is ScenarioListItem.FolderHeader && it.name == name }
+
     fun moveItem(
         items: List<ScenarioListItem>,
         fromIndex: Int,
         toIndex: Int,
     ): List<ScenarioListItem> {
-        if (fromIndex !in items.indices || toIndex !in items.indices || fromIndex == toIndex) {
-            return items
-        }
-
-        val list = items.toMutableList()
-        val draggedItem = list[fromIndex]
-
-        // End markers cannot be dragged. Headers can only be moved when all folders are collapsed.
-        if (draggedItem is ScenarioListItem.FolderEndBoundary ||
-            (draggedItem is ScenarioListItem.FolderHeader && items.any { it is ScenarioListItem.FolderHeader && it.isExpanded })) {
-            return items
-        }
-
-        val item = list.removeAt(fromIndex)
-        list.add(toIndex, item)
-        return list
-    }
-
-    /**
-     * Reconstructs the complete list of [ScreenEvent] from the visible items.
-     * Events positioned between an expanded [ScenarioListItem.FolderHeader] and
-     * [ScenarioListItem.FolderEndBoundary] adopt that folder's name.
-     * Events positioned outside any folder adopt null (ungrouped).
-     * Collapsed folders atomically emit all of their member events.
-     */
-    fun reconstructEvents(
-        visibleItems: List<ScenarioListItem>,
-        allSourceEvents: List<UiImageEvent>,
-    ): List<ScreenEvent> {
-        val result = mutableListOf<ScreenEvent>()
-        var currentFolder: String? = null
-        val seenEventIds = mutableSetOf<Identifier>()
-        val eventsById = allSourceEvents.associateBy { it.event.id }
-        val eventsByFolder = allSourceEvents.groupBy { it.folder?.trim()?.ifEmpty { null } }
-
-        for (item in visibleItems) {
-            when (item) {
-                is ScenarioListItem.FolderHeader -> {
-                    currentFolder = item.name.takeIf { item.isExpanded }
-                    if (!item.isExpanded) {
-                        for (member in eventsByFolder[item.name].orEmpty()) {
-                            if (seenEventIds.add(member.event.id)) result.add(member.event.copy(folder = item.name))
-                        }
-                    }
-                }
-                is ScenarioListItem.FolderEndBoundary -> currentFolder = null
-                is ScenarioListItem.EventItem -> {
-                    val event = eventsById[item.item.event.id]?.event ?: continue
-                    if (seenEventIds.add(event.id)) result.add(event.copy(folder = currentFolder))
+        if (fromIndex !in items.indices || toIndex !in items.indices || fromIndex == toIndex) return items
+        return when (val row = items[fromIndex]) {
+            is ScenarioListItem.FolderEndBoundary -> items
+            is ScenarioListItem.EventItem -> items.toMutableList().apply {
+                removeAt(fromIndex)
+                add(toIndex, row.copy(folderName = getEffectiveFolderAt(this, toIndex)))
+            }
+            is ScenarioListItem.FolderHeader -> {
+                val source = blockAt(items, fromIndex)
+                if (toIndex in source) return items
+                val target = blockAt(items, toIndex)
+                val block = items.slice(source)
+                items.toMutableList().apply {
+                    subList(source.first, source.last + 1).clear()
+                    addAll(if (fromIndex < toIndex) target.last + 1 - block.size else target.first, block)
                 }
             }
         }
+    }
 
-        // Hidden or unrepresented events keep their current values.
-        for (item in allSourceEvents) {
-            if (seenEventIds.add(item.event.id)) result.add(item.event)
+    /** Use an expanded projection for direct moves, leaving the saved expansion preferences alone. */
+    internal fun moveToFolder(
+        events: List<UiImageEvent>,
+        folders: List<ScenarioFolder>,
+        eventId: Identifier,
+        destination: String?,
+    ): ReorderedScenarioLayout? {
+        val rows = buildVisibleItems(events, folders, emptySet())
+        val from = rows.indexOfFirst { it is ScenarioListItem.EventItem && it.item.event.id == eventId }
+        val event = rows.getOrNull(from) as? ScenarioListItem.EventItem ?: return null
+        if (event.folderName == destination) return null
+
+        // Append inside the destination, or just after the source folder when ungrouping.
+        val end = rows.indexOfFirst {
+            it is ScenarioListItem.FolderEndBoundary && it.folderName == (destination ?: event.folderName)
         }
-
-        return result
+        if (end < 0) return null
+        val to = if (destination != null && from < end) end - 1 else end
+        return applyLayout(rows, moveItem(rows, from, to), events, folders, emptySet())
     }
 }
 

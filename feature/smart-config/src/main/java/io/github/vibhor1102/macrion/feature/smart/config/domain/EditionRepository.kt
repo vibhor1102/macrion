@@ -242,6 +242,8 @@ class EditionRepository @Inject constructor(
 
     fun deleteScreenEvents(events: List<ScreenEvent>) = scenarioEditor.deleteScreenEvents(events)
 
+    internal fun actionsFor(event: Event) = EventListActions(event, this, scenarioEditor)
+
     fun getScreenEvents(): List<ScreenEvent> = scenarioEditor.getScreenEvents()
 
     fun addNewCounter(counter: Counter) {

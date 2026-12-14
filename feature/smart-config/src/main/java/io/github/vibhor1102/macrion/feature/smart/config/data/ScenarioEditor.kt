@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.data
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
@@ -171,6 +172,42 @@ internal class ScenarioEditor {
         val layout = reconcileEventLayout(before, scenario.folders, getScreenEvents())
         imageEventsEditor.updateList(layout.events)
         _editedScenario.value = scenario.copy(folders = layout.folders)
+    }
+
+    fun isReferenced(event: Event): Boolean = getAllEditedEvents().any { other ->
+        other.id != event.id && other.actions.any { action ->
+            action is ToggleEvent && !action.toggleAll && action.eventToggles.any { it.targetEventId == event.id }
+        }
+    }
+
+    /** Insert beside the source in the draft. Only screen events persist an execution priority. */
+    fun insertDuplicate(source: Event, copy: Event) {
+        val scenario = editedScenario.value ?: return
+        when (copy) {
+            is ScreenEvent -> {
+                val events = getScreenEvents()
+                val index = events.indexOfFirst { it.id == source.id }
+                if (index < 0) return
+                val folders = completeFolders(events, scenario.folders).map {
+                    if (it.eventIndex > index) it.copy(eventIndex = it.eventIndex + 1) else it
+                }
+                imageEventsEditor.updateList(events.toMutableList().apply { add(index + 1, copy) })
+                updateEditedScenario(scenario.copy(folders = folders))
+            }
+            is TriggerEvent -> {
+                val events = triggerEventsEditor.editedList.value ?: return
+                val index = events.indexOfFirst { it.id == source.id }
+                if (index < 0) return
+                triggerEventsEditor.updateList(events.toMutableList().apply { add(index + 1, copy) })
+            }
+        }
+    }
+
+    fun deleteEvent(event: Event) {
+        when (event) {
+            is ScreenEvent -> deleteScreenEvents(listOf(event))
+            is TriggerEvent -> deleteAllReferencesToEvent(event)
+        }
     }
 
     fun deleteScreenEvents(events: List<ScreenEvent>) = preservingFolderPositions {

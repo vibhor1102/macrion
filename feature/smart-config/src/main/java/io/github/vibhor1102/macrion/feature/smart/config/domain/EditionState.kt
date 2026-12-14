@@ -22,7 +22,6 @@ import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.requiredPositionConditions
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
@@ -211,18 +210,8 @@ internal class EditionState internal constructor(
     override fun isEventIdValidInEditedScenario(eventId: Identifier): Boolean =
         getAllEditedEvents().find { eventId == it.id } != null
 
-    override fun isEditedEventReferencedByAction(): Boolean {
-        val event = getEditedEvent() ?: return false
-        val scenarioEvents = getAllEditedEvents()
-
-        return scenarioEvents.find { scenarioEvent ->
-            if (scenarioEvent.id == event.id) return@find false
-
-            scenarioEvent.actions.find { action ->
-                action is ToggleEvent && !action.toggleAll && action.eventToggles.find { it.targetEventId == event.id } != null
-            } != null
-        } != null
-    }
+    override fun isEditedEventReferencedByAction(): Boolean =
+        getEditedEvent()?.let(editor::isReferenced) ?: false
 
     override fun isEditedConditionRequiredByAction(): Boolean {
         val event = getEditedEvent() as? ScreenEvent ?: return false

@@ -53,6 +53,8 @@ class TriggerEventListViewModel @Inject constructor(
     fun createNewEvent(context: Context): TriggerEvent =
         editionRepository.editedItemsBuilder. createNewTriggerEvent(context)
 
+    internal val actionsFor = editionRepository::actionsFor
+
     fun startEventEdition(event: TriggerEvent): Boolean = editionRepository.startEventEdition(event)
 
     /** Add or update an event. If the event id is unset, it will be added. If not, updated. */

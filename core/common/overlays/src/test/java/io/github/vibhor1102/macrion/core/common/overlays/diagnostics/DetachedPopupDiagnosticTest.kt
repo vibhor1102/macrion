@@ -4,7 +4,6 @@ package io.github.vibhor1102.macrion.core.common.overlays.diagnostics
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.disposeTabCompositionsOnDetach
 import android.content.ContextWrapper
 import android.os.IBinder
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -17,28 +16,28 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import org.junit.Assert.*
+import io.github.vibhor1102.macrion.core.common.overlays.ComposeFrameRule
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
-import java.time.Duration
 
 /** Diagnostic reproduction of the editor's AndroidView-hosted, retained tab composition. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class DetachedPopupDiagnosticTest {
+    @get:Rule val frames = ComposeFrameRule()
+
     @Test fun disposingDetachedTabPreventsPopupRequestAndAllowsReopening() {
         checkDetachedPopup(true)
         checkDetachedPopup(false)
     }
 
     private fun checkDetachedPopup(retainComposition: Boolean) {
-        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
-        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         val expanded = mutableStateOf(false)
@@ -63,11 +62,12 @@ class DetachedPopupDiagnosticTest {
         val container = FrameLayout(activity).apply { addView(child) }
         if (!retainComposition) container.disposeTabCompositionsOnDetach()
         val host = ComposeView(activity).apply {
+            setParentCompositionContext(frames.recomposer)
             setContent { AndroidView(factory = { container }) }
         }
         activity.setContentView(host)
         controller.visible()
-        pumpFrames()
+        frames.pumpFrames()
         assertTrue(child.isAttachedToWindow)
         assertTrue(child.hasComposition)
         assertNotNull(child.applicationWindowToken)
@@ -75,7 +75,7 @@ class DetachedPopupDiagnosticTest {
         expanded.value = true
         container.removeView(child)
         assertNull(child.applicationWindowToken)
-        pumpFrames()
+        frames.pumpFrames()
         if (retainComposition) {
             assertTrue("Retained tab should still own its composition", child.hasComposition)
             assertEquals("Detached tab attempted to open a popup", 1, popupTokens.size)
@@ -91,26 +91,14 @@ class DetachedPopupDiagnosticTest {
                 View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY))
             child.layout(0, 0, 200, 200)
             child.viewTreeObserver.dispatchOnPreDraw()
-            pumpFrames()
+            frames.pumpFrames()
             assertTrue("Tab composition is recreated on return", child.hasComposition)
             expanded.value = true
-            pumpFrames()
-            // Snapshot notifications also run on a background coroutine dispatcher.
-            // Allow that dispatcher to deliver invalidations while advancing the UI frames.
-            val deadline = System.nanoTime() + 2_000_000_000L
-            while (popupTokens.isEmpty() && System.nanoTime() < deadline) {
-                Thread.sleep(10)
-                pumpFrames()
-            }
+            frames.pumpFrames()
             assertEquals(1, popupTokens.size)
             assertNotNull("Reopened popup uses the attached window", popupTokens.single())
         }
         child.disposeComposition()
         controller.pause().stop().destroy()
-    }
-
-    private fun pumpFrames() {
-        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-        repeat(10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32)) }
     }
 }

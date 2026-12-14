@@ -8,7 +8,13 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
+import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
@@ -35,6 +41,63 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class EditionRepositoryTests {
+    @Test
+    fun rowDuplicateKeepsTheFolderAndShiftsLaterHeadersWithoutReusingIds() = runTest {
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600).copy(
+            folders = listOf(ScenarioFolder("A", 0), ScenarioFolder("Empty", 1)),
+        )
+        val source = ScreenEvent(Identifier(databaseId = 4), scenario.id, "Read", OR,
+            priority = 0, keepDetecting = false, cooldownMs = 0, folder = "A")
+        val next = source.copy(id = Identifier(databaseId = 5), name = "Read (2)", folder = null, priority = 1)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, listOf(source, next), emptyList(), emptyList())
+        }
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        val menu = edition.actionsFor(source)
+        assertTrue(menu.duplicate())
+        val result = edition.getScreenEvents()
+        assertEquals(listOf("Read", "Read (3)", "Read (2)"), result.map { it.name })
+        assertEquals(listOf(0, 1, 2), result.map { it.priority })
+        assertEquals("A", result[1].folder)
+        assertEquals(3, result.map { it.id }.distinct().size)
+        assertEquals(ScenarioFolder("Empty", 2), edition.editionState.getScenario()?.folders?.last())
+
+        edition.stopEdition()
+        assertTrue(edition.startEdition(3))
+        menu.delete()
+        menu.toggleInitialState()
+        assertFalse(menu.duplicate())
+        assertEquals(listOf(source, next), edition.getScreenEvents())
+    }
+
+    @Test
+    fun triggerMenuUsesTheCurrentDraftAndCleansUpScreenReferences() = runTest {
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val trigger = TriggerEvent(Identifier(databaseId = 4), scenario.id, "Timer", OR)
+        val screenId = Identifier(databaseId = 5)
+        val actionId = Identifier(databaseId = 6)
+        val action = ToggleEvent(actionId, screenId, priority = 0, eventToggles = listOf(
+            EventToggle(Identifier(databaseId = 7), actionId, trigger.id, ToggleEvent.ToggleType.ENABLE),
+        ))
+        val screen = ScreenEvent(screenId, scenario.id, "Read", OR, actions = listOf(action),
+            priority = 0, keepDetecting = false, cooldownMs = 0)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, listOf(screen), listOf(trigger), emptyList())
+        }
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        val menu = edition.actionsFor(trigger)
+        assertTrue(menu.isReferenced())
+        assertTrue(menu.duplicate())
+        menu.toggleInitialState()
+        val events = edition.editionState.getAllEditedEvents().filterIsInstance<TriggerEvent>()
+        assertEquals(listOf(false, true), events.map { it.enabledOnStart })
+        edition.actionsFor(events.first()).delete()
+        assertEquals(listOf(screenId, events.last().id), edition.editionState.getAllEditedEvents().map { it.id })
+        assertTrue((edition.getScreenEvents().single().actions.single() as ToggleEvent).eventToggles.isEmpty())
+    }
+
     @Test
     fun withdrawnEditorRequestDoesNotCreateADraftAfterTheScenarioLoads() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
