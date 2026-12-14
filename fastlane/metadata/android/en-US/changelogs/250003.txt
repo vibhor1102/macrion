@@ -1,0 +1,3 @@
+Long-press events to edit, duplicate, delete, change their initial state, or move them between folders. Drag folders without collapsing them first, or expand all folders at once.
+
+Fixed the disappearing Copy button reported by @moonstorm99 and incorrect event ordering after repeated drag-and-drop operations.

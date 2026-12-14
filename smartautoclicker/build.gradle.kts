@@ -109,8 +109,8 @@ android {
     defaultConfig {
         applicationId = getExtraActualApplicationId()
 
-        versionCode = 24
-        versionName = "0.7.7"
+        versionCode = 25
+        versionName = "0.7.8"
     }
 
     buildTypes {
