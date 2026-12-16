@@ -141,6 +141,10 @@
     <string name="settings_support_title">Підтримка</string>
     <string name="settings_github">Відвідати GitHub</string>
     <string name="settings_discord">Приєднатися до сервера Discord</string>
+    <string name="settings_link_error_title">Не вдалося відкрити посилання</string>
+    <string name="settings_link_error_message">Ви можете скопіювати посилання та вставити його в браузер.</string>
+    <string name="settings_copy_link">Копіювати посилання</string>
+    <string name="settings_link_copied">Посилання скопійовано</string>
     <string name="settings_report_bug">Повідомити про помилку</string>
 
 
