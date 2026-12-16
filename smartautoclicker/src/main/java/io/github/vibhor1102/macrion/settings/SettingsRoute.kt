@@ -48,6 +48,8 @@ internal fun SettingsRoute(
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
     onReportBug: () -> Unit,
+    failedUrl: String?,
+    onDismissLinkError: () -> Unit,
 ) {
     val isScenarioFiltersEnabled by viewModel.isScenarioFiltersUiEnabled.collectAsStateWithLifecycle(false)
     val isScenarioSwitcherEnabled by viewModel.isScenarioSwitcherEnabled.collectAsStateWithLifecycle(false)
@@ -240,6 +242,31 @@ internal fun SettingsRoute(
             onJoinDiscord = onJoinDiscord,
             onReportBug = onReportBug,
         )
+
+        if (failedUrl != null) {
+            AlertDialog(
+                onDismissRequest = onDismissLinkError,
+                title = { Text(stringResource(R.string.settings_link_error_title)) },
+                text = { Text(stringResource(R.string.settings_link_error_message)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Macrion link", failedUrl))
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(context, R.string.settings_link_copied, Toast.LENGTH_SHORT).show()
+                        }
+                        onDismissLinkError()
+                    }) {
+                        Text(stringResource(R.string.settings_copy_link))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissLinkError) {
+                        Text(stringResource(R.string.menu_item_title_cancel))
+                    }
+                },
+            )
+        }
 
         if (showTroubleshooting) {
             AccessibilityTroubleshootingDialog(

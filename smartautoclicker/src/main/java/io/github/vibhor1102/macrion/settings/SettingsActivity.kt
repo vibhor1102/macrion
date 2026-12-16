@@ -15,18 +15,23 @@
  */
 package io.github.vibhor1102.macrion.settings
 
-import android.os.Bundle
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
-import io.github.vibhor1102.macrion.crash.CrashReportsActivity
-import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
-import io.github.vibhor1102.macrion.BuildConfig
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.vibhor1102.macrion.BuildConfig
+import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
+import io.github.vibhor1102.macrion.crash.CrashReportsActivity
 
 @AndroidEntryPoint
 class SettingsActivity : ComponentActivity() {
@@ -38,7 +43,23 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CrashDiagnostics.record(CrashDiagnostics.Event.SETTINGS_OPENED)
         setContent {
+            var failedUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+            fun openUrl(url: String) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                    return
+                } catch (error: ActivityNotFoundException) {
+                    CrashDiagnostics.recordFailure(error)
+                } catch (error: SecurityException) {
+                    CrashDiagnostics.recordFailure(error)
+                }
+                failedUrl = url
+            }
+
             SettingsRoute(
+                failedUrl = failedUrl,
+                onDismissLinkError = { failedUrl = null },
                 viewModel = viewModel,
                 onNavigateBack = ::finish,
                 onShowCrashReports = { startActivity(Intent(this, CrashReportsActivity::class.java)) },
@@ -47,10 +68,6 @@ class SettingsActivity : ComponentActivity() {
                 onReportBug = { openUrl(createBugReportUrl()) },
             )
         }
-    }
-
-    private fun openUrl(url: String) {
-        startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
     }
 
     private fun createBugReportUrl(): String = BUG_REPORT_URL.toUri().buildUpon()
