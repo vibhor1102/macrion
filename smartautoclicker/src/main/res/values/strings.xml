@@ -157,6 +157,10 @@
     <string name="settings_support_title">Support</string>
     <string name="settings_github">Visit GitHub</string>
     <string name="settings_discord">Join the Discord server</string>
+    <string name="settings_link_error_title">Couldn’t open link</string>
+    <string name="settings_link_error_message">You can copy the link and paste it into a browser.</string>
+    <string name="settings_copy_link">Copy link</string>
+    <string name="settings_link_copied">Link copied</string>
     <string name="settings_report_bug">Report a bug</string>
 
 

@@ -147,6 +147,10 @@
     <string name="settings_support_title">Assistance</string>
     <string name="settings_github">Visiter GitHub</string>
     <string name="settings_discord">Rejoindre le serveur Discord</string>
+    <string name="settings_link_error_title">Impossible d’ouvrir le lien</string>
+    <string name="settings_link_error_message">Vous pouvez copier le lien et le coller dans un navigateur.</string>
+    <string name="settings_copy_link">Copier le lien</string>
+    <string name="settings_link_copied">Lien copié</string>
     <string name="settings_report_bug">Signaler un bug</string>
 
 

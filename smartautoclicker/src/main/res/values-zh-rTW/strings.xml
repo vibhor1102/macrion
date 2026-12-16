@@ -91,6 +91,10 @@
     <string name="settings_support_title">支援</string>
     <string name="settings_github">造訪 GitHub</string>
     <string name="settings_discord">加入 Discord 伺服器</string>
+    <string name="settings_link_error_title">無法開啟連結</string>
+    <string name="settings_link_error_message">你可以複製連結並貼到瀏覽器中。</string>
+    <string name="settings_copy_link">複製連結</string>
+    <string name="settings_link_copied">已複製連結</string>
     <string name="settings_report_bug">回報問題</string>
 
     <string name="dialog_condition_migration_title">移轉</string>

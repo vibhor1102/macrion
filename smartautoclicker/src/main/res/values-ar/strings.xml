@@ -156,6 +156,10 @@
     <string name="settings_support_title">الدعم</string>
     <string name="settings_github">زيارة GitHub</string>
     <string name="settings_discord">الانضمام إلى خادم Discord</string>
+    <string name="settings_link_error_title">تعذّر فتح الرابط</string>
+    <string name="settings_link_error_message">يمكنك نسخ الرابط ولصقه في المتصفح.</string>
+    <string name="settings_copy_link">نسخ الرابط</string>
+    <string name="settings_link_copied">تم نسخ الرابط</string>
     <string name="settings_report_bug">الإبلاغ عن خطأ</string>
 
 
