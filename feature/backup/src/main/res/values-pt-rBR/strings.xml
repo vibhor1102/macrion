@@ -101,4 +101,8 @@
     <string name="backup_feature_hold">Toque mantido persistente</string>
     <string name="backup_feature_timing">Sequência de movimentos temporizados</string>
     <string name="backup_feature_coordinates">Coordenadas dinâmicas do gesto</string>
+    <string name="button_backup_save_to_downloads">Salvar em Downloads</string>
+    <string name="message_backup_export_no_picker_downloads">Não foi possível abrir o seletor de arquivos. Salvar este backup em Downloads?</string>
+    <string name="message_backup_export_no_picker_unsupported">Este dispositivo não tem um seletor de arquivos para escolher onde salvar, e salvar diretamente em Downloads exige o Android 10 ou posterior. Instale ou ative um app de arquivos para exportar backups.</string>
+    <string name="message_backup_create_saved_to_downloads">Salvo em Downloads como %1$s.</string>
 </resources>

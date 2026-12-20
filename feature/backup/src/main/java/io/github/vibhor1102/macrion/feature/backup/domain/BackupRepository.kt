@@ -24,6 +24,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveRestorer
 import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveWriter
+import io.github.vibhor1102.macrion.feature.backup.data.BackupDownloadsDestination
+import io.github.vibhor1102.macrion.feature.backup.data.DownloadsExportResult
 
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
@@ -71,8 +73,11 @@ class BackupRepository @Inject constructor(
     )
 
     private val archiveWriter = BackupArchiveWriter(context.filesDir, context.cacheDir, context.contentResolver)
+    private val downloadsDestination = BackupDownloadsDestination(context.contentResolver)
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
     private val cleanup = BackupCleanup(context.cacheDir, ioDispatcher, smartRepository::discardUnreferencedConditionImages)
+
+    internal fun isDownloadsExportSupported(): Boolean = downloadsDestination.isSupported
 
     internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan {
         cleanup.awaitInitialCleanup()
@@ -155,6 +160,49 @@ class BackupRepository @Inject constructor(
             ))
         } else {
             send(Backup.Error())
+        }
+    }
+
+    internal fun createNativeScenarioBackupToDownloads(
+        fileName: String,
+        dumbScenarios: List<Long>,
+        smartScenarios: List<Long>,
+        screenSize: Point,
+    ) = flow {
+        val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false)
+        try {
+            emitAll(createPreparedScenarioBackupToDownloads(fileName, plan, screenSize))
+        } finally {
+            releasePreparedExport(plan)
+        }
+    }
+
+    internal fun createPreparedScenarioBackupToDownloads(
+        fileName: String,
+        prepared: PreparedBackupExport,
+        screenSize: Point,
+    ) = channelFlow {
+        val plan = prepared.value
+        require(
+            plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
+        ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
+        cleanup.awaitInitialCleanup()
+        val result = downloadsDestination.withPendingExport(fileName) { uri ->
+            archiveWriter.write(uri, plan, screenSize) { current, total ->
+                send(Backup.Loading(current, total))
+            }
+        }
+        when (result) {
+            is DownloadsExportResult.Saved -> send(Backup.Completed(
+                successCount = plan.dumbScenarios.size + plan.smartScenarios.size,
+                failureCount = 0,
+                compatWarning = false,
+                klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
+                omittedComponentCount = plan.omittedComponentCount,
+                savedToDownloadsFileName = result.displayName,
+            ))
+            DownloadsExportResult.Unsupported,
+            DownloadsExportResult.Failed -> send(Backup.Error())
         }
     }
 

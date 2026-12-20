@@ -41,6 +41,7 @@ sealed class Backup {
         val compatWarning: Boolean,
         val klickrCompatibleExport: Boolean = false,
         val omittedComponentCount: Int = 0,
+        val savedToDownloadsFileName: String? = null,
     ) : Backup()
 
     /** The backup has encountered an error and has stopped. */
