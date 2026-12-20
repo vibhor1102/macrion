@@ -161,7 +161,6 @@ class BackupViewModel @Inject constructor(
         val state = if (repository.isDownloadsExportSupported()) {
             BackupDialogPresentation.exportPickerUnavailableDownloadsFallback(
                 context,
-                fileName = exportFileName(session.klickrCompatibleExport),
                 klickrCompatibleExport = session.klickrCompatibleExport,
             )
         } else {

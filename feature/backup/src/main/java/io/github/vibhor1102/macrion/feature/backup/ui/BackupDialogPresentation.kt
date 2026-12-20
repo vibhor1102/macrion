@@ -148,13 +148,12 @@ internal object BackupDialogPresentation {
 
     fun exportPickerUnavailableDownloadsFallback(
         context: Context,
-        fileName: String,
         klickrCompatibleExport: Boolean,
     ) = BackupDialogUiState(
         iconStatus = R.drawable.ic_warning,
         warnOnExportLoss = klickrCompatibleExport,
         klickrCompatibleChecked = klickrCompatibleExport,
-        textStatusText = context.getString(R.string.message_backup_export_no_picker_downloads, fileName),
+        textStatusText = context.getString(R.string.message_backup_export_no_picker_downloads),
         confirmation = BackupConfirmation.SAVE_TO_DOWNLOADS,
         confirmButtonText = context.getString(R.string.button_backup_save_to_downloads),
         cancelEnabled = true,

@@ -73,7 +73,7 @@
     <string name="backup_feature_timing">Chuỗi chuyển động có thời gian riêng</string>
     <string name="backup_feature_coordinates">Tọa độ cử chỉ động</string>
     <string name="button_backup_save_to_downloads">Lưu vào Tải xuống</string>
-    <string name="message_backup_export_no_picker_downloads">Thiết bị này không có trình chọn tệp để chọn nơi lưu. Lưu bản sao lưu trực tiếp vào Tải xuống dưới tên %1$s?</string>
+    <string name="message_backup_export_no_picker_downloads">Không thể mở trình chọn tệp. Lưu bản sao lưu này vào Tải xuống thay thế?</string>
     <string name="message_backup_export_no_picker_unsupported">Thiết bị này không có trình chọn tệp để chọn nơi lưu và việc lưu trực tiếp vào Tải xuống yêu cầu Android 10 trở lên. Hãy cài đặt hoặc bật ứng dụng Tệp để xuất bản sao lưu.</string>
     <string name="message_backup_create_saved_to_downloads">Đã lưu vào Tải xuống dưới tên %1$s.</string>
 </resources>

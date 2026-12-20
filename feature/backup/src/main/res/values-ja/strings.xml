@@ -52,7 +52,7 @@
     <string name="backup_feature_timing">移動ごとに時間を指定したシーケンス</string>
     <string name="backup_feature_coordinates">動的なジェスチャー座標</string>
     <string name="button_backup_save_to_downloads">ダウンロードに保存</string>
-    <string name="message_backup_export_no_picker_downloads">このデバイスには保存先を選択するファイルピッカーがありません。バックアップを %1$s としてダウンロードに直接保存しますか？</string>
+    <string name="message_backup_export_no_picker_downloads">ファイルピッカーを開けません。代わりにこのバックアップをダウンロードに保存しますか？</string>
     <string name="message_backup_export_no_picker_unsupported">このデバイスには保存先を選択するファイルピッカーがなく、ダウンロードへの直接保存には Android 10 以降が必要です。バックアップをエクスポートするにはファイルアプリをインストールまたは有効にしてください。</string>
     <string name="message_backup_create_saved_to_downloads">%1$s としてダウンロードに保存しました。</string>
 </resources>

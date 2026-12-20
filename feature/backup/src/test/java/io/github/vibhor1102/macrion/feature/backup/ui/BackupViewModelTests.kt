@@ -265,7 +265,7 @@ class BackupViewModelTests {
             assertEquals(BackupConfirmation.SAVE_TO_DOWNLOADS, fallbackState.confirmation)
             assertEquals(context.getString(R.string.button_backup_save_to_downloads), fallbackState.confirmButtonText)
             assertEquals(
-                context.getString(R.string.message_backup_export_no_picker_downloads, "Macrion-Backup.macrion.zip"),
+                context.getString(R.string.message_backup_export_no_picker_downloads),
                 fallbackState.textStatusText,
             )
             assertTrue(fallbackState.cancelEnabled)

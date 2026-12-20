@@ -71,7 +71,7 @@
     <string name="message_backup_import_compatibility">Some of the imported scenarios have been generated from a device with a different screen and this might cause issues with the detection and action coordinates.\n\nTo fix it, you need to take new screenshots for your conditions and update your click/swipe positions.</string>
     <string name="message_backup_error_no_zip_app">No application found on the device to handle the save/load of a zip file.</string>
     <string name="button_backup_save_to_downloads">Save to Downloads</string>
-    <string name="message_backup_export_no_picker_downloads">This device does not have a file picker to choose a save location. Save the backup directly to Downloads as %1$s instead?</string>
+    <string name="message_backup_export_no_picker_downloads">Can’t open the file picker. Save this backup to Downloads instead?</string>
     <string name="message_backup_export_no_picker_unsupported">This device does not have a file picker to choose a save location, and direct saving to Downloads requires Android 10 or newer. Install or enable a Files app to export backups.</string>
     <string name="message_backup_create_saved_to_downloads">Saved to Downloads as %1$s.</string>
 
