@@ -146,6 +146,27 @@ internal object BackupDialogPresentation {
         } else "",
     )
 
+    fun exportPickerUnavailableDownloadsFallback(
+        context: Context,
+        fileName: String,
+        klickrCompatibleExport: Boolean,
+    ) = BackupDialogUiState(
+        iconStatus = R.drawable.ic_warning,
+        warnOnExportLoss = klickrCompatibleExport,
+        klickrCompatibleChecked = klickrCompatibleExport,
+        textStatusText = context.getString(R.string.message_backup_export_no_picker_downloads, fileName),
+        confirmation = BackupConfirmation.SAVE_TO_DOWNLOADS,
+        confirmButtonText = context.getString(R.string.button_backup_save_to_downloads),
+        cancelEnabled = true,
+    )
+
+    fun exportPickerUnavailableError(context: Context) = BackupDialogUiState(
+        iconStatus = R.drawable.img_error,
+        textStatusText = context.getString(R.string.message_backup_export_no_picker_unsupported),
+        confirmation = BackupConfirmation.CLOSE,
+        cancelEnabled = false,
+    )
+
     /**
      * Get the loading backup UI state.
      * @param backup the last backup results.
@@ -233,10 +254,18 @@ internal object BackupDialogPresentation {
         }
 
         if (backup.compatWarning) iconStatus = R.drawable.ic_warning
+        val finalText = if (backup.savedToDownloadsFileName != null) {
+            textStatus + "\n\n" + context.getString(
+                R.string.message_backup_create_saved_to_downloads,
+                backup.savedToDownloadsFileName,
+            )
+        } else {
+            textStatus
+        }
 
         return BackupDialogUiState(
             iconStatus = iconStatus,
-            textStatusText = textStatus,
+            textStatusText = finalText,
             warnOnScreenSize = backup.compatWarning,
             warnOnExportLoss = backup.klickrCompatibleExport,
             klickrCompatibleChecked = backup.klickrCompatibleExport,

@@ -58,9 +58,13 @@ fun BackupDialog(
         try {
             backupActivityResult.launch(intent)
         } catch (error: ActivityNotFoundException) {
-            viewModel.completeDocumentSelection(context, uri = null)
             Log.e(TAG, "No application found to load/save a zip file.", error)
-            Toast.makeText(context, R.string.message_backup_error_no_zip_app, Toast.LENGTH_LONG).show()
+            if (isImport) {
+                viewModel.completeDocumentSelection(context, uri = null)
+                Toast.makeText(context, R.string.message_backup_error_no_zip_app, Toast.LENGTH_LONG).show()
+            } else {
+                viewModel.onExportPickerUnavailable(context)
+            }
         }
     }
 
@@ -100,6 +104,7 @@ fun BackupDialog(
                             BackupConfirmation.REVIEW_PARTIAL_IMPORT -> viewModel.reviewPartialImport(context)
                             BackupConfirmation.RESTORE_PARTIAL_IMPORT -> viewModel.confirmPartialImport(context)
                             BackupConfirmation.SELECT_EXPORT_DESTINATION -> launchDocumentPickerOrShowError()
+                            BackupConfirmation.SAVE_TO_DOWNLOADS -> viewModel.startDownloadsExport(context)
                             BackupConfirmation.CLOSE -> dismiss()
                             null -> Unit
                         }

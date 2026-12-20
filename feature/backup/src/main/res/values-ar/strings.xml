@@ -109,4 +109,8 @@
     <string name="backup_feature_hold">ضغط مستمر</string>
     <string name="backup_feature_timing">تسلسل حركات بتوقيت محدد</string>
     <string name="backup_feature_coordinates">إحداثيات إيماءة ديناميكية</string>
+    <string name="button_backup_save_to_downloads">حفظ في التنزيلات</string>
+    <string name="message_backup_export_no_picker_downloads">لا يتوفر منتقي ملفات على هذا الجهاز لاختيار موقع الحفظ. هل تريد حفظ النسخة الاحتياطية مباشرةً في التنزيلات باسم %1$s؟</string>
+    <string name="message_backup_export_no_picker_unsupported">لا يتوفر منتقي ملفات على هذا الجهاز لاختيار موقع الحفظ، ويتطلب الحفظ المباشر في التنزيلات نظام Android 10 أو أحدث. ثبّت تطبيق ملفات أو فعّله لتصدير النسخ الاحتياطية.</string>
+    <string name="message_backup_create_saved_to_downloads">تم الحفظ في التنزيلات باسم %1$s.</string>
 </resources>

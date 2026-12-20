@@ -142,7 +142,7 @@ class BackupViewModel @Inject constructor(
             if (request is BackupRequest.Export) {
                 putExtra(
                     Intent.EXTRA_TITLE,
-                    if (session.klickrCompatibleExport) "Klickr-Compatible-Backup.zip" else "Macrion-Backup.macrion.zip",
+                    exportFileName(session.klickrCompatibleExport),
                 )
             }
         }
@@ -152,6 +152,38 @@ class BackupViewModel @Inject constructor(
         val session = documentSelection ?: return
         documentSelection = null
         if (uri != null && session === requestSession) startBackup(context, uri)
+    }
+
+    internal fun onExportPickerUnavailable(context: Context) {
+        val session = documentSelection ?: return
+        documentSelection = null
+        if (session !== requestSession || session.request !is BackupRequest.Export) return
+        val state = if (repository.isDownloadsExportSupported()) {
+            BackupDialogPresentation.exportPickerUnavailableDownloadsFallback(
+                context,
+                fileName = exportFileName(session.klickrCompatibleExport),
+                klickrCompatibleExport = session.klickrCompatibleExport,
+            )
+        } else {
+            BackupDialogPresentation.exportPickerUnavailableError(context)
+        }
+        publish(session, state)
+    }
+
+    internal fun startDownloadsExport(context: Context) {
+        val session = requestSession ?: return
+        val request = session.request as? BackupRequest.Export ?: return
+        if (_backupState.value?.confirmation != BackupConfirmation.SAVE_TO_DOWNLOADS || session.isBusy) return
+        val fileName = exportFileName(session.klickrCompatibleExport)
+        launchBackup(session) {
+            try {
+                exportToDownloads(session, request, context, fileName)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportBackupError(session, context, isImport = false, error)
+            }
+        }
     }
 
     /** Start the backup associated with the open dialog using the selected document. */
@@ -204,6 +236,36 @@ class BackupViewModel @Inject constructor(
             prepared?.let(repository::releasePreparedExport)
         }
     }
+
+    private suspend fun exportToDownloads(
+        session: RequestSession,
+        request: BackupRequest.Export,
+        context: Context,
+        fileName: String,
+    ) {
+        val prepared = session.takeReviewedExport()
+        try {
+            check(!session.klickrCompatibleExport || prepared != null) { "Klick'r export requires a reviewed plan" }
+            val screenSize = displayConfigManager.readCurrentDisplaySize()
+            val backupFlow = if (prepared != null) {
+                repository.createPreparedScenarioBackupToDownloads(fileName, prepared, screenSize)
+            } else {
+                repository.createNativeScenarioBackupToDownloads(
+                    fileName, request.dumbScenarioIds, request.smartScenarioIds, screenSize,
+                )
+            }
+            backupFlow.collect { backup ->
+                publish(session, BackupDialogPresentation.progress(
+                    context, backup, isImport = false, klickrCompatibleExport = prepared != null,
+                ))
+            }
+        } finally {
+            prepared?.let(repository::releasePreparedExport)
+        }
+    }
+
+    private fun exportFileName(klickrCompatible: Boolean): String =
+        if (klickrCompatible) EXPORT_FILE_NAME_KLICKR else EXPORT_FILE_NAME_NATIVE
 
     fun reviewPartialImport(context: Context) {
         val session = requestSession ?: return
@@ -280,4 +342,6 @@ class BackupViewModel @Inject constructor(
 
 /** Zip mime type. */
 private const val MIME_TYPE_ZIP = "application/zip"
+private const val EXPORT_FILE_NAME_NATIVE = "Macrion-Backup.macrion.zip"
+private const val EXPORT_FILE_NAME_KLICKR = "Klickr-Compatible-Backup.zip"
 private const val TAG = "BackupViewModel"

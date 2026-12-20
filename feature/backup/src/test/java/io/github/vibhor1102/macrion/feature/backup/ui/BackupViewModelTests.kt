@@ -232,4 +232,153 @@ class BackupViewModelTests {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun missingExportPickerOffersExplicitDownloadsFallbackWithoutAutoSaving() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val display = mockk<DisplayConfigManager>()
+        every { repository.isDownloadsExportSupported() } returns true
+        every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
+        every {
+            repository.createNativeScenarioBackupToDownloads("Macrion-Backup.macrion.zip", listOf(3), listOf(7), any())
+        } returns flow {
+            emit(
+                Backup.Completed(
+                    successCount = 2,
+                    failureCount = 0,
+                    compatWarning = false,
+                    savedToDownloadsFileName = "Macrion-Backup.macrion (1).zip",
+                ),
+            )
+        }
+
+        val model = BackupViewModel(repository, display)
+        try {
+            model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+            assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, model.beginDocumentSelection()?.action)
+
+            model.onExportPickerUnavailable(context)
+
+            val fallbackState = checkNotNull(model.backupState.value)
+            assertEquals(BackupConfirmation.SAVE_TO_DOWNLOADS, fallbackState.confirmation)
+            assertEquals(context.getString(R.string.button_backup_save_to_downloads), fallbackState.confirmButtonText)
+            assertEquals(
+                context.getString(R.string.message_backup_export_no_picker_downloads, "Macrion-Backup.macrion.zip"),
+                fallbackState.textStatusText,
+            )
+            assertTrue(fallbackState.cancelEnabled)
+            verify(exactly = 0) { repository.createNativeScenarioBackupToDownloads(any(), any(), any(), any()) }
+
+            model.startDownloadsExport(context)
+            runCurrent()
+
+            val completedState = checkNotNull(model.backupState.value)
+            assertEquals(BackupConfirmation.CLOSE, completedState.confirmation)
+            assertTrue(
+                completedState.textStatusText.orEmpty().contains("Macrion-Backup.macrion (1).zip"),
+            )
+            verify(exactly = 1) {
+                repository.createNativeScenarioBackupToDownloads("Macrion-Backup.macrion.zip", listOf(3), listOf(7), any())
+            }
+        } finally {
+            model.reset()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun missingExportPickerOnCompatibleExportPreservesReviewedPlan() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val display = mockk<DisplayConfigManager>()
+        val prepared = ConditionImageWrites().retainForRead(paths = { emptyList() }) {
+            KlickrCompatibilityProjector.createPlan(emptyList(), emptyList())
+        }
+        every { repository.isDownloadsExportSupported() } returns true
+        every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
+        coEvery { repository.prepareScenarioBackup(emptyList(), emptyList(), true) } returns prepared
+        every {
+            repository.createPreparedScenarioBackupToDownloads("Klickr-Compatible-Backup.zip", prepared, any())
+        } returns flow {
+            emit(
+                Backup.Completed(
+                    successCount = 0,
+                    failureCount = 0,
+                    compatWarning = false,
+                    klickrCompatibleExport = true,
+                    savedToDownloadsFileName = "Klickr-Compatible-Backup.zip",
+                ),
+            )
+        }
+        every { repository.releasePreparedExport(prepared) } returns Unit
+
+        val model = BackupViewModel(repository, display)
+        try {
+            model.openRequest(context, BackupRequest.Export(emptyList(), emptyList()))
+            model.setKlickrCompatibleExport(context, enabled = true)
+            model.prepareKlickrCompatibleExport(context)
+            runCurrent()
+            assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, model.beginDocumentSelection()?.action)
+
+            model.onExportPickerUnavailable(context)
+            val fallbackState = checkNotNull(model.backupState.value)
+            assertEquals(BackupConfirmation.SAVE_TO_DOWNLOADS, fallbackState.confirmation)
+            assertTrue(fallbackState.warnOnExportLoss)
+
+            model.startDownloadsExport(context)
+            runCurrent()
+
+            verify(exactly = 1) {
+                repository.createPreparedScenarioBackupToDownloads("Klickr-Compatible-Backup.zip", prepared, any())
+            }
+            verify(exactly = 0) { repository.createNativeScenarioBackupToDownloads(any(), any(), any(), any()) }
+            verify(exactly = 1) { repository.releasePreparedExport(prepared) }
+        } finally {
+            model.reset()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun missingExportPickerOnUnsupportedAndroidShowsImprovedErrorWithoutFallbackButton() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        every { repository.isDownloadsExportSupported() } returns false
+        val model = BackupViewModel(repository, mockk())
+
+        model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+        assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, model.beginDocumentSelection()?.action)
+
+        model.onExportPickerUnavailable(context)
+
+        val state = checkNotNull(model.backupState.value)
+        assertEquals(context.getString(R.string.message_backup_export_no_picker_unsupported), state.textStatusText)
+        assertEquals(BackupConfirmation.CLOSE, state.confirmation)
+    }
+
+    @Test
+    fun userCancellingExportPickerOrMissingImportPickerDoesNotOfferDownloadsFallback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        every { repository.isDownloadsExportSupported() } returns true
+        val model = BackupViewModel(repository, mockk())
+
+        // User cancels export picker: stays on initial state, no fallback.
+        model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+        val initialState = model.backupState.value
+        assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, model.beginDocumentSelection()?.action)
+        model.completeDocumentSelection(context, uri = null)
+        assertEquals(initialState, model.backupState.value)
+
+        // Import picker unavailable: ignored by export fallback handler.
+        model.reset()
+        model.openRequest(context, BackupRequest.Import)
+        val importInitial = model.backupState.value
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, model.beginDocumentSelection()?.action)
+        model.onExportPickerUnavailable(context)
+        assertEquals(importInitial, model.backupState.value)
+    }
 }

@@ -135,7 +135,8 @@ android {
                 isEnable = true
                 reset()
 
-                val shouldBuildUniversal = isRelease && (macrionAbiProperty == null || macrionAbiProperty.equals("all", ignoreCase = true))
+                val shouldBuildUniversal = (isRelease && macrionAbiProperty == null) ||
+                    macrionAbiProperty.equals("all", ignoreCase = true)
                 include(*targetAbiFilter.toTypedArray())
                 isUniversalApk = shouldBuildUniversal
             }

@@ -116,4 +116,8 @@
     <string name="backup_feature_hold">Длительное удержание</string>
     <string name="backup_feature_timing">Последовательность движений с заданным временем</string>
     <string name="backup_feature_coordinates">Динамические координаты жеста</string>
+    <string name="button_backup_save_to_downloads">Сохранить в Загрузки</string>
+    <string name="message_backup_export_no_picker_downloads">На этом устройстве нет выбора файлов для указания места сохранения. Сохранить резервную копию прямо в Загрузки как %1$s?</string>
+    <string name="message_backup_export_no_picker_unsupported">На этом устройстве нет выбора файлов для указания места сохранения, а прямое сохранение в Загрузки требует Android 10 или новее. Установите или включите приложение «Файлы» для экспорта резервных копий.</string>
+    <string name="message_backup_create_saved_to_downloads">Сохранено в Загрузки как %1$s.</string>
 </resources>

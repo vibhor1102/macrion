@@ -101,4 +101,8 @@
     <string name="backup_feature_hold">Pulsación mantenida persistente</string>
     <string name="backup_feature_timing">Secuencia de movimientos temporizados</string>
     <string name="backup_feature_coordinates">Coordenadas de gesto dinámicas</string>
+    <string name="button_backup_save_to_downloads">Guardar en Descargas</string>
+    <string name="message_backup_export_no_picker_downloads">Este dispositivo no tiene un selector de archivos para elegir dónde guardar. ¿Guardar la copia de seguridad directamente en Descargas como %1$s?</string>
+    <string name="message_backup_export_no_picker_unsupported">Este dispositivo no tiene un selector de archivos para elegir dónde guardar, y guardar directamente en Descargas requiere Android 10 o posterior. Instala o activa una aplicación de archivos para exportar copias de seguridad.</string>
+    <string name="message_backup_create_saved_to_downloads">Guardado en Descargas como %1$s.</string>
 </resources>

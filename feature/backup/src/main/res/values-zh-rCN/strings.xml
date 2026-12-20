@@ -51,4 +51,8 @@
     <string name="backup_feature_hold">持续按住</string>
     <string name="backup_feature_timing">独立定时的移动序列</string>
     <string name="backup_feature_coordinates">动态手势坐标</string>
+    <string name="button_backup_save_to_downloads">保存到下载</string>
+    <string name="message_backup_export_no_picker_downloads">此设备没有可用于选择保存位置的文件选择器。是否将备份直接保存到下载文件夹，命名为 %1$s？</string>
+    <string name="message_backup_export_no_picker_unsupported">此设备没有可用于选择保存位置的文件选择器，且直接保存到下载文件夹需要 Android 10 或更高版本。请安装或启用文件应用以导出备份。</string>
+    <string name="message_backup_create_saved_to_downloads">已保存到下载文件夹：%1$s。</string>
 </resources>
