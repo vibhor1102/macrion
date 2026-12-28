@@ -65,4 +65,54 @@ class BitmapLRUCacheTests {
         assertTrue(cache.maxSize().toLong() <= Runtime.getRuntime().maxMemory() / 1024 / 4)
         assertTrue(cache.maxSize() > 1)
     }
+
+    @Test fun perEntryKiBRoundingAllowsManyTinyBitmapsWithoutEviction() {
+        val cache = BitmapLRUCache()
+        val count = 200
+        val roundedPerEntryBytes = ((8L * 8L * 4L + 1023L) / 1024L) * 1024L
+        cache.resizeForWorkingSet(count * roundedPerEntryBytes)
+
+        repeat(count) { idx ->
+            cache.putImageConditionBitmap("tiny_$idx.png", 8, 8, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888))
+        }
+        assertEquals(count, cache.snapshot().size)
+        repeat(count) { idx ->
+            assertNotNull("tiny_$idx.png should remain cached", cache.getImageConditionBitmap("tiny_$idx.png", 8, 8))
+        }
+    }
+
+    @Test fun sampleSizeAndEstimateHandleOddNonSquareAndEdgeDimensions() {
+        // Odd dimensions: 401x401 -> 200x200 uses inSampleSize=2; ceil(401/2)=201.
+        assertEquals(2, calculateBitmapInSampleSize(401, 401, 200, 200))
+        assertEquals(201L * 201L * 4L, estimateDecodedConditionBitmapBytes(401, 401, 200, 200))
+
+        // Non-square where narrow axis limits inSampleSize (800x200 -> 200x110 stays at inSampleSize=1).
+        assertEquals(1, calculateBitmapInSampleSize(800, 200, 200, 110))
+        assertEquals(800L * 200L * 4L, estimateDecodedConditionBitmapBytes(800, 200, 200, 110))
+
+        // Zero target requests full image.
+        assertEquals(1, calculateBitmapInSampleSize(300, 200, 0, 0))
+        assertEquals(300L * 200L * 4L, estimateDecodedConditionBitmapBytes(300, 200, 0, 0))
+
+        // Empty/negative source dimensions produce zero bytes.
+        assertEquals(0L, estimateDecodedConditionBitmapBytes(0, 100, 50, 50))
+        assertEquals(0L, estimateDecodedConditionBitmapBytes(-10, 100, 50, 50))
+    }
+
+    @Test fun explicitMaxCacheBytesCapsWorkingSetEvenAfterMargin() {
+        val cache = BitmapLRUCache()
+        val maxCapBytes = 44L * 1024L * 1024L
+        val maxCapKb = (maxCapBytes / 1024L).toInt()
+        // Without explicit cap, 44 MiB * 1.1 = 48.4 MiB would overshoot a 44 MiB remaining share.
+        cache.resizeForWorkingSet(requiredBytes = maxCapBytes, maxCacheBytes = maxCapBytes)
+        assertTrue(
+            "cache.maxSize() (${cache.maxSize()} KiB) must not exceed explicit cap ($maxCapKb KiB)",
+            cache.maxSize() <= maxCapKb,
+        )
+        assertEquals(maxCapKb, cache.maxSize())
+
+        // Even larger requiredBytes still stays clamped at maxCapKb.
+        cache.resizeForWorkingSet(requiredBytes = maxCapBytes * 4L, maxCacheBytes = maxCapBytes)
+        assertEquals(maxCapKb, cache.maxSize())
+    }
 }

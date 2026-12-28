@@ -313,6 +313,54 @@ class ImageReaderProxyTests {
         assertEquals(screenshotFrame, imageReaderProxy.getLastFrame())
     }
 
+    @Test
+    fun frameGenerationTracksNewFramesScreenshotsResizeCloseAndFailure() {
+        setupImageMock(mockImage, WIDTH, HEIGHT)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(WIDTH, HEIGHT)).thenReturn(mockBitmap)
+        mockWhen(mockBitmap.width).thenReturn(WIDTH)
+        mockWhen(mockBitmap.height).thenReturn(HEIGHT)
+        mockWhen(mockImageReader.acquireLatestImage())
+            .thenReturn(mockImage, null, mockImage, null)
+
+        imageReaderProxy.resize(SIZE)
+        val first = requireNotNull(imageReaderProxy.getLastFrameWithGeneration())
+        val repeated = requireNotNull(imageReaderProxy.getLastFrameWithGeneration())
+        assertEquals(first.generation, repeated.generation)
+
+        val second = requireNotNull(imageReaderProxy.getLastFrameWithGeneration())
+        assertEquals(first.generation + 1, second.generation)
+
+        // Resize clears lastFrame and advances generation so recreated readers never collide.
+        imageReaderProxy.resize(SIZE_2)
+        assertNull(imageReaderProxy.getLastFrameWithGeneration())
+        imageReaderProxy.close()
+        assertNull(imageReaderProxy.getLastFrameWithGeneration())
+    }
+
+    @Test
+    fun screenshotNewFrameAdvancesGenerationAndFailureClearsLastFrame() {
+        val frame1 = mock(Image::class.java)
+        val frame2 = mock(Image::class.java)
+        setupImageMock(frame1, 1, 1)
+        setupImageMock(frame2, 1, 1)
+        val output = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(1, 1)).thenReturn(output)
+        mockWhen(mockImageReader.acquireLatestImage())
+            .thenReturn(frame1, frame2, null)
+            .thenThrow(RuntimeException("gralloc lock failed"))
+
+        imageReaderProxy.resize(Point(1, 1))
+        val gen1 = requireNotNull(imageReaderProxy.getLastFrameWithGeneration()).generation
+        requireNotNull(imageReaderProxy.getLastFrameForScreenshot())
+        val genAfterShot = requireNotNull(imageReaderProxy.getLastFrameWithGeneration()).generation
+        assertEquals(gen1 + 1, genAfterShot)
+
+        assertThrows(ScreenCaptureException::class.java) { imageReaderProxy.getLastFrameWithGeneration() }
+        // Next empty read must not return the previous frame after a copy/lock failure.
+        org.mockito.Mockito.doReturn(null).`when`(mockImageReader).acquireLatestImage()
+        assertNull(imageReaderProxy.getLastFrameWithGeneration())
+    }
+
     // ---- helpers ----
 
     /**

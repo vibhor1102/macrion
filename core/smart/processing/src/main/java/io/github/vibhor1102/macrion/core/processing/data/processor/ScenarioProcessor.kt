@@ -76,6 +76,9 @@ internal class ScenarioProcessor(
         counters = counters,
         progressListener = progressListener,
     )
+    /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
+    private var activeScreenBitmap: Bitmap? = null
+
     /** Check conditions and tell if they are fulfilled. */
     private val conditionsVerifier = ConditionsVerifier(
         state = processingState,
@@ -84,7 +87,16 @@ internal class ScenarioProcessor(
         bitmapSupplier = bitmapSupplier,
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
+        onBeforeScreenDetection = { ensureScreenBitmapBound() },
     )
+    private var pendingScreenFrame: Bitmap? = null
+
+    private fun ensureScreenBitmapBound() {
+        val frame = pendingScreenFrame ?: return
+        if (activeScreenBitmap === frame) return
+        imageDetector.setScreenBitmap(frame, processingTag)
+        activeScreenBitmap = frame
+    }
     /** Execute the detected event actions. */
     private val actionExecutor = ActionExecutor(
         androidExecutor = androidExecutor,
@@ -97,19 +109,33 @@ internal class ScenarioProcessor(
     )
 
     fun onScenarioStart(context: Context) {
+        conditionsVerifier.clearScreenResults()
+        imageDetector.clearPreparedTemplates()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
+        conditionsVerifier.clearScreenResults()
+        imageDetector.clearPreparedTemplates()
         processingState.onProcessingStopped()
     }
 
     fun onCaptureGeometryChanged() {
+        conditionsVerifier.clearScreenResults()
+        imageDetector.clearPreparedTemplates()
         processingState.clearScreenConditionResults()
     }
 
-    /** Evaluate trigger and screen events for one captured frame. */
-    suspend fun process(screenFrame: Bitmap) {
+    /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
+    suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null)
+
+    /**
+     * Evaluate trigger and screen events for one captured frame.
+     *
+     * When [frameGeneration] matches the previous call and geometry/state were not invalidated, unchanged
+     * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
+     */
+    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
@@ -120,7 +146,7 @@ internal class ScenarioProcessor(
             processingState.snapshotPendingBroadcasts()
             if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
             if (canDispatchGesture?.invoke() == false) return
-            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame)
+            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
             actionExecutor.onScenarioLoopFinished()
         } finally {
             progressListener?.onFrameProcessingCompleted()
@@ -152,11 +178,13 @@ internal class ScenarioProcessor(
         }
     }
 
-    private suspend fun processScreenEvents(screenFrame: Bitmap) {
-        // Set the current screen image
-        imageDetector.setScreenBitmap(screenFrame, processingTag)
+    private suspend fun processScreenEvents(screenFrame: Bitmap, frameGeneration: Long?) {
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        pendingScreenFrame = screenFrame
+        activeScreenBitmap = null
 
         try {
+            if (frameGeneration == null) ensureScreenBitmapBound()
             // Check all events
             for (screenEvent in processingState.getScreenEvents()) {
                 if (canDispatchGesture?.invoke() == false) break
@@ -182,7 +210,9 @@ internal class ScenarioProcessor(
                     val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
                     if (!executed) break
                     processingState.startCooldownIfNeeded(screenEvent)
-                    processingState.invalidateConditionResults(screenEvent.conditions.map { it.id })
+                    val conditionIds = screenEvent.conditions.map { it.id }
+                    processingState.invalidateConditionResults(conditionIds)
+                    conditionsVerifier.invalidateScreenResults(conditionIds)
                     if (!screenEvent.keepDetecting) break
                 }
 
@@ -190,8 +220,11 @@ internal class ScenarioProcessor(
                 yield()
             }
         } finally {
-            // We are done processing this frame, release it
-            imageDetector.releaseScreenBitmap(screenFrame)
+            val boundFrame = activeScreenBitmap
+            activeScreenBitmap = null
+            pendingScreenFrame = null
+            // Release the frame only if native detection actually bound it.
+            if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
         }
     }
 

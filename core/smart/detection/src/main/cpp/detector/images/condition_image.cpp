@@ -38,4 +38,67 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
 
     grayValid = false;
     hsvValid = false;
+    preparedMetadataValid = false;
+}
+
+PreparedConditionData ConditionImage::prepareFromMat(
+        const cv::Mat& input,
+        int targetWidth,
+        int targetHeight
+) {
+    PreparedConditionData out;
+    if (input.empty() || targetWidth <= 0 || targetHeight <= 0) return out;
+
+    cv::Mat ownedColor;
+    if (input.cols == targetWidth && input.rows == targetHeight) {
+        ownedColor = input.clone();
+    } else {
+        cv::resize(
+                input,
+                ownedColor,
+                cv::Size(targetWidth, targetHeight),
+                0, 0,
+                cv::INTER_AREA);
+    }
+
+    cv::cvtColor(ownedColor, out.grayMat, cv::COLOR_RGBA2GRAY);
+
+    cv::Scalar mean, deviation;
+    cv::meanStdDev(out.grayMat, mean, deviation);
+    out.flatTemplate = deviation[0] == 0.0;
+
+    cv::Mat rgbMat;
+    cv::Mat hsvMat;
+    cv::cvtColor(ownedColor, rgbMat, cv::COLOR_RGBA2RGB);
+    cv::cvtColor(rgbMat, hsvMat, cv::COLOR_RGB2HSV);
+    out.hsvMean = cv::mean(hsvMat);
+
+    // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
+    if (out.flatTemplate) {
+        out.colorMat = std::move(ownedColor);
+    }
+
+    out.width = targetWidth;
+    out.height = targetHeight;
+    out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
+            + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
+            + sizeof(PreparedConditionData);
+    return out;
+}
+
+void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
+    colorMat = prepared.colorMat;
+    grayMat = prepared.grayMat;
+    grayValid = !grayMat.empty();
+    hsvValid = false;
+    preparedMetadataValid = true;
+    preparedFlatTemplate = prepared.flatTemplate;
+    preparedHsvMean = prepared.hsvMean;
+}
+
+cv::Rect ConditionImage::getEffectiveRoi() const {
+    if (!grayMat.empty() && grayValid) {
+        return {0, 0, grayMat.cols, grayMat.rows};
+    }
+    return getRoi();
 }

@@ -73,6 +73,15 @@ internal class BitmapRepositoryImpl @Inject constructor(
         Log.i(TAG, "Cache resized for detection: required=${requiredBytes / 1024}kB, max=${bitmapLRUCache.maxSize()}kB")
     }
 
+    override fun resizeCacheForDetection(requiredBytes: Long, maxCacheBytes: Long) {
+        bitmapLRUCache.resizeForWorkingSet(requiredBytes, maxCacheBytes)
+        Log.i(
+            TAG,
+            "Cache resized for detection: required=${requiredBytes / 1024}kB, " +
+                "cap=${maxCacheBytes / 1024}kB, max=${bitmapLRUCache.maxSize()}kB",
+        )
+    }
+
     override fun resetCacheSize() {
         bitmapLRUCache.resetSize()
     }

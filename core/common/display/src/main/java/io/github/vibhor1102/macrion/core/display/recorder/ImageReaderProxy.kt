@@ -38,6 +38,8 @@ internal class ImageReaderProxy @Inject constructor(
     private var imageReader: ImageReader? = null
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
+    /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
+    private var frameGeneration: Long = 0L
 
     /**
      * A pixels row in an image.
@@ -55,6 +57,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = replacement
         copyImageRow = row
         lastFrame = null
+        frameGeneration++
         previous?.close()
     }
 
@@ -62,11 +65,17 @@ internal class ImageReaderProxy @Inject constructor(
         val reader = imageReader
         imageReader = null
         lastFrame = null
+        frameGeneration++
         copyImageRow = null
         reader?.close()
     }
 
     fun getLastFrame(): Bitmap? = readLastFrame(reuseRecorderBitmap = true)
+
+    fun getLastFrameWithGeneration(): CapturedFrame? {
+        val bitmap = readLastFrame(reuseRecorderBitmap = true) ?: return null
+        return CapturedFrame(bitmap = bitmap, generation = frameGeneration)
+    }
 
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
     fun getLastFrameForScreenshot(): Bitmap? = readLastFrame(reuseRecorderBitmap = false)
@@ -87,6 +96,7 @@ internal class ImageReaderProxy @Inject constructor(
 
             // A frame is usable only after its Image has been closed successfully.
             lastFrame = frame
+            frameGeneration++
             unclaimedScreenshot = null
             return frame
         } catch (error: UnsupportedOperationException) {

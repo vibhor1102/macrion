@@ -187,7 +187,7 @@ internal class ConditionBitmapsDataSource @Inject constructor(
             }
 
             options.apply {
-                inSampleSize = calculateInSampleSize(fileWidth, fileHeight, targetWidth, targetHeight)
+                inSampleSize = calculateBitmapInSampleSize(fileWidth, fileHeight, targetWidth, targetHeight)
                 inJustDecodeBounds = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
@@ -263,37 +263,6 @@ internal class ConditionBitmapsDataSource @Inject constructor(
                 if (!decoded) bitmap.recycle()
             }
         }
-    }
-
-    /**
-     * BitmapFactory API allows to decode a bitmap with a scaling ratio that needs to be a power of two.
-     *
-     * This will almost never produce a bitmap with the exact requested size, leading to not all images having the
-     * same actual scaled ratio. With their current format, condition bitmaps won't be directly usable for template
-     * matching, and we will need a second scaling pass (during openCv pre processing) to scale to the actual target
-     * size.
-     *
-     * Why scaling twice ? Because this avoids loading the full size bitmap into the java heap, saving lot of RAM.
-     * Why not doing it at once in native code ? Open CV doesn't offers an API for reading at a scale and requires a
-     * custom implementation.
-     */
-    private fun calculateInSampleSize(fileWidth: Int, fileHeight: Int, targetWidth: Int, targetHeight: Int): Int {
-        if (targetWidth == 0 || targetHeight == 0) return 1 // No target size, load full
-
-        var inSampleSize = 1
-
-        if (fileHeight > targetHeight || fileWidth > targetWidth) {
-            val halfHeight: Int = fileHeight / 2
-            val halfWidth: Int = fileWidth / 2
-
-            // Calculate the largest inSampleSize value that is a power of 2 and keeps both
-            // height and width larger than the requested height and width.
-            while (halfHeight / inSampleSize >= targetHeight && halfWidth / inSampleSize >= targetWidth) {
-                inSampleSize *= 2
-            }
-        }
-
-        return inSampleSize
     }
 
     private fun Bitmap.getBitmapIdentifier(): Int =

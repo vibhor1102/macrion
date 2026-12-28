@@ -35,6 +35,88 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
     screenImage->processNewData(std::move(screenColorMat), metricsTag);
 }
 
+void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
+    preparedTemplates.setMaxBytes(maxBytes);
+}
+
+void Detector::clearPreparedTemplates() {
+    preparedTemplates.clear();
+}
+
+size_t Detector::getPreparedTemplateCacheBytes() const {
+    return preparedTemplates.currentBytes();
+}
+
+size_t Detector::getPreparedTemplateCacheCount() const {
+    return preparedTemplates.size();
+}
+
+TemplateMatchingResult* Detector::detectPreparedImage(
+        const std::string& cacheKey,
+        int targetConditionWidth,
+        int targetConditionHeight,
+        const cv::Rect& roi,
+        int threshold
+) {
+    const PreparedConditionData* cached = preparedTemplates.get(cacheKey);
+    if (!cached || cached->width != targetConditionWidth || cached->height != targetConditionHeight) {
+        return nullptr;
+    }
+
+    templateMatcher->reset();
+    conditionImage->loadPrepared(*cached);
+
+    if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
+        return templateMatcher->getMatchingResults();
+    }
+
+    templateMatcher->matchTemplate(
+            *screenImage,
+            *conditionImage,
+            roi,
+            threshold);
+
+    return templateMatcher->getMatchingResults();
+}
+
+TemplateMatchingResult* Detector::prepareAndDetectImage(
+        const std::string& cacheKey,
+        std::unique_ptr<cv::Mat> conditionMat,
+        int targetConditionWidth,
+        int targetConditionHeight,
+        const cv::Rect& roi,
+        int threshold
+) {
+    templateMatcher->reset();
+    if (!conditionMat || conditionMat->empty() || targetConditionWidth <= 0 || targetConditionHeight <= 0) {
+        return templateMatcher->getMatchingResults();
+    }
+
+    PreparedConditionData prepared = ConditionImage::prepareFromMat(
+            *conditionMat,
+            targetConditionWidth,
+            targetConditionHeight);
+    if (prepared.grayMat.empty()) {
+        return templateMatcher->getMatchingResults();
+    }
+
+    conditionImage->loadPrepared(prepared);
+    const size_t entryBytes = prepared.byteSize;
+    preparedTemplates.put(cacheKey, std::move(prepared), entryBytes);
+
+    if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
+        return templateMatcher->getMatchingResults();
+    }
+
+    templateMatcher->matchTemplate(
+            *screenImage,
+            *conditionImage,
+            roi,
+            threshold);
+
+    return templateMatcher->getMatchingResults();
+}
+
 TemplateMatchingResult* Detector::detectImage(
         std::unique_ptr<cv::Mat> conditionMat,
         int targetConditionWidth,

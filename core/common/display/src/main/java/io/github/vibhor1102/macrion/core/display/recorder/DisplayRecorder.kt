@@ -230,12 +230,17 @@ class DisplayRecorder @Inject internal constructor(
         false
     }
 
-    /** @return the last image of the screen, or null if they have been processed. */
+    /** @return the last image of the screen, or null if none is available yet. */
     suspend fun acquireLatestBitmap(): Bitmap? = mutex.withLock { acquireLatestBitmapLocked() }
 
-    private fun acquireLatestBitmapLocked(): Bitmap? {
+    /** @return the last image of the screen with its monotonic generation id, or null if unavailable. */
+    suspend fun acquireLatestFrame(): CapturedFrame? = mutex.withLock { acquireLatestFrameLocked() }
+
+    private fun acquireLatestBitmapLocked(): Bitmap? = acquireLatestFrameLocked()?.bitmap
+
+    private fun acquireLatestFrameLocked(): CapturedFrame? {
         if (!isCaptureGeometryReady()) return null
-        return imageReaderProxy.getLastFrame()?.takeIf { isCaptureGeometryReady() }
+        return imageReaderProxy.getLastFrameWithGeneration()?.takeIf { isCaptureGeometryReady() }
     }
 
     /** Returns a bitmap owned by the caller, independent of subsequent screen frames. */
@@ -303,6 +308,9 @@ class DisplayRecorder @Inject internal constructor(
         }
     }
 }
+
+/** A captured screen bitmap paired with a monotonic generation ID that changes on every new frame or reader reset. */
+data class CapturedFrame(val bitmap: Bitmap, val generation: Long)
 
 /** How long to wait for a screenshot frame, in milliseconds. */
 private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2_000L

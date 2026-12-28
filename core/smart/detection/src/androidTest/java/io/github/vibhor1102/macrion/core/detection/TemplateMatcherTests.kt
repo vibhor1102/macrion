@@ -345,6 +345,142 @@ class TemplateMatcherTests {
         assertFalse("Grayscale condition should not match color screen", result.isDetected)
     }
 
+    @Test
+    fun preparedTemplateCache_matchesDirectDetection_forNonFlatFlatResizedAndHsvFallback() {
+        testedDetector.setTemplateCacheMaxBytes(8L * 1024L * 1024L)
+        testedDetector.clearPreparedTemplates()
+
+        fun assertParity(
+            label: String,
+            key: String,
+            screen: Bitmap,
+            condition: Bitmap,
+            targetW: Int,
+            targetH: Int,
+            area: Rect,
+            threshold: Int,
+        ) {
+            testedDetector.setScreenBitmap(screen, "")
+            val direct = testedDetector.detectImage(condition, targetW, targetH, area, threshold)
+            val preparedMiss = testedDetector.prepareAndDetectImage(key, condition, targetW, targetH, area, threshold)
+            val preparedHit = requireNotNull(
+                testedDetector.detectPreparedImage(key, targetW, targetH, area, threshold),
+            ) { "$label: expected cache hit after prepareAndDetectImage" }
+
+            for ((phase, actual) in listOf("prepare" to preparedMiss, "hit" to preparedHit)) {
+                assertEquals("$label ($phase) isDetected", direct.isDetected, actual.isDetected)
+                assertEquals("$label ($phase) position", direct.position, actual.position)
+                assertEquals("$label ($phase) size", direct.size, actual.size)
+                assertEquals("$label ($phase) confidence", direct.confidenceRate, actual.confidenceRate, 1e-9)
+            }
+            testedDetector.releaseScreenBitmap(screen)
+        }
+
+        // 1. Non-flat template (exact size)
+        val tutorialScreen = context.loadTestBitmap(TestImage.Screen.TutorialWithTarget)
+        val blueCond = context.loadTestBitmap(TestImage.Condition.TutorialTargetBlue)
+        val fullArea = Rect(0, 0, tutorialScreen.width, tutorialScreen.height)
+        assertParity(
+            label = "non-flat exact",
+            key = "blue|exact",
+            screen = tutorialScreen,
+            condition = blueCond,
+            targetW = blueCond.width,
+            targetH = blueCond.height,
+            area = fullArea,
+            threshold = TEST_DETECTION_THRESHOLD_STANDARD,
+        )
+
+        // 2. Resized non-flat template (source != target, exercises cv::INTER_AREA)
+        assertParity(
+            label = "non-flat resized",
+            key = "blue|resized",
+            screen = tutorialScreen,
+            condition = blueCond,
+            targetW = (blueCond.width * 0.6).toInt().coerceAtLeast(1),
+            targetH = (blueCond.height * 0.6).toInt().coerceAtLeast(1),
+            area = fullArea,
+            threshold = TEST_DETECTION_THRESHOLD_STANDARD,
+        )
+
+        // 3. Flat template: same-color match & wrong-color reject
+        val flatScreen = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00AAFF.toInt()) }
+        val flatSame = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00AAFF.toInt()) }
+        val flatWrong = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF2200.toInt()) }
+        val flatArea = Rect(0, 0, flatScreen.width, flatScreen.height)
+        assertParity("flat same color", "flat|same", flatScreen, flatSame, 20, 20, flatArea, 5)
+        assertParity("flat wrong color", "flat|wrong", flatScreen, flatWrong, 20, 20, flatArea, 5)
+
+        // 4. HSV-mismatch integral fallback (overlapping wrong-color match vs valid match)
+        val hsvScreen = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF202020.toInt())
+            for (y in 10 until 40) {
+                for (x in 10 until 40) setPixel(x, y, 0xFF00FF00.toInt())
+                for (x in 70 until 100) setPixel(x, y, 0xFFFF0000.toInt())
+            }
+        }
+        val greenCond = Bitmap.createBitmap(30, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FF00.toInt()) }
+        assertParity(
+            label = "hsv fallback",
+            key = "hsv|fallback",
+            screen = hsvScreen,
+            condition = greenCond,
+            targetW = 30,
+            targetH = 30,
+            area = Rect(0, 0, hsvScreen.width, hsvScreen.height),
+            threshold = 5,
+        )
+
+        testedDetector.clearPreparedTemplates()
+    }
+
+    @Test
+    fun multiRowHsvFallback_rejectsTopWrongColorAndFindsLowerRowValidWinner() {
+        // Screen has rankRows > 1 with distinctly colored top (wrong) and lower (valid) strips.
+        // Using the same grayscale pattern (white vs equal-luma red/green) makes TM_CCOEFF_NORMED
+        // tie/favor the top row so HSV fallback MUST correctly track y > 0 rows.
+        val screen = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(20, 20, 20))
+        }
+        val cond = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val wrongColor = Color.rgb(0, 129, 0) // equal OpenCV gray luminance to RED
+        val validColor = Color.RED
+
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                val isWhite = (x + y) % 2 == 0
+                cond.setPixel(x, y, if (isWhite) Color.WHITE else validColor)
+                // Wrong-color higher-rank/first candidate on top row (y=0, x=2)
+                screen.setPixel(2 + x, 0 + y, if (isWhite) Color.WHITE else wrongColor)
+                // Valid match on lower row (y=24, x=18)
+                screen.setPixel(18 + x, 24 + y, if (isWhite) Color.WHITE else validColor)
+            }
+        }
+
+        testedDetector.setTemplateCacheMaxBytes(4L * 1024L * 1024L)
+        testedDetector.clearPreparedTemplates()
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            val direct = testedDetector.detectImage(cond, 8, 8, Rect(0, 0, screen.width, screen.height), 1)
+            val prepared = testedDetector.prepareAndDetectImage("multi|row", cond, 8, 8, Rect(0, 0, screen.width, screen.height), 1)
+            val hit = requireNotNull(
+                testedDetector.detectPreparedImage("multi|row", 8, 8, Rect(0, 0, screen.width, screen.height), 1),
+            )
+
+            assertTrue("Direct multi-row HSV fallback must find lower-row valid match", direct.isDetected)
+            assertEquals("Direct match must be at lower row (x=18, y=24) center (22, 28)", Point(22, 28), direct.position)
+            assertEquals(direct.isDetected, prepared.isDetected)
+            assertEquals(direct.position, prepared.position)
+            assertEquals(direct.isDetected, hit.isDetected)
+            assertEquals(direct.position, hit.position)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            testedDetector.clearPreparedTemplates()
+            screen.recycle()
+            cond.recycle()
+        }
+    }
+
     private fun ImageDetector.executeImageDetectionTest(
         context: Context,
         screenImage: TestImage.Screen,

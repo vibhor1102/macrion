@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.bitmaps.estimateDecodedConditionBitmapBytes
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
@@ -98,6 +99,8 @@ class DetectorEngine @Inject constructor(
 
     /** Process the events conditions to detect them on the screen. */
     private var scenarioProcessor: ScenarioProcessor? = null
+    /** Active screen events for re-budgeting the bitmap cache on display geometry changes. */
+    private var activeScreenEvents: List<ScreenEvent> = emptyList()
     /** Detect the condition images on the screen image. */
     private var imageDetector: ImageDetector? = null
     private var onProcessingReleased: (() -> Unit)? = null
@@ -292,7 +295,8 @@ class DetectorEngine @Inject constructor(
                     screenEvents = screenEvents,
                 )
                 displayRecorder.resizeDisplay(display, scaledScreenSize)
-                bitmapRepository.resizeCacheForDetection(computeDetectionBitmapsBytes(scaledScreenSize, screenEvents))
+                activeScreenEvents = screenEvents
+                applyCacheBudgets(detector, scaledScreenSize, screenEvents)
                 currentCoroutineContext().ensureActive()
 
                 val interval = executionIntervalNs(scenario.computeRate)
@@ -410,11 +414,15 @@ class DetectorEngine @Inject constructor(
 
         val geometryUpdated = attemptCaptureStep("apply the new capture geometry") {
             val display = displayConfigManager.displayConfig
+            val scaledScreenSize = scalingManager.refreshScaling(display.sizePx)
             displayRecorder.resizeDisplay(
                 sourceDisplay = display,
-                displaySize = scalingManager.refreshScaling(display.sizePx),
+                displaySize = scaledScreenSize,
             )
             currentCoroutineContext().ensureActive()
+            if (scenarioProcessor != null) {
+                applyCacheBudgets(imageDetector, scaledScreenSize, activeScreenEvents)
+            }
             scenarioProcessor?.onCaptureGeometryChanged()
         }
         synchronized(recordingLock) {
@@ -533,6 +541,7 @@ class DetectorEngine @Inject constructor(
         imageDetector = null
         attemptCaptureStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
         scenarioProcessor = null
+        activeScreenEvents = emptyList()
         attemptCaptureStep("finish timing the debug report") {
             activeDebugReportTimingListener?.onReportSessionEnded(
                 sessionDurationNs = debugReportSessionStartNs?.let { sessionStartNs ->
@@ -592,10 +601,10 @@ class DetectorEngine @Inject constructor(
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
                 continue
             }
-            displayRecorder.acquireLatestBitmap()?.let { screenFrame ->
+            displayRecorder.acquireLatestFrame()?.let { screenFrame ->
                 if (!isReadyToProcessFrame()) return@let
                 val processingDurationNs = measureNanoTime {
-                    scenarioProcessor?.process(screenFrame)
+                    scenarioProcessor?.process(screenFrame.bitmap, screenFrame.generation)
                 }
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 
@@ -633,9 +642,45 @@ class DetectorEngine @Inject constructor(
             }
         }
 
+    private fun applyCacheBudgets(
+        detector: ImageDetector?,
+        scaledScreenSize: Point,
+        screenEvents: List<ScreenEvent>,
+        totalSafeBudgetBytes: Long = Runtime.getRuntime().maxMemory() / 4L,
+    ) {
+        val screenBytes2x = 2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
+        if (detector?.supportsPreparedTemplateCache() == true) {
+            val nativeNeededBytes = computeNativePreparedTemplateBytes(screenEvents)
+            val nativeBudgetBytes = nativeNeededBytes.coerceAtMost(totalSafeBudgetBytes / 2L)
+            val javaMaxBytes = (totalSafeBudgetBytes - nativeBudgetBytes).coerceAtLeast(1024L)
+            detector.setTemplateCacheMaxBytes(nativeBudgetBytes)
+            bitmapRepository.resizeCacheForDetection(screenBytes2x, javaMaxBytes)
+        } else {
+            bitmapRepository.resizeCacheForDetection(computeDetectionBitmapsBytes(scaledScreenSize, screenEvents))
+        }
+    }
+
+    private fun computeNativePreparedTemplateBytes(screenEvents: List<ScreenEvent>): Long =
+        screenEvents
+            .flatMap { event -> event.conditions }
+            .filterIsInstance<ScreenCondition.Image>()
+            .mapNotNull { condition ->
+                val imageArea = (scalingManager.getScreenConditionScalingInfo(condition)
+                        as? ScreenConditionScalingInfo.Image)?.imageArea ?: return@mapNotNull null
+                if (imageArea.width() <= 0 || imageArea.height() <= 0) return@mapNotNull null
+                val key = "${condition.path}|${condition.area.width()}x${condition.area.height()}|${imageArea.width()}x${imageArea.height()}"
+                // Budget both 1-byte grayMat and 4-byte colorMat so even all-flat scenarios fit without eviction.
+                val flatSafeBytes = imageArea.width().toLong() * imageArea.height().toLong() * 5L + 256L
+                key to flatSafeBytes
+            }
+            .distinctBy { it.first }
+            .sumOf { it.second }
+
     /**
-     * Size of the bitmaps accessed on each detection loop: all image conditions at their scaled size, and the screen
-     * capture. The capture is counted twice, as a screen rotation creates a new one with swapped dimensions.
+     * Size of the bitmaps accessed on each detection loop: all image conditions at their actual power-of-two sampled
+     * decode size (matching [ConditionBitmapsDataSource], assuming `condition.area` matches the saved PNG dimensions),
+     * rounded up to whole KiB per entry to match [BitmapLRUCache.sizeOf], plus the screen capture counted twice for
+     * orientation transitions.
      */
     private fun computeDetectionBitmapsBytes(scaledScreenSize: Point, screenEvents: List<ScreenEvent>): Long {
         val conditionsBytes = screenEvents
@@ -644,16 +689,25 @@ class DetectorEngine @Inject constructor(
             .mapNotNull { condition ->
                 val imageArea = (scalingManager.getScreenConditionScalingInfo(condition)
                         as? ScreenConditionScalingInfo.Image)?.imageArea ?: return@mapNotNull null
-                Triple(condition.path, imageArea.width(), imageArea.height())
+                if (imageArea.width() <= 0 || imageArea.height() <= 0) return@mapNotNull null
+                val entryBytes = estimateDecodedConditionBitmapBytes(
+                    sourceWidth = condition.area.width(),
+                    sourceHeight = condition.area.height(),
+                    targetWidth = imageArea.width(),
+                    targetHeight = imageArea.height(),
+                )
+                Triple(condition.path, imageArea.width(), imageArea.height()) to entryBytes.roundUpToKiBBytes()
             }
-            .distinct()
-            .sumOf { (_, width, height) -> width.toArgbBytes(height) }
+            .groupBy(keySelector = { it.first }, valueTransform = { it.second })
+            .values
+            .sumOf { sizes -> sizes.max() }
 
-        return conditionsBytes + 2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y)
+        return conditionsBytes + 2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
     }
 }
 
 private fun Int.toArgbBytes(height: Int): Long = toLong() * height * 4
+private fun Long.roundUpToKiBBytes(): Long = if (this <= 0L) 0L else ((this + 1023L) / 1024L) * 1024L
 
 /** The different states of the [DetectorEngine]. */
 internal enum class DetectorState {
