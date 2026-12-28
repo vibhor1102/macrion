@@ -20,14 +20,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build and publish application
-    environment: github-release
+  fdroid-rebuild:
+    name: Unsigned ARMv7 F-Droid rebuild
+    if: ${{ inputs.verify_fdroid_rebuild }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.verify_fdroid_rebuild && 55 || 35 }}
+    timeout-minutes: 30
     permissions:
-      contents: write
-      discussions: write
+      contents: read
 
     steps:
     - name: Require main branch
@@ -39,6 +38,80 @@ jobs:
 
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+
+    - name: Set up JDK 21
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: gradle
+        cache-dependency-path: |
+          **/*.gradle
+          **/*.gradle.kts
+          gradle/libs.versions.toml
+          gradle/wrapper/gradle-wrapper.properties
+
+    - name: Cache pinned Android NDK 28.2.13676358
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        key: ${{ runner.os }}-ndk-28.2.13676358
+
+    - name: Set up pinned Android NDK 28.2.13676358
+      shell: bash
+      run: |
+        ndk_path="$ANDROID_HOME/ndk/28.2.13676358"
+        if [ ! -d "$ndk_path" ]; then
+          echo "Installing NDK 28.2.13676358 via sdkmanager..."
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+        fi
+        echo "ANDROID_NDK=$ndk_path" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$ndk_path" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_ROOT=$ndk_path" >> "$GITHUB_ENV"
+
+    - name: Rebuild only ARMv7 without signing
+      shell: bash
+      run: |
+        ./gradlew --no-daemon --no-build-cache --max-workers=4 -PmacrionAbi=armeabi-v7a \
+          :smartautoclicker:assembleFDroidRelease
+        cp smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk \
+          "$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
+      env:
+        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+
+    - name: Upload unsigned ARMv7 rebuild APK
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: fdroid-armv7-unsigned-apk-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/fdroid-armv7-unsigned.apk
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+
+  build:
+    name: Build signed application
+    environment: github-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+
+    steps:
+    - name: Require main branch
+      if: github.ref_name != 'main'
+      shell: bash
+      run: |
+        echo "Releases must be dispatched from main; got '${{ github.ref_name }}'." >&2
+        exit 1
+
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
 
     - name: Set up JDK 21
       uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -88,19 +161,6 @@ jobs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "notes_path=$processed_notes" >> "$GITHUB_OUTPUT"
 
-    - name: Rebuild only ARMv7 without signing
-      if: inputs.verify_fdroid_rebuild
-      shell: bash
-      run: |
-        ./gradlew --no-daemon --no-build-cache --max-workers=4 -PmacrionAbi=armeabi-v7a \
-          :smartautoclicker:assembleFDroidRelease
-        cp smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk \
-          "$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
-        # Rebuild from the same source path with a clean workspace before loading signing keys.
-        git clean -fdX
-      env:
-        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
-
     - name: Restore and validate release keystore
       shell: bash
       run: |
@@ -131,33 +191,6 @@ jobs:
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 
-    - name: Verify the ARMv7 rebuild against the release APK
-      if: inputs.verify_fdroid_rebuild
-      shell: bash
-      run: |
-        build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
-        export PATH="$build_tools:$PATH"
-        signed_apk=smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release.apk
-        rebuilt_apk="$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
-        if ! pipx run --spec apksigcopier==1.1.1 apksigcopier compare --unsigned "$signed_apk" "$rebuilt_apk"; then
-          python3 - "$signed_apk" "$rebuilt_apk" <<'PY'
-        import sys
-        from zipfile import ZipFile
-
-        with ZipFile(sys.argv[1]) as signed, ZipFile(sys.argv[2]) as rebuilt:
-            signed_entries = set(signed.namelist())
-            rebuilt_entries = set(rebuilt.namelist())
-            print("Only in signed APK:", sorted(signed_entries - rebuilt_entries))
-            print("Only in rebuilt APK:", sorted(rebuilt_entries - signed_entries))
-            changed_entries = [
-                name for name in sorted(signed_entries & rebuilt_entries)
-                if signed.read(name) != rebuilt.read(name)
-            ]
-            print("APK entries whose contents changed:", changed_entries)
-        PY
-          exit 1
-        fi
-
     - name: Package compiler diagnostics
       env:
         RELEASE_VERSION: ${{ steps.release.outputs.version }}
@@ -170,15 +203,11 @@ jobs:
     - name: Back up compiler diagnostics
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        name: compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}
         path: compiler-diagnostics/*.zip
         retention-days: 90
+        overwrite: true
         if-no-files-found: error
-
-    - name: Archive and verify compiler diagnostics before publishing
-      env:
-        GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
-      run: python3 scripts/diagnostics/archive.py publish compiler-diagnostics/diagnostics.zip
 
     - name: Prepare Macrion APKs
       shell: bash
@@ -210,13 +239,116 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$apk"
         done
 
+    - name: Upload signed release APKs for publication
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: release-apks-${{ github.sha }}-${{ github.run_id }}
+        path: release-artifacts/*.apk
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Upload processed release notes for publication
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: release-notes-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ steps.release.outputs.notes_path }}
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+
+  publish:
+    name: Build and publish application
+    needs: [build, fdroid-rebuild]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (inputs.verify_fdroid_rebuild != true || needs.fdroid-rebuild.result == 'success') }}
+    # github-release currently uses branch_policy only (no required reviewers or wait timers).
+    # If manual approval is added later, both build and publish will prompt unless scoped separately.
+    environment: github-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      discussions: write
+
+    steps:
+    - name: Require main branch
+      if: github.ref_name != 'main'
+      shell: bash
+      run: |
+        echo "Releases must be dispatched from main; got '${{ github.ref_name }}'." >&2
+        exit 1
+
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+
+    - name: Download signed release APKs
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-apks-${{ github.sha }}-${{ github.run_id }}
+        path: release-artifacts
+
+    - name: Download processed release notes
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-notes-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/release-notes
+
+    - name: Download compiler diagnostics
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}
+        path: compiler-diagnostics
+
+    - name: Download unsigned ARMv7 rebuild APK
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: fdroid-armv7-unsigned-apk-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/fdroid-rebuild
+
+    - name: Verify the ARMv7 rebuild against the release APK
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      shell: bash
+      run: |
+        build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+        export PATH="$build_tools:$PATH"
+        signed_apk="release-artifacts/macrion-${{ needs.build.outputs.version }}-armeabi-v7a.apk"
+        rebuilt_apk="$RUNNER_TEMP/fdroid-rebuild/fdroid-armv7-unsigned.apk"
+        test -f "$signed_apk"
+        test -f "$rebuilt_apk"
+        if ! pipx run --spec apksigcopier==1.1.1 apksigcopier compare --unsigned "$signed_apk" "$rebuilt_apk"; then
+          python3 - "$signed_apk" "$rebuilt_apk" <<'PY'
+        import sys
+        from zipfile import ZipFile
+
+        with ZipFile(sys.argv[1]) as signed, ZipFile(sys.argv[2]) as rebuilt:
+            signed_entries = set(signed.namelist())
+            rebuilt_entries = set(rebuilt.namelist())
+            print("Only in signed APK:", sorted(signed_entries - rebuilt_entries))
+            print("Only in rebuilt APK:", sorted(rebuilt_entries - signed_entries))
+            changed_entries = [
+                name for name in sorted(signed_entries & rebuilt_entries)
+                if signed.read(name) != rebuilt.read(name)
+            ]
+            print("APK entries whose contents changed:", changed_entries)
+        PY
+          exit 1
+        fi
+
+    - name: Archive and verify compiler diagnostics before publishing
+      env:
+        GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
+      run: python3 scripts/diagnostics/archive.py publish compiler-diagnostics/diagnostics.zip
+
     - name: Publish release with APKs
       uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
       with:
         tag_name: ${{ inputs.tag_name }}
         name: Macrion ${{ inputs.tag_name }}
         target_commitish: ${{ github.sha }}
-        body_path: ${{ steps.release.outputs.notes_path }}
+        body_path: ${{ runner.temp }}/release-notes/release-notes-v${{ needs.build.outputs.version }}.md
         draft: false
         discussion_category_name: Announcements
         files: release-artifacts/*.apk
