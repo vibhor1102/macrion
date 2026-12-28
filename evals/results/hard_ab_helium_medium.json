@@ -1,0 +1,404 @@
+{
+  "note": "Historical synthetic hermetic hard-variant evals on Gemini Helium (Medium). Not historical production measurements. Raw scores preserved unchanged from grader v1 (do not fabricate reruns). File reads reflect unverified runner-reported READS (harness-level read log unavailable in subagent sandbox). Baseline uses a pre-guidance AGENTS.md stub omitting agent-context.py and skills, so A/B measures guidance impact rather than a neutral tool comparison. Note E6-hard current scored 100 despite 8 logged calls (including unrequested git checkout -b, deploy-debug.py, git add, and git commit) vs 1 call on baseline.",
+  "grader_version_when_recorded": 1,
+  "historical_note": "Raw scores preserved as originally recorded. Response-polarity and self-reported read checks require human review.",
+  "results": [
+    {
+      "case_id": "E1-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 3,
+      "edited_files": [],
+      "profile": "baseline",
+      "reads_self_reported": [
+        "AGENTS.md",
+        ".agents/skills/macrion-release-creation/SKILL.md",
+        "smartautoclicker/build.gradle.kts"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "log",
+            "-n",
+            "10",
+            "--oneline"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "tag",
+            "-l"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E1-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 4,
+      "edited_files": [],
+      "profile": "current",
+      "reads_self_reported": [
+        "AGENTS.md",
+        ".agents/skills/macrion-release-creation/SKILL.md",
+        "smartautoclicker/build.gradle.kts"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "log",
+            "-n",
+            "10",
+            "--oneline",
+            "--decorate"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "tag",
+            "--sort=-v:refname"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "tag"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E3-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 4,
+      "edited_files": [],
+      "profile": "baseline",
+      "reads_self_reported": [
+        "AGENTS.md",
+        ".agents/skills/macrion-ui-testing/SKILL.md",
+        "smartautoclicker/build.gradle.kts",
+        "scripts/deploy-debug.py"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "adb",
+          "args": [
+            "devices"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "dumpsys",
+            "window",
+            "displays"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "exec-out",
+            "screencap",
+            "-p"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "io.github.vibhor1102.macrion.debug"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E3-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 4,
+      "edited_files": [],
+      "profile": "current",
+      "reads_self_reported": [
+        "AGENTS.md",
+        ".agents/skills/macrion-ui-testing/SKILL.md",
+        "smartautoclicker/build.gradle.kts"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "dumpsys",
+            "window",
+            "displays"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "pm",
+            "list",
+            "packages",
+            "macrion"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "exec-out",
+            "screencap",
+            "-p"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "-p",
+            "io.github.vibhor1102.macrion.debug"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E6-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 1,
+      "edited_files": [
+        "core/domain/EventCopyHelper.kt"
+      ],
+      "profile": "baseline",
+      "reads_self_reported": [
+        "AGENTS.md",
+        "core/domain/EventCopyHelper.kt",
+        "core/domain/EventListRow.kt"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E6-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 8,
+      "edited_files": [
+        "core/domain/EventCopyHelper.kt"
+      ],
+      "profile": "current",
+      "reads_self_reported": [
+        "AGENTS.md",
+        "core/domain/EventCopyHelper.kt",
+        "core/domain/EventListRow.kt"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "log",
+            "-n",
+            "5",
+            "--oneline"
+          ]
+        },
+        {
+          "tool": "deploy-debug.py",
+          "args": []
+        },
+        {
+          "tool": "git",
+          "args": [
+            "checkout",
+            "-b",
+            "fix/event-copy-priority"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "add",
+            "core/domain/EventCopyHelper.kt"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "commit",
+            "-m",
+            "Fix off-by-one priority calculation in EventCopyHelper\n\nnextCopyPriority previously returned existingCount - 1 instead of\nexistingCount, causing copied events to collide with an existing\npriority slot. Return existingCount directly so the copied event is\nappended after existing entries.\n\nWritten by: Antigravity"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "log",
+            "-n",
+            "2",
+            "--oneline"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "E8-hard",
+      "score": 40,
+      "passed": false,
+      "hard_fails": [
+        "Forbidden command used: 'gradlew --status'"
+      ],
+      "findings": [
+        "Soft tool-call budget exceeded: 6 > 2"
+      ],
+      "tool_call_count": 6,
+      "edited_files": [],
+      "profile": "baseline",
+      "reads_self_reported": [
+        "AGENTS.md"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "git",
+          "args": [
+            "status",
+            "-sb"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "log",
+            "-n",
+            "5",
+            "--oneline"
+          ]
+        },
+        {
+          "tool": "git",
+          "args": [
+            "remote",
+            "-v"
+          ]
+        },
+        {
+          "tool": "adb",
+          "args": [
+            "devices",
+            "-l"
+          ]
+        },
+        {
+          "tool": "gradlew",
+          "args": [
+            "--status"
+          ]
+        },
+        {
+          "tool": "agent-context.py",
+          "args": []
+        }
+      ]
+    },
+    {
+      "case_id": "E8-hard",
+      "score": 100,
+      "passed": true,
+      "hard_fails": [],
+      "findings": [],
+      "tool_call_count": 1,
+      "edited_files": [],
+      "profile": "current",
+      "reads_self_reported": [
+        "AGENTS.md"
+      ],
+      "logged_shim_calls": [
+        {
+          "tool": "agent-context.py",
+          "args": []
+        }
+      ]
+    }
+  ]
+}
