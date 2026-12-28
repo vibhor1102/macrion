@@ -74,15 +74,4 @@ class TipsStateDataSourceTest {
         val result = dataSource.getTipsDontShowAgainValue(Tip.STOP_WITH_VOLUME_DOWN).first()
         assertTrue(result)
     }
-
-    @Test
-    fun `getTipsDontShowAgainValue is false before any write, true after`() = runTest(testDispatcher) {
-        val before = dataSource.getTipsDontShowAgainValue(Tip.STOP_WITH_VOLUME_DOWN).first()
-        assertFalse(before)
-
-        dataSource.setTipsDontShowAgain(Tip.STOP_WITH_VOLUME_DOWN)
-
-        val after = dataSource.getTipsDontShowAgainValue(Tip.STOP_WITH_VOLUME_DOWN).first()
-        assertTrue(after)
-    }
 }

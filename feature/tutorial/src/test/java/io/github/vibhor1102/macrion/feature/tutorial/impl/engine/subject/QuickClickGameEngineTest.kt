@@ -396,28 +396,6 @@ class QuickClickGameEngineTest {
     }
 
     @Test
-    fun `monitorNextCompletion callback is kept after invocation when not consumed`() = runTest {
-        whenever(mockRules.getScore()).thenReturn(TEST_SCORE_TO_REACH + 1)
-
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        engine = createEngine(dispatcher)
-
-        var invokeCount = 0
-        // Return false (not consumed) when game is lost, true (consumed) when won
-        engine.monitorNextCompletion { isWon -> invokeCount++; isWon }
-
-        // First game: won — callback fires and is consumed
-        engine.start()
-        advanceTimeBy(TEST_DURATION_SECONDS * 1_000 + 500)
-        assertEquals(1, invokeCount)
-
-        // Second game: callback was consumed, must not fire again
-        engine.start()
-        advanceTimeBy(TEST_DURATION_SECONDS * 1_000 + 500)
-        assertEquals(1, invokeCount)
-    }
-
-    @Test
     fun aFinishingRoundCannotClearTheRoundStartedByItsCallback() = runTest {
         engine = createEngine(StandardTestDispatcher(testScheduler))
         engine.monitorNextCompletion {

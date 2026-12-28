@@ -416,7 +416,6 @@ class TutorialEngineTest {
         )
 
         val listenerCaptor = argumentCaptor<() -> Unit>()
-        doAnswer { listenerCaptor.capture().invoke() }.`when`(mockMonitoredViewsManager)
 
         engine.startTutorial(makeTutorial(step))
 

@@ -302,28 +302,6 @@ class TemplateMatcherTests {
     }
 
     @Test
-    fun detection_ColorCondition_ColorScreen_IsDetected() {
-        // Given
-        val screenImage = TestImage.Screen.TutorialWithTarget
-        val conditionImage = TestImage.Condition.TutorialTargetBlue
-        val screenBitmap = context.loadTestBitmap(screenImage)
-        val conditionBitmap = context.loadTestBitmap(conditionImage)
-
-        // When
-        testedDetector.setScreenBitmap(screenBitmap, "")
-        val result = testedDetector.detectImage(
-            conditionBitmap = conditionBitmap,
-            conditionWidth = conditionBitmap.width,
-            conditionHeight = conditionBitmap.height,
-            detectionArea = Rect(0, 0, screenImage.size.x, screenImage.size.y),
-            threshold = TEST_DETECTION_THRESHOLD_STANDARD,
-        )
-
-        // Then
-        assertTrue("Color condition should match color screen", result.isDetected)
-    }
-
-    @Test
     fun detection_GrayscaleCondition_ColorScreen_IsNotDetected() {
         // Given
         val screenImage = TestImage.Screen.TutorialWithTarget

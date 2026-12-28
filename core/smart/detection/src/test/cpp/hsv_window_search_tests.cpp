@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -379,7 +381,10 @@ int main() {
     test_reviewer_edge_cases();
     benchmark_1080x2400("sparse", false);
     benchmark_1080x2400("dense", true);
-    benchmark_roi_vs_fullscreen_hsv();
+    const char* runBenchEnv = std::getenv("MACRION_RUN_BENCHMARKS");
+    if (runBenchEnv != nullptr && std::strcmp(runBenchEnv, "true") == 0) {
+        benchmark_roi_vs_fullscreen_hsv();
+    }
     std::cout << "hsv_window_search_tests: ALL PASSED\n";
     return 0;
 }

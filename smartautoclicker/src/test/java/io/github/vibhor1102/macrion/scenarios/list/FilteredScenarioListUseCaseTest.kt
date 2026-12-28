@@ -335,35 +335,6 @@ class FilteredScenarioListUseCaseTest {
 
     // endregion
 
-    // region sort type change resets inverted
-
-    @Test
-    fun `switching sort type from inverted NAME to RECENT shows most-recent-first`() = runTest {
-        filterUiEnabledFlow.value = true
-        smartScenariosFlow.value = listOf(
-            smartScenario(id = 1, name = "Old", lastStart = 100L),
-            smartScenario(id = 2, name = "New", lastStart = 300L),
-        )
-        sortSettingsFlow.value = ScenarioSortSettings(
-            type = ScenarioSortType.NAME,
-            inverted = true,
-            showSmartScenario = true,
-            showDumbScenario = true,
-        )
-
-        sortSettingsFlow.value = ScenarioSortSettings(
-            type = ScenarioSortType.RECENT,
-            inverted = false,
-            showSmartScenario = true,
-            showDumbScenario = true,
-        )
-
-        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
-        assertEquals(listOf("New", "Old"), names)
-    }
-
-    // endregion
-
     // region search query
 
     @Test

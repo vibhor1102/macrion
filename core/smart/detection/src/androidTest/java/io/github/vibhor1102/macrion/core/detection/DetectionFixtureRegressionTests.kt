@@ -296,6 +296,10 @@ class DetectionFixtureRegressionTests {
 
     @Test
     fun latencyAcrossAllFourConditionTypesStaysWithinBudget() {
+        org.junit.Assume.assumeTrue(
+            "Opt-in latency budget benchmark (-e runBenchmarks true)",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("runBenchmarks") == "true",
+        )
         var colorMs = 0L
         var imageMs = 0L
         var textMs = 0L

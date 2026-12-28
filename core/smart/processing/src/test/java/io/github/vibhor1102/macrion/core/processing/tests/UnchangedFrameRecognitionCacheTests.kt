@@ -274,6 +274,10 @@ class UnchangedFrameRecognitionCacheTests {
 
     @Test
     fun benchmarkStaticFrameWorkloadWithSimulatedDetectionCost() = runTest {
+        org.junit.Assume.assumeTrue(
+            "Opt-in benchmark (set MACRION_RUN_BENCHMARKS=true)",
+            System.getenv("MACRION_RUN_BENCHMARKS") == "true",
+        )
         val conditionCount = 20
         val loopCount = 20
         val conditions = (1..conditionCount).map { imageCondition(it.toLong(), 1L) }

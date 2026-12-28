@@ -137,7 +137,10 @@ class BitmapCacheThrashBenchmarkTest {
         val expectedSteadyLookups = (conditionCount + 1) * steadyFrames
         assertEquals(expectedSteadyLookups, newHits)
         assertEquals(0, newMisses)
-        assertTrue("Aligned cache (${newAvgMs}ms) should be dramatically faster than thrashing (${oldAvgMs}ms)", newAvgMs < oldAvgMs / 10.0)
+        // Wall-clock ratio check is opt-in so slow CI/laptop runners do not flake; hit/miss invariants always run.
+        if (System.getenv("MACRION_RUN_BENCHMARKS") == "true") {
+            assertTrue("Aligned cache (${newAvgMs}ms) should be dramatically faster than thrashing (${oldAvgMs}ms)", newAvgMs < oldAvgMs / 10.0)
+        }
 
         // 3. Cache-constrained older-device case (16 MB cap < 18.9 MB actual working set).
         val (constrainedHits, constrainedMisses, _) = runScenario("constrained_16mb_cap", newSampledBytes, overrideMaxKb = 16 * 1024)

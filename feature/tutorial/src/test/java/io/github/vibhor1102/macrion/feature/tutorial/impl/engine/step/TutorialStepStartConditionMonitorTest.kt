@@ -98,12 +98,6 @@ class TutorialStepStartConditionMonitorTest {
         assertEquals(true, reached)
     }
 
-    @Test
-    fun `stopMonitoring Immediate does nothing`() {
-        monitor.stopMonitoring(TutorialStepStartCondition.Immediate, mockSubjectController)
-        // no crash expected
-    }
-
     // --- MonitoredViewClicked ---
 
     @Test

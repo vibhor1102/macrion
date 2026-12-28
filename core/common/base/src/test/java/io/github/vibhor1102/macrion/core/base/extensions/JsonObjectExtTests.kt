@@ -16,20 +16,13 @@
  */
 package io.github.vibhor1102.macrion.core.base.extensions
 
-import android.os.Build
-
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.serialization.json.*
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import org.junit.runner.RunWith
 
-import org.robolectric.annotation.Config
-
-/** Test the [JsonObject] extensions method.. */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [Build.VERSION_CODES.Q])
+/** Test the [JsonObject] extensions method. */
+// Pure JVM: none of these tests pass shouldLogError = true or call getRect().
 class JsonObjectExtTests {
 
     /** Enum class used as test data. */

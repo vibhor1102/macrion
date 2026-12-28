@@ -16,23 +16,15 @@
  */
 package io.github.vibhor1102.macrion.core.common.overlays.manager.navigation
 
-import android.os.Build
-
-import androidx.test.ext.junit.runners.AndroidJUnit4
-
 import io.github.vibhor1102.macrion.core.common.overlays.base.Overlay
 
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
-import org.robolectric.annotation.Config
 
 /** Test the [OverlayNavigationRequestStack] class. */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [Build.VERSION_CODES.Q])
 class OverlayNavigationRequestStackTests {
 
     @Mock private lateinit var mockOverlay1: Overlay
