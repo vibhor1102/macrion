@@ -63,6 +63,9 @@ internal class EventsState(
     private val screenEventList: EventList<ScreenEvent> = EventList(screenEvents)
     /** Monitor the state of all trigger events. */
     private val triggerEventList: EventList<TriggerEvent> = EventList(triggerEvents)
+    // Events and priorities are immutable after construction; avoid per-frame sort and list copies.
+    private val sortedScreenEvents: Collection<ScreenEvent> = screenEventList.getEvents().sortedByPriority()
+    private val immutableTriggerEvents: List<TriggerEvent> = triggerEventList.getEvents().toList()
 
     override fun setEventStateListener(listener: EventStateListener) {
         triggerEventList.eventEnabledListener = listener
@@ -78,14 +81,12 @@ internal class EventsState(
     override fun areAllScreenEventsDisabled(): Boolean =
         screenEventList.areAllEventsDisabled()
 
-    override fun getScreenEvents(): Collection<ScreenEvent> =
-        screenEventList.getEvents().sortedByPriority()
+    override fun getScreenEvents(): Collection<ScreenEvent> = sortedScreenEvents
 
     override fun areAllTriggerEventsDisabled(): Boolean =
         triggerEventList.areAllEventsDisabled()
 
-    override fun getTriggerEvents(): Collection<TriggerEvent> =
-        triggerEventList.getEvents().toList()
+    override fun getTriggerEvents(): Collection<TriggerEvent> = immutableTriggerEvents
 
     override fun enableEvent(eventId: Identifier) {
         screenEventList.enableEvent(eventId)

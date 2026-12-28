@@ -86,7 +86,8 @@ internal class DebugEngine @Inject constructor(
     private val recordingWork = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val pendingOperations = MutableStateFlow(0)
 
-    private var isReportEnabled: Boolean = false
+    @Volatile private var isReportEnabled: Boolean = false
+    @Volatile private var isLiveEventsEnabled: Boolean = false
     // Accessed only by the recording queue.
     private var hasOpenReport = false
     private var shouldGenerateLiveEvents: Boolean = false
@@ -154,6 +155,7 @@ internal class DebugEngine @Inject constructor(
     ) {
         val recordReport = generateReport && debugConfigurationDataSource.isDebugReportEnabled()
         isReportEnabled = recordReport
+        isLiveEventsEnabled = generateLiveEvents
         if (recordReport) {
             conditionProfileRecorder.start(events.flatMap { it.conditions }.map { it.getValidId() }.toLongArray())
         } else {
@@ -207,6 +209,7 @@ internal class DebugEngine @Inject constructor(
     // Processing started for current Event
     override fun onEventProcessingStarted(event: Event) {
         val writeReport = isReportEnabled
+        if (!writeReport && !isLiveEventsEnabled) return
         val startedAtMs = SystemClock.elapsedRealtime()
         record {
             eventOccurrencesRecorder.onEventProcessingStarted(startedAtMs)
@@ -219,6 +222,7 @@ internal class DebugEngine @Inject constructor(
     }
 
     override fun onEventProcessingCompleted(event: Event, fulfilled: Boolean, results: List<ProcessedConditionResult>) {
+        if (!isReportEnabled && !isLiveEventsEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
         val timestamp = System.currentTimeMillis()
         record {
@@ -389,6 +393,7 @@ internal class DebugEngine @Inject constructor(
             }
         }
         isReportEnabled = false
+        isLiveEventsEnabled = false
     }
 
     @Suppress("UNCHECKED_CAST")

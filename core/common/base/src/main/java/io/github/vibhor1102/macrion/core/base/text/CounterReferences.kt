@@ -27,9 +27,11 @@ fun String.appendCounterReference(counterName: String, atIndex: Int = -1): Strin
 
 /** Counter names in appearance order, including repeated references. */
 fun String.findCounterReferences(): List<String> =
-    counterReferencePattern.findAll(this).map { it.groupValues[1] }.toList()
+    if ('{' !in this) emptyList()
+    else counterReferencePattern.findAll(this).map { it.groupValues[1] }.toList()
 
 fun String.replaceCounterReferences(counterToValueMap: Map<String, Double>): String {
+    if (counterToValueMap.isEmpty() || '{' !in this) return this
     var result = this
     counterToValueMap.entries.forEach { (counterName, counterValue) ->
         result = result.replace(

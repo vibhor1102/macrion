@@ -39,7 +39,8 @@ import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedCondit
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedOcrCandidate
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
 
-import kotlinx.coroutines.yield
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 import kotlin.math.abs
 
@@ -126,7 +127,7 @@ internal class ConditionsVerifier(
                 return verificationResults
             }
 
-            yield()
+            currentCoroutineContext().ensureActive()
         }
 
         verificationResults.setFulfilledState(operator == AND)

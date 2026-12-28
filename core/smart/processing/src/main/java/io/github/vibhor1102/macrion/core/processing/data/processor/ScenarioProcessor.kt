@@ -216,8 +216,8 @@ internal class ScenarioProcessor(
                     if (!screenEvent.keepDetecting) break
                 }
 
-                // Stop processing if requested
-                yield()
+                // Stop processing if requested without forcing a scheduler queue round-trip.
+                currentCoroutineContext().ensureActive()
             }
         } finally {
             val boundFrame = activeScreenBitmap
