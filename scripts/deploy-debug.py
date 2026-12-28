@@ -590,6 +590,24 @@ def gradle_daemon_uses_replaced_java(pid, java_executable):
     return str(executable) == f"{java_executable} (deleted)"
 
 
+def clear_test_filters(root):
+    filter_dir = root / ".gradle/deploy-debug-filters"
+    if not filter_dir.is_dir():
+        return
+    for stale in filter_dir.glob("*.filters"):
+        stale.unlink(missing_ok=True)
+
+
+def write_test_filters(root, tasks):
+    filter_dir = root / ".gradle/deploy-debug-filters"
+    filter_dir.mkdir(parents=True, exist_ok=True)
+    clear_test_filters(root)
+    for task, patterns in tasks.items():
+        task_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()
+        target = filter_dir / f"{task_hash}.filters"
+        target.write_text("\n".join(patterns) + "\n", encoding="utf-8")
+
+
 def gradle_command(args, build_abi, is_test_only, runner):
     java_path = shutil.which("java")
     java_home = os.environ.get("JAVA_HOME")
@@ -632,11 +650,10 @@ def gradle_command(args, build_abi, is_test_only, runner):
     for task, pattern in args.test:
         tasks.setdefault(task, []).append(pattern)
     if tasks:
+        write_test_filters(ROOT, tasks)
         command.extend(["--init-script", str(ROOT / "scripts/debug-tests.init.gradle")])
-    for task, patterns in tasks.items():
+    for task in tasks:
         command.append(task)
-        for pattern in patterns:
-            command.extend(["--tests", pattern])
     if not is_test_only:
         command.append(ASSEMBLE)
     return command
@@ -791,6 +808,8 @@ def deploy(args):
         except Failure as error:
             raise Failure(f"{error}\nLogs: {logs}", error.code) from None
         finally:
+            if args.test:
+                clear_test_filters(ROOT)
             stop.set()
 
 

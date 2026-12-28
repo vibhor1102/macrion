@@ -19,8 +19,6 @@ package com.buzbuz.gradle.convention.plugins
 import com.buzbuz.gradle.convention.extensions.getLibs
 import com.buzbuz.gradle.convention.extensions.implementation
 import com.buzbuz.gradle.convention.extensions.ksp
-import com.buzbuz.gradle.convention.extensions.kspTest
-import com.buzbuz.gradle.convention.extensions.testImplementation
 import com.buzbuz.gradle.convention.extensions.plugins
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -39,9 +37,8 @@ class HiltConventionPlugin : Plugin<Project> {
         dependencies {
             implementation(libs.getLibrary("google.dagger.hilt"))
             ksp(libs.getLibrary("google.dagger.hilt.compiler"))
-
-            testImplementation(libs.getLibrary("google.dagger.hilt.testing"))
-            kspTest(libs.getLibrary("google.dagger.hilt.compiler"))
+            // Modules with Hilt tests opt in explicitly:
+            // testImplementation(libs.google.dagger.hilt.testing) + kspTest(libs.google.dagger.hilt.compiler)
         }
     }
 }

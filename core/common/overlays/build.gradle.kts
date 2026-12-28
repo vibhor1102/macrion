@@ -47,4 +47,7 @@ dependencies {
     implementation(libs.reorderable)
 
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    // Opt into Hilt test processing explicitly (not added globally by HiltConventionPlugin).
+    testImplementation(libs.google.dagger.hilt.testing)
+    kspTest(libs.google.dagger.hilt.compiler)
 }
