@@ -55,8 +55,12 @@ internal class DirectDownloadModelRemoteDataSource @Inject constructor(
             return
         }
 
+        var lastProgress = 0
         fun updateProgress(progress: Int) {
-            _currentlyDownloading.update { it + (alphabet to progress) }
+            val clamped = progress.coerceIn(0, 100)
+            if (clamped == lastProgress) return
+            lastProgress = clamped
+            _currentlyDownloading.update { it + (alphabet to clamped) }
         }
 
         try {

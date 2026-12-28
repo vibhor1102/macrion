@@ -46,6 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -228,6 +231,7 @@ class ColorCaptureMenu (
     private fun PixelSelector(uiState: PixelSelectionUiState?, modifier: Modifier) {
         val screenshot = uiState?.screenshot
         val screenshotSize = screenshot?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
+        val imageBitmap = remember(screenshot) { screenshot?.asImageBitmap() }
         val selectorColor = colorResource(R.color.overlayViewPrimary)
         val selectorThickness = dimensionResource(R.dimen.overlay_pixel_selector_thickness)
         Canvas(
@@ -242,9 +246,9 @@ class ColorCaptureMenu (
                 }
             },
         ) {
-            screenshot?.let { bitmap ->
+            imageBitmap?.let { bitmap ->
                 drawImage(
-                    image = bitmap.asImageBitmap(),
+                    image = bitmap,
                     dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                     filterQuality = FilterQuality.None,
                 )
@@ -264,16 +268,19 @@ class ColorCaptureMenu (
         modifier: Modifier,
     ) {
         val center = selectedPosition ?: return
-        val bitmap = screenshot.asImageBitmap()
+        val bitmap = remember(screenshot) { screenshot.asImageBitmap() }
+        val currentCenter by rememberUpdatedState(center)
+        val currentOnPixelSelected by rememberUpdatedState(onPixelSelected)
         Canvas(
-            modifier.pointerInput(screenshot, center.x, center.y) {
+            modifier.pointerInput(screenshot) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     drag(down.id) { change -> change.consume() }
                     val scale = size.width * 0.1f
-                    onPixelSelected(PointF(
-                        ((down.position.x - (size.width - scale) / 2f) / scale + center.x).toInt().coerceIn(0, screenshot.width - 1).toFloat(),
-                        ((down.position.y - (size.height - scale) / 2f) / scale + center.y).toInt().coerceIn(0, screenshot.height - 1).toFloat(),
+                    val selected = currentCenter
+                    currentOnPixelSelected(PointF(
+                        ((down.position.x - (size.width - scale) / 2f) / scale + selected.x).toInt().coerceIn(0, screenshot.width - 1).toFloat(),
+                        ((down.position.y - (size.height - scale) / 2f) / scale + selected.y).toInt().coerceIn(0, screenshot.height - 1).toFloat(),
                     ))
                 }
             },
@@ -283,12 +290,20 @@ class ColorCaptureMenu (
                 (size.width - scale) / 2f - (center.x * scale),
                 (size.height - scale) / 2f - (center.y * scale),
             )
-            drawImage(
-                image = bitmap,
-                dstOffset = androidx.compose.ui.unit.IntOffset(topLeft.x.toInt(), topLeft.y.toInt()),
-                dstSize = androidx.compose.ui.unit.IntSize((screenshot.width * scale).toInt(), (screenshot.height * scale).toInt()),
-                filterQuality = FilterQuality.None,
-            )
+            val srcLeft = kotlin.math.floor(-topLeft.x / scale).toInt().coerceIn(0, screenshot.width)
+            val srcTop = kotlin.math.floor(-topLeft.y / scale).toInt().coerceIn(0, screenshot.height)
+            val srcRight = kotlin.math.ceil((size.width - topLeft.x) / scale).toInt().coerceIn(srcLeft, screenshot.width)
+            val srcBottom = kotlin.math.ceil((size.height - topLeft.y) / scale).toInt().coerceIn(srcTop, screenshot.height)
+            if (srcRight > srcLeft && srcBottom > srcTop) {
+                drawImage(
+                    image = bitmap,
+                    srcOffset = IntOffset(srcLeft, srcTop),
+                    srcSize = IntSize(srcRight - srcLeft, srcBottom - srcTop),
+                    dstOffset = IntOffset((topLeft.x + srcLeft * scale).toInt(), (topLeft.y + srcTop * scale).toInt()),
+                    dstSize = IntSize(((srcRight - srcLeft) * scale).toInt(), ((srcBottom - srcTop) * scale).toInt()),
+                    filterQuality = FilterQuality.None,
+                )
+            }
             val cellLeft = (size.width - scale) / 2f
             val cellTop = (size.height - scale) / 2f
             clipRect(topLeft.x, topLeft.y, topLeft.x + screenshot.width * scale, topLeft.y + screenshot.height * scale) {
