@@ -11,6 +11,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -32,14 +34,16 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                 val input = resolver.openInputStream(uri)
                     ?: throw IOException("The backup provider did not open an input stream")
                 input.checkingCancellation(coroutineContext).use { source ->
-                    snapshot.outputStream().use { source.copyTo(it) }
+                    BufferedOutputStream(snapshot.outputStream(), IO_BUFFER_BYTES).use { sink ->
+                        source.copyTo(sink, IO_BUFFER_BYTES)
+                    }
                 }
                 val scenarios = linkedMapOf<String, StagedScenario>()
                 val archivedImages = mutableSetOf<String>()
                 val issues = mutableListOf<ImportIssue>()
                 val analyzer = BackupImportAnalyzer()
                 val format = detectArchiveFormat(
-                    snapshot.inputStream(),
+                    BufferedInputStream(snapshot.inputStream(), IO_BUFFER_BYTES),
                     validateSchemas = false,
                     context = coroutineContext,
                 ) { name, entry, json ->
@@ -53,7 +57,9 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                             issues += result.issues
                             val file = result.json?.let { normalized ->
                                 File(directory, "scenario-${scenarios.size}.json").apply {
-                                    outputStream().use { Json.encodeToStream(normalized, it) }
+                                    BufferedOutputStream(outputStream(), IO_BUFFER_BYTES).use {
+                                        Json.encodeToStream(normalized, it)
+                                    }
                                 }
                             }
                             scenarios[name] = StagedScenario(file, result.name, result.conditionImageNames)
@@ -91,3 +97,5 @@ private fun manifestIssues(manifest: JsonObject): List<ImportIssue> = buildList 
         add(ImportIssue("Macrion", "", ImportIssueKind.FIELD, field))
     }
 }
+
+private const val IO_BUFFER_BYTES = 64 * 1024

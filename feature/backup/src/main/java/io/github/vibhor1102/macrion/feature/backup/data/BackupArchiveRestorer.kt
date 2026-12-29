@@ -33,6 +33,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -74,7 +75,7 @@ internal class BackupArchiveRestorer(
                 callbacks.onProgressChanged(currentProgress)
 
                 val archiveFormat = prepared.format
-                val input = prepared.source.inputStream()
+                val input = BufferedInputStream(prepared.source.inputStream(), 64 * 1024)
                 ZipInputStream(input.checkingCancellation(coroutineContext)).use { zipStream ->
                     while (true) {
                         coroutineContext.ensureActive()

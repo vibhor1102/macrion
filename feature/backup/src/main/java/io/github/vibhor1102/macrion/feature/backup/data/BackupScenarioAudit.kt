@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.backup.data
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.*
 import kotlinx.serialization.json.*
+import java.util.concurrent.ConcurrentHashMap
 
 /** Issues belong to one scenario, including issues inherited from its historical conversion. */
 internal class BackupScenarioAudit(private val scenarioName: String) {
@@ -39,12 +40,21 @@ internal fun requireUniqueIds(ids: List<Long>) {
     require(ids.size == ids.toSet().size) { "duplicate identifiers" }
 }
 
+private val cachedEnumNames = ConcurrentHashMap<SerialDescriptor, Set<String>>()
+
+private fun enumNamesFor(descriptor: SerialDescriptor): Set<String> =
+    cachedEnumNames.getOrPut(descriptor) {
+        buildSet(descriptor.elementsCount) {
+            for (i in 0 until descriptor.elementsCount) add(descriptor.getElementName(i))
+        }
+    }
+
 /** Unknown keys and enum values are reported at their owning behavioral component, never defaulted. */
 @OptIn(ExperimentalSerializationApi::class)
 private fun unknownFields(value: JsonElement, descriptor: SerialDescriptor, path: String = ""): List<String> {
     if (value == JsonNull) return emptyList()
     return when (descriptor.kind) {
-        SerialKind.ENUM -> if ((value as? JsonPrimitive)?.content in (0 until descriptor.elementsCount).map(descriptor::getElementName)) emptyList() else listOf("$path=${value.toString().take(80)}")
+        SerialKind.ENUM -> if ((value as? JsonPrimitive)?.content in enumNamesFor(descriptor)) emptyList() else listOf("$path=${value.toString().take(80)}")
         StructureKind.LIST -> if (value is JsonArray) value.flatMapIndexed { index, child -> unknownFields(child, descriptor.getElementDescriptor(0), "$path[$index]") } else listOf(path)
         StructureKind.CLASS, StructureKind.OBJECT -> if (value is JsonObject) value.flatMap { (key, child) ->
             val index = descriptor.getElementIndex(key)
