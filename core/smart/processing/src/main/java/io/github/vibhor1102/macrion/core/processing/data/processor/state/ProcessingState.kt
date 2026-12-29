@@ -32,7 +32,9 @@ internal class ProcessingState(
     private val progressListener: SmartProcessingListener?,
     private val eventsState: EventsState = EventsState(screenEvents, triggerEvents),
     private val broadcastsState: BroadcastsState = BroadcastsState(triggerEvents),
-    private val countersState: CountersState = CountersState(counters, progressListener),
+    onCounterChanged: ((String) -> Unit)? = null,
+    private val onEventEnabledChanged: ((Event, Boolean) -> Unit)? = null,
+    private val countersState: CountersState = CountersState(counters, progressListener, onCounterChanged),
     private val timersState: TimersState = TimersState(triggerEvents),
     private val cooldownState: CooldownsState = CooldownsState(),
     private val conditionLimitersState: ConditionLimitersState = ConditionLimitersState(),
@@ -65,6 +67,7 @@ internal class ProcessingState(
             if (condition is TriggerCondition.OnTimerReached) timersState.setTimerStartToNow(condition)
         }
 
+        onEventEnabledChanged?.invoke(event, true)
         progressListener?.onEventStateChanged(event = event, newValue = true)
     }
 
@@ -75,6 +78,7 @@ internal class ProcessingState(
 
         if (event is ScreenEvent) cooldownState.removeCooldown(event)
         conditionLimitersState.invalidateConditionResults(event.conditions.map { it.id })
+        onEventEnabledChanged?.invoke(event, false)
         progressListener?.onEventStateChanged(event = event, newValue = false)
     }
 }

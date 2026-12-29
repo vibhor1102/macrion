@@ -67,7 +67,18 @@ internal class ScenarioProcessor(
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val phaseReachabilityEnabled: Boolean = false,
 ) {
+
+    /** Optional compiled phase-reachability and dataflow plan (default-off). */
+    @VisibleForTesting internal val phasePlan: PhaseReachabilityPlan? =
+        if (phaseReachabilityEnabled) PhaseReachabilityCompiler.compile(screenEvents, triggerEvents, counters)
+        else null
+
+    /** Per-counter mutation version counters for pure-counter trigger memoization. */
+    private val counterVersions: LongArray = LongArray(counters.size)
+    /** Last evaluated counter-version snapshot per pure-counter trigger event whose result was false. */
+    private val pureTriggerFalseSnapshots: HashMap<io.github.vibhor1102.macrion.core.base.identifier.Identifier, LongArray> = HashMap()
 
     /** Handle the processing state of the scenario. */
     @VisibleForTesting internal val processingState: ProcessingState = ProcessingState(
@@ -75,6 +86,16 @@ internal class ScenarioProcessor(
         triggerEvents = triggerEvents,
         counters = counters,
         progressListener = progressListener,
+        onCounterChanged = phasePlan?.let { plan ->
+            { counterName ->
+                plan.counterNameToSlot[counterName]?.let { slot -> counterVersions[slot]++ }
+            }
+        },
+        onEventEnabledChanged = phasePlan?.let {
+            { event, _ ->
+                pureTriggerFalseSnapshots.remove(event.id)
+            }
+        },
     )
     /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
     private var activeScreenBitmap: Bitmap? = null
@@ -88,6 +109,7 @@ internal class ScenarioProcessor(
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
+        phaseObservationCache = if (phaseReachabilityEnabled) VisualObservationCache() else null,
     )
     private var pendingScreenFrame: Bitmap? = null
 
@@ -111,12 +133,14 @@ internal class ScenarioProcessor(
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
+        pureTriggerFalseSnapshots.clear()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
+        pureTriggerFalseSnapshots.clear()
         processingState.onProcessingStopped()
     }
 
@@ -154,7 +178,12 @@ internal class ScenarioProcessor(
     }
 
     private suspend fun processTriggerEvents() {
+        val plan = phasePlan
+        val canSkipPureTriggers = plan != null && progressListener == null && debugReportTimingListener == null
         for (triggerEvent in processingState.getTriggerEvents()) {
+            // Statically unreachable event proved dead by reachability + counter abstract interpretation.
+            if (plan != null && triggerEvent.id in plan.unreachableEventIds) continue
+
             currentCoroutineContext().ensureActive()
 
             // Enabled state of the event might have changed during the loop
@@ -163,18 +192,53 @@ internal class ScenarioProcessor(
             // No conditions ? This should not happen, skip this event
             if (triggerEvent.conditions.isEmpty()) continue
 
+            if (canSkipPureTriggers && isPureTriggerUnchangedFalse(plan, triggerEvent.id)) continue
+
             progressListener?.onEventProcessingStarted(triggerEvent)
             val results = conditionsVerifier.verifyConditions(
                 operator = triggerEvent.conditionOperator,
                 conditions = triggerEvent.conditions,
+                eventConsumesPosition = plan?.eventConsumesPosition?.contains(triggerEvent.id) == true,
             )
             val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
             val conditionResults = progressListener?.let { results.getAllTriggerConditionsResults() }.orEmpty()
             progressListener?.onEventProcessingCompleted(triggerEvent, results.fulfilled == true, conditionResults)
             if (results.fulfilled == true) {
+                pureTriggerFalseSnapshots.remove(triggerEvent.id)
                 val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
                 if (executed) processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
+            } else if (canSkipPureTriggers && triggerEvent.id in plan.pureCounterTriggerEventIds) {
+                recordPureTriggerFalse(plan, triggerEvent.id)
             }
+        }
+    }
+
+    private fun isPureTriggerUnchangedFalse(
+        plan: PhaseReachabilityPlan,
+        eventId: io.github.vibhor1102.macrion.core.base.identifier.Identifier,
+    ): Boolean {
+        if (eventId !in plan.pureCounterTriggerEventIds) return false
+        val snapshot = pureTriggerFalseSnapshots[eventId] ?: return false
+        val readCounters = plan.triggerReadCounterNames[eventId] ?: return false
+        for (i in readCounters.indices) {
+            val slot = plan.counterNameToSlot[readCounters[i]] ?: return false
+            if (counterVersions[slot] != snapshot[i]) return false
+        }
+        return true
+    }
+
+    private fun recordPureTriggerFalse(
+        plan: PhaseReachabilityPlan,
+        eventId: io.github.vibhor1102.macrion.core.base.identifier.Identifier,
+    ) {
+        val readCounters = plan.triggerReadCounterNames[eventId] ?: return
+        val snapshot = pureTriggerFalseSnapshots.getOrPut(eventId) { LongArray(readCounters.size) }
+        for (i in readCounters.indices) {
+            val slot = plan.counterNameToSlot[readCounters[i]] ?: run {
+                pureTriggerFalseSnapshots.remove(eventId)
+                return
+            }
+            snapshot[i] = counterVersions[slot]
         }
     }
 
@@ -185,9 +249,13 @@ internal class ScenarioProcessor(
 
         try {
             if (frameGeneration == null) ensureScreenBitmapBound()
+            val plan = phasePlan
             // Check all events
             for (screenEvent in processingState.getScreenEvents()) {
                 if (canDispatchGesture?.invoke() == false) break
+
+                // Statically unreachable event proved dead by reachability + counter abstract interpretation.
+                if (plan != null && screenEvent.id in plan.unreachableEventIds) continue
 
                 // Enabled state of the event might have changed during the loop
                 if (!processingState.isEventEnabled(screenEvent.id)) continue
@@ -202,6 +270,7 @@ internal class ScenarioProcessor(
                 val results = conditionsVerifier.verifyConditions(
                     operator = screenEvent.conditionOperator,
                     conditions = screenEvent.conditions,
+                    eventConsumesPosition = plan?.eventConsumesPosition?.contains(screenEvent.id) == true,
                 )
                 val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
                 val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
@@ -213,6 +282,9 @@ internal class ScenarioProcessor(
                     val conditionIds = screenEvent.conditions.map { it.id }
                     processingState.invalidateConditionResults(conditionIds)
                     conditionsVerifier.invalidateScreenResults(conditionIds)
+                    if (plan != null && screenEvent.keepDetecting && plan.eventMutatesScreen[screenEvent.id] == true) {
+                        conditionsVerifier.invalidateAllObservationCache()
+                    }
                     if (!screenEvent.keepDetecting) break
                 }
 
