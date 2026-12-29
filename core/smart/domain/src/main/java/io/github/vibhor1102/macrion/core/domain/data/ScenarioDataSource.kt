@@ -31,11 +31,15 @@ import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScreenEventOverview
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toEntity
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
@@ -45,6 +49,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -57,6 +62,46 @@ import javax.inject.Singleton
 internal class ScenarioDataSource @Inject constructor(
     private val database: ClickDatabase,
 ) {
+
+    /** Opt-in experimental SQL-level overview projection (default false keeps @Relation path). */
+    var experimentalOverviewProjectionEnabled: Boolean = false
+
+    /**
+     * Reactive SQL-projected scenario overviews reading all tables inside one Room transaction
+     * for exact consistency across reads and automatic Flow invalidation.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun scenarioOverviewsProjected(): Flow<List<ScenarioOverview>> =
+        database.scenarioDao().observeScenarioOverviewEventProjections().mapLatest { projections ->
+            database.withTransaction {
+                val dao = database.scenarioDao()
+                val scenarios = dao.getAllScenarioEntities()
+                val statsByScenario = dao.getAllScenarioStats().associateBy { it.scenarioId }
+                val firstIds = projections.mapNotNull { it.firstScreenConditionId }.distinct()
+                val firstCondsById = if (firstIds.isEmpty()) emptyMap()
+                else firstIds.chunked(900).flatMap { dao.getConditionsByIds(it) }.associateBy { it.id }
+                val byScenario = projections.groupBy { it.scenarioId }
+                scenarios.map { entity ->
+                    val rows = byScenario[entity.id].orEmpty()
+                    val stats = statsByScenario[entity.id]
+                    ScenarioOverview(
+                        scenario = ScenarioSummaryRow(entity, rows.size, stats).toDomain(),
+                        screenEvents = rows
+                            .filter { it.eventType == io.github.vibhor1102.macrion.core.database.entity.EventType.IMAGE_EVENT }
+                            .map { p ->
+                                ScreenEventOverview(
+                                    id = p.eventId,
+                                    name = p.eventName,
+                                    actionCount = p.actionCount,
+                                    conditionCount = p.screenConditionCount,
+                                    firstCondition = p.firstScreenConditionId?.let { firstCondsById[it]?.toDomain() as? ScreenCondition },
+                                )
+                            },
+                        triggerEventCount = rows.count { it.eventType == io.github.vibhor1102.macrion.core.database.entity.EventType.TRIGGER_EVENT },
+                    )
+                }
+            }
+        }
 
     fun scenarios(): Flow<List<ScenarioSummaryRow>> =
         database.scenarioDao().getScenarioSummaries()

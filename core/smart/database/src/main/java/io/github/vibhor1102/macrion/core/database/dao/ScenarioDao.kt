@@ -83,6 +83,42 @@ interface ScenarioDao {
     @Query("SELECT * FROM $CONDITION_TABLE WHERE id IN (:conditionIds)")
     suspend fun getConditionsByIds(conditionIds: List<Long>): List<ConditionEntity>
 
+    @Query("SELECT COUNT(*) FROM scenario_table")
+    fun observeScenarioCount(): Flow<Int>
+
+    @Query(
+        """
+        SELECT
+            e.scenario_id AS scenario_id,
+            e.id AS event_id,
+            e.name AS event_name,
+            e.type AS event_type,
+            e.priority AS event_priority,
+            (SELECT COUNT(*) FROM action_table a WHERE a.eventId = e.id) AS action_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT COUNT(*) FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                )
+                ELSE 0
+            END AS screen_condition_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT c.id FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                    ORDER BY c.priority ASC, c.id ASC
+                    LIMIT 1
+                )
+                ELSE NULL
+            END AS first_screen_condition_id
+        FROM $EVENT_TABLE e
+        ORDER BY e.scenario_id ASC, e.priority ASC, e.id ASC
+        """
+    )
+    fun observeScenarioOverviewEventProjections(): Flow<List<ScenarioOverviewEventProjection>>
+
     @Query("SELECT * FROM scenario_table ORDER BY name ASC")
     suspend fun getAllScenarioEntities(): List<ScenarioEntity>
 
