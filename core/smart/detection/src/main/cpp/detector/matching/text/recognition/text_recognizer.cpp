@@ -20,6 +20,7 @@
 
 #include <opencv2/imgproc.hpp>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 using namespace smartautoclicker;
@@ -43,6 +44,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
     paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
     stripBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
+    chwBuffer.ensureSize(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT);
+    cropLruCache.clear();
 
     isInitialized = true;
     return true;
@@ -62,7 +65,92 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
     auto& recognizer = it->second;
     const bool isRtl = recognizer.isRtlAlphabet();
 
-    for (const auto& detectionResult : detectionResults) {
+    // Exact per-crop cache lookup + opt-in SVTR-Pack planning for uncached short LTR crops.
+    std::vector<std::optional<TextRecognizerResult>> slotResults(detectionResults.size());
+    std::vector<OcrSharedCacheKey> cacheKeys(detectionResults.size());
+    std::vector<size_t> pendingIndices;
+    pendingIndices.reserve(detectionResults.size());
+
+    for (size_t i = 0; i < detectionResults.size(); ++i) {
+        const cv::Mat& crop = detectionResults[i].crop;
+        if (crop.empty()) continue;
+
+        const OcrDigestResult digest = ocrComputePlaneDigest(
+                crop.data,
+                crop.step,
+                crop.cols,
+                crop.rows,
+                crop.channels(),
+                /*maxFlatSpread=*/2);
+        if (digest.isFlat) continue;
+
+        OcrSharedCacheKey key{digest.digest, crop.cols, crop.rows, recognitionModelId};
+        if (const auto* cached = cropLruCache.get(key)) {
+            if (paddleCtcIsNonBlankRecognition(cached->first, cached->second)) {
+                slotResults[i] = TextRecognizerResult{
+                        detectionResults[i].boundingBox, cached->first, cached->second};
+            }
+            continue;
+        }
+        cacheKeys[i] = std::move(key);
+        pendingIndices.push_back(i);
+    }
+
+    // Opt-in SVTR-Pack: pack multiple short LTR height-48 crops into one 320x48 canvas
+    // separated by normalized-zero gutters, with conservative uncertainty fallback.
+    std::vector<size_t> isolatedIndices;
+    if (packedRecognitionEnabled && !isRtl && pendingIndices.size() >= 2) {
+        std::vector<SvtrPackCropRequest> packReqs;
+        packReqs.reserve(pendingIndices.size());
+        for (size_t idx : pendingIndices) {
+            const cv::Mat& crop = detectionResults[idx].crop;
+            const int natW = paddleCtcNaturalWidth(crop.cols, crop.rows);
+            packReqs.push_back(SvtrPackCropRequest{static_cast<int>(idx), natW, true});
+        }
+        const SvtrPackConfig cfg;
+        const auto batches = ocrPlanSvtrBatches(packReqs, cfg);
+        for (const auto& batch : batches) {
+            if (batch.slots.size() < 2) {
+                isolatedIndices.push_back(static_cast<size_t>(batch.slots.front().cropIndex));
+                continue;
+            }
+            // Clear reusable 3x48x320 CHW tensor to normalized zero once for the whole batch.
+            std::fill(chwBuffer.data.begin(), chwBuffer.data.end(), 0.0f);
+            std::vector<bool> contrastFlags(batch.slots.size(), true);
+            for (const auto& s : batch.slots) {
+                const cv::Mat& crop = detectionResults[static_cast<size_t>(s.cropIndex)].crop;
+                ocrFusedResizeNormalizeChw(
+                        crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                        chwBuffer, s.startX, 0, s.width, PADDLE_CTC_INPUT_HEIGHT);
+            }
+            ncnn::Mat input(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT, 3, chwBuffer.data.data());
+            ncnn::Extractor extractor = recognizer.create_extractor();
+            extractor.set_light_mode(true);
+            ncnn::Mat output;
+            if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+                throw std::runtime_error("OCR packed recognition inference failed");
+            }
+            const auto packedTokens = decodePackedTokens(recognizer.getDictionary(), output);
+            const auto demuxed = ocrDemuxSvtrPackedTokens(batch, packedTokens, cfg, contrastFlags);
+            for (const auto& r : demuxed) {
+                const size_t idx = static_cast<size_t>(r.cropIndex);
+                if (r.needsIsolatedFallback) {
+                    isolatedIndices.push_back(idx);
+                } else {
+                    cropLruCache.put(cacheKeys[idx], {r.text, r.confidence});
+                    if (paddleCtcIsNonBlankRecognition(r.text, r.confidence)) {
+                        slotResults[idx] = TextRecognizerResult{
+                                detectionResults[idx].boundingBox, r.text, r.confidence};
+                    }
+                }
+            }
+        }
+    } else {
+        isolatedIndices = std::move(pendingIndices);
+    }
+
+    for (size_t idx : isolatedIndices) {
+        const auto& detectionResult = detectionResults[idx];
         const cv::Mat& crop = detectionResult.crop;
         if (crop.empty()) continue;
 
@@ -122,11 +210,17 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 : 0.f;
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
+        cropLruCache.put(cacheKeys[idx], {recognizedText, confidence});
         if (!paddleCtcIsNonBlankRecognition(recognizedText, confidence)) continue;
 
-        results.push_back({detectionResult.boundingBox, recognizedText, confidence});
+        slotResults[idx] = TextRecognizerResult{detectionResult.boundingBox, recognizedText, confidence};
     }
 
+    for (auto& maybeRes : slotResults) {
+        if (maybeRes.has_value()) {
+            results.push_back(std::move(*maybeRes));
+        }
+    }
     return results;
 }
 
@@ -205,5 +299,55 @@ std::vector<PaddleCtcToken> TextRecognizer::decodeTokens(
         });
     }
 
+    return decoded;
+}
+
+std::vector<SvtrPackToken> TextRecognizer::decodePackedTokens(
+        const std::vector<std::string>& dictionary,
+        const ncnn::Mat& output) const
+{
+    const int numClasses = output.w;
+    const int sequenceLength = output.h;
+    if (dictionary.size() != static_cast<size_t>(numClasses) || dictionary.empty() ||
+            !dictionary.front().empty() || sequenceLength <= 0) {
+        throw std::runtime_error("OCR packed recognition returned an incompatible dictionary size");
+    }
+
+    std::vector<SvtrPackToken> decoded;
+    decoded.reserve(static_cast<size_t>(sequenceLength));
+    int previousIndex = 0;
+
+    for (int t = 0; t < sequenceLength; ++t) {
+        const float* scores = output.row(t);
+        int bestIndex = 0;
+        float bestScore = -1.f;
+        float secondScore = -1.f;
+        for (int c = 0; c < numClasses; ++c) {
+            const float score = scores[c];
+            if (!std::isfinite(score) || score < 0.f || score > 1.f) {
+                throw std::runtime_error("OCR packed recognition returned an invalid probability");
+            }
+            if (score > bestScore) {
+                secondScore = bestScore;
+                bestScore = score;
+                bestIndex = c;
+            } else if (score > secondScore) {
+                secondScore = score;
+            }
+        }
+        if (bestIndex == 0) {
+            previousIndex = 0;
+            continue;
+        }
+        if (bestIndex == previousIndex) continue;
+        previousIndex = bestIndex;
+        const float margin = secondScore < 0.f ? bestScore : (bestScore - secondScore);
+        decoded.push_back(SvtrPackToken{
+                dictionary[bestIndex],
+                bestScore,
+                margin,
+                paddleCtcTokenStripX(0, PADDLE_CTC_INPUT_WIDTH, t, sequenceLength, /*isRtlAlphabet=*/false),
+        });
+    }
     return decoded;
 }

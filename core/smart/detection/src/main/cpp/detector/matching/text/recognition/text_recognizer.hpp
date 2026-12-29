@@ -22,6 +22,8 @@
 #include <net.h>
 
 #include "../detection/text_detector_result.hpp"
+#include "../ocr_direct_plane.hpp"
+#include "../ocr_svtr_pack.hpp"
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_input.hpp"
 #include "text_recognizer_result.hpp"
@@ -56,6 +58,14 @@ namespace smartautoclicker {
                 const std::string& recognitionModelId,
                 const std::vector<TextDetectorResult>& detectionResults);
 
+        /**
+         * OPT-IN APPROXIMATE: Enable or disable multi-crop gutter-isolated SVTR packing.
+         * When enabled, short height-48 LTR crops are packed into a single 320x48 canvas with
+         * normalized-zero gutters and conservative confidence/margin/bleed fallback to isolated SVTR.
+         */
+        void setPackedRecognitionEnabled(bool enabled) { packedRecognitionEnabled = enabled; }
+        void clearCropCache() { cropLruCache.clear(); }
+
     private:
 
         /** PP-OCR normalization mean values. */
@@ -78,6 +88,11 @@ namespace smartautoclicker {
         cv::Mat stripBuffer;
         /** Reusable buffer for padding, pre-allocated to max size in init. */
         cv::Mat paddedBuffer;
+        /** Reusable contiguous 3x48x320 CHW float tensor for direct-plane fused preprocessing. */
+        OcrChwFloatBuffer chwBuffer;
+        /** Exact cross-frame per-crop digest LRU keyed by (digest128, w, h, modelId). */
+        OcrSharedLruCache<std::pair<std::string, float>> cropLruCache{64};
+        bool packedRecognitionEnabled = false;
 
         /**
          * Preprocesses a single <=320x48 RGB window slice for the recognition model.
@@ -92,6 +107,13 @@ namespace smartautoclicker {
                 int windowStartX,
                 int windowWidth,
                 bool isRtlAlphabet,
+                const ncnn::Mat& output) const;
+
+        /**
+         * Decodes raw CTC probabilities with per-token top1-top2 margins for packed slot verification.
+         */
+        std::vector<SvtrPackToken> decodePackedTokens(
+                const std::vector<std::string>& dictionary,
                 const ncnn::Mat& output) const;
     };
 

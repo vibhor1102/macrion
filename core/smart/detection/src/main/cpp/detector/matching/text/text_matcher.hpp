@@ -23,6 +23,10 @@
 #include <limits>
 
 #include "text_matching_result.hpp"
+#include "fuzzy_substring.hpp"
+#include "ocr_adaptive_glyph_bank.hpp"
+#include "ocr_dbnet_atlas.hpp"
+#include "ocr_direct_plane.hpp"
 #include "ocr_number_parser.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
@@ -61,10 +65,15 @@ namespace smartautoclicker {
             std::vector<TextRecognizerResult> results;
         };
 
-        /** Bounded cache of raw OCR results for repeated checks on the same frame and ROI. */
-        uint64_t cachedFrameId = 0;
-        std::vector<OcrRoiCacheEntry> ocrRoiCache;
-        static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+        /** Exact shared cross-frame & cross-ROI LRU keyed by (digest128, w, h, modelId). */
+        OcrSharedLruCache<std::vector<TextRecognizerResult>> sharedRoiCache{32};
+        /** Reusable scratch buffers for exact 3-layer fuzzy substring matcher. */
+        FuzzySubstringScratch fuzzyScratch;
+        /** Opt-in approximate accelerator toggles (all default false for strict exactness). */
+        bool dbnetAtlasEnabled = false;
+        bool svtrPackEnabled = false;
+        bool adaptiveHudFastPathEnabled = false;
+        AdaptiveHudGlyphBank adaptiveHudBank;
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
@@ -125,6 +134,22 @@ namespace smartautoclicker {
         bool isInitialized() const;
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
+
+        /**
+         * Configure opt-in approximate OCR accelerators. All default to false (exact path).
+         */
+        void setExperimentalOptions(bool enableDbnetAtlas, bool enableSvtrPack, bool enableAdaptiveHudFastPath) {
+            dbnetAtlasEnabled = enableDbnetAtlas;
+            svtrPackEnabled = enableSvtrPack;
+            adaptiveHudFastPathEnabled = enableAdaptiveHudFastPath;
+            if (textRecognizer) textRecognizer->setPackedRecognitionEnabled(enableSvtrPack);
+        }
+
+        void clearCaches() {
+            sharedRoiCache.clear();
+            adaptiveHudBank.clear();
+            if (textRecognizer) textRecognizer->clearCropCache();
+        }
 
         /**
          * Performs text detection and recognition on a specific area of the screen.

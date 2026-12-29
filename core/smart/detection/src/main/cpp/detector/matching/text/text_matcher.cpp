@@ -42,8 +42,9 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textLocator.swap(locator);
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
-    ocrRoiCache.clear();
-    cachedFrameId = 0;
+    textRecognizer->setPackedRecognitionEnabled(svtrPackEnabled);
+    sharedRoiCache.clear();
+    adaptiveHudBank.clear();
     return true;
 }
 
@@ -238,24 +239,30 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const cv::Rect& detectionArea,
         const std::string& recognitionModelId
 ) {
-    const uint64_t frameId = screenImage.getFrameId();
-    if (frameId != cachedFrameId) {
-        ocrRoiCache.clear();
-        cachedFrameId = frameId;
-    } else {
-        for (const auto& entry : ocrRoiCache) {
-            if (entry.detectionArea == detectionArea && entry.recognitionModelId == recognitionModelId) {
-                return entry.results;
-            }
-        }
-    }
-
-    // Get the region of interest within the screen image and convert to RGB
+    // Get a zero-copy ROI view directly from the screen RGBA plane.
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
     if (screenCrop.empty()) {
         LOGE("TextMatcher", "Can't get screen crop");
         return {};
     }
+
+    // Exact dual-lane 128-bit digest + conservative flat-ROI skip (spread <= 2).
+    const OcrDigestResult digest = ocrComputePlaneDigest(
+            screenCrop.data,
+            screenCrop.step,
+            screenCrop.cols,
+            screenCrop.rows,
+            screenCrop.channels(),
+            /*maxFlatSpread=*/2);
+    if (digest.isFlat) {
+        return {};
+    }
+
+    const OcrSharedCacheKey cacheKey{digest.digest, screenCrop.cols, screenCrop.rows, recognitionModelId};
+    if (const auto* cached = sharedRoiCache.get(cacheKey)) {
+        return *cached;
+    }
+
     cv::Mat rgbScreenCrop;
     cv::cvtColor(screenCrop, rgbScreenCrop, cv::COLOR_RGBA2RGB);
     if (rgbScreenCrop.empty()) {
@@ -268,45 +275,12 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
 
     // Recognize the text in the regions detected
     auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults);
-    if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
-        ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, results});
-    }
+    sharedRoiCache.put(cacheKey, results);
     return results;
 }
 
 float TextMatcher::bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity) {
-    if (recognized.empty() || target.empty()) return 0.f;
-
-    // Fast exact substring match
-    if (recognized.find(target) != std::string::npos) return 1.f;
-
-    const int targetLen = static_cast<int>(target.size());
-    const int recognizedLen = static_cast<int>(recognized.size());
-
-    // Fast path
-    if (recognizedLen <= targetLen) return similarity(recognized, target, minSimilarity);
-
-    // Allow small OCR insertions/deletions
-    float bestScore = 0.f;
-    const int minWindow = std::max(1, targetLen - 2);
-    const int maxWindow = std::min(recognizedLen, targetLen + 4);
-
-    std::string window;
-    for (int windowSize = minWindow; windowSize <= maxWindow; ++windowSize) {
-        for (int start = 0; start <= recognizedLen - windowSize; ++start) {
-            window.assign(recognized.data() + start, windowSize);
-
-            float score = similarity(window, target, minSimilarity);
-            if (score > bestScore) {
-                bestScore = score;
-
-                // Early success exit
-                if (bestScore == 1.f) return bestScore;
-            }
-        }
-    }
-
-    return bestScore;
+    return exactBestSubstringSimilarity(recognized, target, minSimilarity, fuzzyScratch);
 }
 
 float TextMatcher::similarity(const std::string &recognized, const std::string &target, float minSimilarity) {
