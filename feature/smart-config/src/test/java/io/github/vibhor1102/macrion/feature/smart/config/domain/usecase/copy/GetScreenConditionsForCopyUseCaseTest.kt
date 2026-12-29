@@ -48,7 +48,7 @@ class GetScreenConditionsForCopyUseCaseTest {
     private val editedScreenEventsStateFlow = MutableStateFlow(
         EditedListState<ScreenEvent>(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
     )
-    private val allConditionsFlow = MutableStateFlow<List<Condition>>(emptyList())
+    private val allConditionsFlow = MutableStateFlow<List<ScreenCondition>>(emptyList())
 
     private val mockEditionState: IEditionState = mockk()
     private val mockEditionRepository: EditionRepository = mockk {
@@ -64,7 +64,7 @@ class GetScreenConditionsForCopyUseCaseTest {
         every { mockEditionState.allEditedEventsFlow } returns allEditedEventsFlow
         every { mockEditionState.editedEventState } returns editedEventStateFlow
         every { mockEditionState.editedScreenEventsState } returns editedScreenEventsStateFlow
-        every { mockSmartRepository.allConditions } returns allConditionsFlow
+        every { mockSmartRepository.allScreenConditions } returns allConditionsFlow
         useCase = GetScreenConditionsForCopyUseCase(
             dispatcherIo = UnconfinedTestDispatcher(),
             editionRepository = mockEditionRepository,

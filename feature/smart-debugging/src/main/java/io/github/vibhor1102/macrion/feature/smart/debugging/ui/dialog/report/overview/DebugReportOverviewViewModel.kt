@@ -23,12 +23,11 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingReposit
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
-import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.EventActivityType
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.buildEventActivityReport
-import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toScreenEventActivitySources
-import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toTriggerEventActivitySources
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toEventActivitySources
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,10 +48,15 @@ class DebugReportOverviewViewModel @Inject constructor(
         .observeReportContents(DebugReportOverviewUiState.NotAvailable) { recording ->
             combine(
                 smartRepository.observeScenarioName(recording.overview.scenarioId),
-                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
-            ) { scenarioName, (screenEvents, triggerEvents) ->
-                OverviewReportData(recording.overview, scenarioName, screenEvents, triggerEvents, recording.occurrences)
-                    .toUiState()
+                smartRepository.observeScenarioEventLabelsByPriority(recording.overview.scenarioId),
+            ) { scenarioName, eventLabels ->
+                OverviewReportData(
+                    overview = recording.overview,
+                    scenarioName = scenarioName,
+                    screenEvents = eventLabels.screenEvents,
+                    triggerEvents = eventLabels.triggerEvents,
+                    occurrences = recording.occurrences,
+                ).toUiState()
             }
         }
         .flowOn(Dispatchers.Default)
@@ -65,8 +69,8 @@ class DebugReportOverviewViewModel @Inject constructor(
     private fun OverviewReportData.toUiState(): DebugReportOverviewUiState {
         if (scenarioName == null) return DebugReportOverviewUiState.NotAvailable
         val activity = buildEventActivityReport(
-            screenEvents = screenEvents.toScreenEventActivitySources(),
-            triggerEvents = triggerEvents.toTriggerEventActivitySources(),
+            screenEvents = screenEvents.toEventActivitySources(EventActivityType.SCREEN),
+            triggerEvents = triggerEvents.toEventActivitySources(EventActivityType.TRIGGER),
             occurrences = occurrences,
         )
         val executionLimiterIdleTime = buildExecutionLimiterIdleTime(overview, occurrences)
@@ -115,7 +119,7 @@ class DebugReportOverviewViewModel @Inject constructor(
 private data class OverviewReportData(
     val overview: DebugReportOverview,
     val scenarioName: String?,
-    val screenEvents: List<ScreenEvent>,
-    val triggerEvents: List<TriggerEvent>,
+    val screenEvents: List<EventLabel>,
+    val triggerEvents: List<EventLabel>,
     val occurrences: List<DebugReportEventOccurrence>,
 )

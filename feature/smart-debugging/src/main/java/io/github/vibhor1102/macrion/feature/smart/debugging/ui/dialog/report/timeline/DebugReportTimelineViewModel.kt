@@ -47,11 +47,11 @@ class DebugReportTimelineViewModel @Inject constructor(
             val scenarioId = recording.overview.scenarioId
             combine(
                 smartRepository.observeScenarioName(scenarioId),
-                smartRepository.observeScenarioEvents(scenarioId),
+                smartRepository.observeScenarioTimelineMetadata(scenarioId),
                 filters,
-            ) { scenarioName, (screenEvents, triggerEvents), userFilters ->
+            ) { scenarioName, metadata, userFilters ->
                 if (scenarioName == null) return@combine DebugReportTimelineUiState.NotAvailable
-                recording.toTimelineUiState(context, screenEvents, triggerEvents, userFilters)
+                recording.toTimelineUiState(context, metadata, userFilters)
             }
         }
         .flowOn(Dispatchers.Default)

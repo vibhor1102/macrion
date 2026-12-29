@@ -26,7 +26,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.mod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
 class GetTriggerConditionsForCopyUseCase @Inject constructor(
@@ -35,8 +34,7 @@ class GetTriggerConditionsForCopyUseCase @Inject constructor(
     smartRepository: IRepository,
 ) {
     private val edition = editionRepository.editionState
-    private val savedConditions = smartRepository.allConditions
-        .map { conditions -> conditions.filterIsInstance<TriggerCondition>() }
+    private val savedConditions = smartRepository.allTriggerConditions
         .observeSavedCopySources(dispatcherIo, "trigger conditions")
 
     operator fun invoke(): Flow<EventChildrenForCopy<TriggerCondition>> = combine(

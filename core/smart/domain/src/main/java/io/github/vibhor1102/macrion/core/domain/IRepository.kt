@@ -20,15 +20,22 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ExternalActionNameRef
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioConditionsSnapshot
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEventLabels
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioTimelineMetadata
 
 import kotlinx.coroutines.flow.Flow
 
@@ -48,8 +55,14 @@ interface IRepository {
     val allTriggerEvents: Flow<List<TriggerEvent>>
     /** All conditions from all events. */
     val allConditions: Flow<List<Condition>>
+    /** All screen conditions across all events, filtered in SQL. */
+    val allScreenConditions: Flow<List<ScreenCondition>>
+    /** All trigger conditions across all events, filtered in SQL. */
+    val allTriggerConditions: Flow<List<TriggerCondition>>
     /** All actions from all events. */
     val allActions: Flow<List<Action>>
+    /** Distinct `(eventId, externalActionName)` pairs projected in SQL from `action_table`. */
+    val externalActionNameRefs: Flow<List<ExternalActionNameRef>>
 
     val hasSavedScreenEvents: Flow<Boolean>
     val hasSavedTriggerEvents: Flow<Boolean>
@@ -149,6 +162,18 @@ interface IRepository {
 
     /** Trigger event labels in name order. */
     fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabel>>
+
+    /** Distinct OCR alphabets required by text conditions in this scenario's screen events. */
+    fun observeScenarioOCRAlphabets(scenarioId: Long): Flow<Set<OCRAlphabet>>
+
+    /** Lightweight event labels partitioned into screen/trigger events in priority order. */
+    fun observeScenarioEventLabelsByPriority(scenarioId: Long): Flow<ScenarioEventLabels>
+
+    /** Lightweight timeline metadata without loading full action/condition entities. */
+    fun observeScenarioTimelineMetadata(scenarioId: Long): Flow<ScenarioTimelineMetadata>
+
+    /** Event labels and conditions for a scenario without loading actions or child tables. */
+    fun observeScenarioConditionsSnapshot(scenarioId: Long): Flow<ScenarioConditionsSnapshot>
 
     /**
      * Get the list of counters for a given scenario.

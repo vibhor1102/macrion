@@ -6,8 +6,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity
 
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
-import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 
 
@@ -91,19 +90,10 @@ internal fun buildEventActivityReport(
     )
 }
 
-internal fun List<ScreenEvent>.toScreenEventActivitySources(): List<EventActivitySource> =
+internal fun List<EventLabel>.toEventActivitySources(type: EventActivityType): List<EventActivitySource> =
     mapIndexed { index, event ->
         EventActivitySource(
-            key = EventActivityKey(EventActivityType.SCREEN, event.id.databaseId),
-            name = event.name,
-            scenarioOrder = index,
-        )
-    }
-
-internal fun List<TriggerEvent>.toTriggerEventActivitySources(): List<EventActivitySource> =
-    mapIndexed { index, event ->
-        EventActivitySource(
-            key = EventActivityKey(EventActivityType.TRIGGER, event.id.databaseId),
+            key = EventActivityKey(type, event.id),
             name = event.name,
             scenarioOrder = index,
         )
