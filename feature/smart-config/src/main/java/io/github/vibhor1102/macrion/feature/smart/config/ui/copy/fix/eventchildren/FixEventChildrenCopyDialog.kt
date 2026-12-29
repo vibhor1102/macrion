@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.toggleevent.E
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selection.ScreenConditionSelectionDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class FixEventChildrenCopyDialog(
     private val dialogArguments: Arguments, private val onFixConfirmed: (Event) -> Unit,
@@ -97,7 +98,7 @@ class FixEventChildrenCopyDialog(
 
     @Composable private fun ChildCard(item: FixCopyUiItem.Item.EventChildren) {
         val isAction = item is FixCopyUiItem.Item.EventChildren.ActionItem
-        val color = colorResource(if (isAction) R.color.event_actions_color else R.color.event_conditions_color)
+        val color = colorResource(if (isAction) UiR.color.event_actions_color else UiR.color.event_conditions_color)
         val icon = if (item is FixCopyUiItem.Item.EventChildren.ActionItem) item.uiAction.icon
             else (item as FixCopyUiItem.Item.EventChildren.ConditionItem).uiCondition.iconRes
         val name = if (item is FixCopyUiItem.Item.EventChildren.ActionItem) item.uiAction.name
@@ -111,7 +112,7 @@ class FixEventChildrenCopyDialog(
                     Text(item.stateText, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(painterResource(if (item.isValidForCopy) R.drawable.ic_confirm else R.drawable.ic_warning), null,
+                Icon(painterResource(if (item.isValidForCopy) UiR.drawable.ic_confirm else UiR.drawable.ic_warning), null,
                     Modifier.size(28.dp), tint = if (item.isValidForCopy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             }
             item.itemWithMissingReferences.missingReferences.forEach { MissingReferenceRow(item, it, color) }
@@ -122,9 +123,9 @@ class FixEventChildrenCopyDialog(
         item: FixCopyUiItem.Item.EventChildren, reference: MissingCopyReference, color: Color,
     ) {
         val icon = when (reference) {
-            is MissingCopyReference.EventToggleReference -> R.drawable.ic_toggle_event
-            is MissingCopyReference.ScreenConditionReference -> R.drawable.ic_image_condition
-            is MissingCopyReference.CounterReference -> R.drawable.ic_change_counter
+            is MissingCopyReference.EventToggleReference -> UiR.drawable.ic_toggle_event
+            is MissingCopyReference.ScreenConditionReference -> UiR.drawable.ic_image_condition
+            is MissingCopyReference.CounterReference -> UiR.drawable.ic_change_counter
         }
         Row(Modifier.fillMaxWidth().height(56.dp).clickable { onMissingReferenceClicked(item, reference) },
             verticalAlignment = Alignment.CenterVertically) {
@@ -132,7 +133,7 @@ class FixEventChildrenCopyDialog(
             Icon(painterResource(icon), null, Modifier.padding(start = 12.dp).size(24.dp))
             Text(reference.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(end = 16.dp).size(20.dp))
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null, Modifier.padding(end = 16.dp).size(20.dp))
         }
     }
 

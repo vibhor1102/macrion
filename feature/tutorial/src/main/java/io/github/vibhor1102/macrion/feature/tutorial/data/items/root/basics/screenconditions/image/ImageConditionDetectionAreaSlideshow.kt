@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.scr
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getImageConditionsDetectionAreaSlideshow() =
     TutorialSlideshow(
@@ -27,17 +28,17 @@ internal fun getImageConditionsDetectionAreaSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_image_condition_area_step_1_text,
-                tutorialImage = R.drawable.ic_detect_exact,
+                tutorialImage = UiR.drawable.ic_detect_exact,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_image_condition_area_step_2_text,
-                tutorialImage = R.drawable.ic_detect_in_area,
+                tutorialImage = UiR.drawable.ic_detect_in_area,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_image_condition_area_step_3_text,
-                tutorialImage = R.drawable.ic_detect_whole_screen,
+                tutorialImage = UiR.drawable.ic_detect_whole_screen,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionActionField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionSwitchField
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 private fun groupedListItemShape(index: Int, itemCount: Int): Shape = when {
     itemCount == 1 -> RoundedCornerShape(16.dp)
@@ -86,7 +87,7 @@ internal fun SettingsScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_back),
+                            painter = painterResource(UiR.drawable.ic_back),
                             contentDescription = stringResource(R.string.content_desc_back),
                         )
                     }
@@ -262,7 +263,7 @@ private fun SupportCard(
             Spacer(Modifier.width(16.dp))
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
+                painter = painterResource(UiR.drawable.ic_chevron_right),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -292,7 +293,7 @@ private fun SettingsRow(item: SettingsItem) {
                         )
                     }
                     Icon(
-                        painter = painterResource(R.drawable.ic_chevron_right),
+                        painter = painterResource(UiR.drawable.ic_chevron_right),
                         contentDescription = null,
                     )
                 }
@@ -323,7 +324,7 @@ private fun SettingsRow(item: SettingsItem) {
                 }
                 if (item.showCopyIcon) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_copy),
+                        painter = painterResource(UiR.drawable.ic_copy),
                         contentDescription = stringResource(R.string.crash_report_copy),
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,

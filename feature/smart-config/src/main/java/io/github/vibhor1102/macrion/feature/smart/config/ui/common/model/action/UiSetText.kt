@@ -20,12 +20,13 @@ import android.content.Context
 import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @DrawableRes
-internal fun getSetTextIconRes(): Int = R.drawable.ic_action_set_text
+internal fun getSetTextIconRes(): Int = UiR.drawable.ic_action_set_text
 
 internal fun SetText.getDescription(context: Context, inError: Boolean): String {
-    if (inError) return context.getString(R.string.item_error_action_invalid_generic)
+    if (inError) return context.getString(UiR.string.item_error_action_invalid_generic)
 
     return if (text.isEmpty()) context.getString(R.string.item_set_text_details_text_empty)
     else context.getString(R.string.item_set_text_details_text, text)

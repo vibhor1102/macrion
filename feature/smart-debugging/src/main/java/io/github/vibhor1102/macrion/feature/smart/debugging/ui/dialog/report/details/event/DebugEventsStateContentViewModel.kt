@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugEventsStateContentViewModel @Inject constructor(
@@ -96,12 +97,12 @@ class DebugEventsStateContentViewModel @Inject constructor(
     private fun getImageEventsHeader(): DebugEventStateItem.Header =
         DebugEventStateItem.Header(
             title = R.string.item_event_state_header_image,
-            icon = R.drawable.ic_condition,
+            icon = UiR.drawable.ic_condition,
         )
 
     private fun getTriggerEventsHeader(): DebugEventStateItem.Header =
         DebugEventStateItem.Header(
             title = R.string.item_event_state_header_trigger,
-            icon = R.drawable.ic_trigger_event,
+            icon = UiR.drawable.ic_trigger_event,
         )
 }

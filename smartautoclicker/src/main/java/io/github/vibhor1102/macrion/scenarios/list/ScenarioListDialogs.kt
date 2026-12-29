@@ -40,6 +40,8 @@ import androidx.compose.ui.window.Dialog
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioDeletion
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
+import io.github.vibhor1102.macrion.core.ui.R as UiR
+import io.github.vibhor1102.macrion.feature.backup.R as BackupR
 
 @Composable
 internal fun ScenarioDeleteDialog(
@@ -52,7 +54,7 @@ internal fun ScenarioDeleteDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                stringResource(R.string.dialog_title_delete_scenario),
+                stringResource(BackupR.string.dialog_title_delete_scenario),
                 style = MaterialTheme.typography.headlineSmall,
             )
         },
@@ -116,11 +118,11 @@ private fun BackupActionsContent(onImport: () -> Unit, onExport: () -> Unit) {
         HorizontalDivider()
         Text(stringResource(R.string.message_backup), textAlign = TextAlign.Center)
         OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-            Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
+            Icon(painterResource(UiR.drawable.ic_backup_load), contentDescription = null)
             Text(stringResource(R.string.button_import), modifier = Modifier.padding(start = 8.dp))
         }
         OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
-            Icon(painterResource(R.drawable.ic_menu_save), contentDescription = null)
+            Icon(painterResource(UiR.drawable.ic_menu_save), contentDescription = null)
             Text(stringResource(R.string.button_export), modifier = Modifier.padding(start = 8.dp))
         }
     }

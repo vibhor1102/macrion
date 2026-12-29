@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsE
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbCombinationOptions
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbActionHeaderMenu
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.toPickerOptions
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbClickDialog(
     private val dumbClick: DumbAction.DumbClick,
@@ -48,7 +49,7 @@ class DumbClickDialog(
     private val isCombinedChild: Boolean = false,
     private val canDelete: Boolean = true,
     private val combinationOptions: DumbCombinationOptions? = null,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private var showingExistingPicker by mutableStateOf(false)
     private val viewModel: DumbClickViewModel by viewModels(
         entryPoint = DumbConfigViewModelsEntryPoint::class.java,
@@ -105,10 +106,10 @@ class DumbClickDialog(
             title = context.getString(R.string.item_title_dumb_click), name = name, duration = duration,
             repeatCount = count, repeatDelay = delay,
             showRepetition = !isCombinedChild,
-            positionTitle = context.getString(R.string.field_click_position_title),
+            positionTitle = context.getString(UiR.string.field_click_position_title),
             positionDescription = viewModel.clickPositionText.collectAsStateWithLifecycle("").value,
-            nameLabel = context.getString(R.string.input_field_label_name),
-            durationLabel = context.getString(R.string.input_field_label_click_press_duration),
+            nameLabel = context.getString(UiR.string.input_field_label_name),
+            durationLabel = context.getString(UiR.string.input_field_label_click_press_duration),
             repeatCountLabel = context.getString(R.string.input_field_label_repeat_count),
             repeatDelayLabel = context.getString(R.string.input_field_label_repeat_delay),
             nameError = viewModel.nameError.collectAsStateWithLifecycle(false).value,
@@ -117,7 +118,7 @@ class DumbClickDialog(
             repeatDelayError = viewModel.repeatDelayError.collectAsStateWithLifecycle(false).value,
             infiniteRepeat = viewModel.repeatInfiniteState.collectAsStateWithLifecycle(false).value,
             saveEnabled = viewModel.isValidDumbClick.collectAsStateWithLifecycle(false).value,
-            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
             infiniteRepeatIcon = R.drawable.ic_infinite,
             waitBefore = waitBefore,
             waitAfter = waitAfter,

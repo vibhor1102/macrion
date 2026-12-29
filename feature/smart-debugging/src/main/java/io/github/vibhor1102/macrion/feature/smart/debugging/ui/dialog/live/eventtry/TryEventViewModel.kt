@@ -67,6 +67,7 @@ import javax.inject.Inject
 import kotlin.collections.map
 import kotlin.collections.toMutableList
 import kotlin.time.Duration.Companion.milliseconds
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -135,42 +136,42 @@ private fun List<Action>.toActionItems(): List<TryEventActionsItem> =
     else subList(0, 4)
         .map { action -> TryEventActionsItem(action.getDebugIcon()) }
         .toMutableList()
-        .apply { add(TryEventActionsItem(R.drawable.ic_more)) }
+        .apply { add(TryEventActionsItem(UiR.drawable.ic_more)) }
 
 @DrawableRes
 private fun Event.getDebugIcon(): Int =
     when (this) {
-        is ScreenEvent -> R.drawable.ic_condition
-        is TriggerEvent -> R.drawable.ic_trigger_event
+        is ScreenEvent -> UiR.drawable.ic_condition
+        is TriggerEvent -> UiR.drawable.ic_trigger_event
     }
 
 @DrawableRes
 private fun Action.getDebugIcon(): Int =
     when (this) {
-        is ChangeCounter -> R.drawable.ic_change_counter
-        is ExternalAction -> R.drawable.ic_external_action
-        is Click -> R.drawable.ic_click
-        is Intent -> R.drawable.ic_intent
-        is Notification -> R.drawable.ic_action_notification
-        is Pause -> R.drawable.ic_wait
-        is PlaySound -> R.drawable.ic_action_play_sound
-        is CaptureScreenshot -> R.drawable.ic_action_screenshot
-        is SetText -> R.drawable.ic_action_set_text
-        is Swipe -> R.drawable.ic_swipe
-        is SystemAction -> R.drawable.ic_action_system
-        is ToggleEvent -> R.drawable.ic_toggle_event
+        is ChangeCounter -> UiR.drawable.ic_change_counter
+        is ExternalAction -> UiR.drawable.ic_external_action
+        is Click -> UiR.drawable.ic_click
+        is Intent -> UiR.drawable.ic_intent
+        is Notification -> UiR.drawable.ic_action_notification
+        is Pause -> UiR.drawable.ic_wait
+        is PlaySound -> UiR.drawable.ic_action_play_sound
+        is CaptureScreenshot -> UiR.drawable.ic_action_screenshot
+        is SetText -> UiR.drawable.ic_action_set_text
+        is Swipe -> UiR.drawable.ic_swipe
+        is SystemAction -> UiR.drawable.ic_action_system
+        is ToggleEvent -> UiR.drawable.ic_toggle_event
         is SplitAction -> io.github.vibhor1102.macrion.core.ui.R.drawable.ic_simultaneous_touch
     }
 
 private fun Event.getConditionOperatorText(context: Context): String =
     when (conditionOperator) {
-        AND -> context.getString(R.string.condition_operator_and)
-        OR -> context.getString(R.string.condition_operator_or)
+        AND -> context.getString(UiR.string.condition_operator_and)
+        OR -> context.getString(UiR.string.condition_operator_or)
         else -> ""
     }
 
 private fun Context.getDurationText(durationMs: Long): String =
-    "$durationMs${getString(R.string.dropdown_label_time_unit_ms)}"
+    "$durationMs${getString(UiR.string.dropdown_label_time_unit_ms)}"
 
 /** Delay before removing the last positive result display in debug. */
 private val POSITIVE_VALUE_DISPLAY_TIMEOUT_MS = 1500.milliseconds

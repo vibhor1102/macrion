@@ -33,7 +33,7 @@ class UiScreenConditionTest {
         val ui = imageCondition(detectionType = EXACT).toUiScreenCondition(context, shortThreshold = true, inError = false)
 
         assertFalse(ui.haveError)
-        assertEquals(R.drawable.ic_detect_exact, ui.detectionTypeIconRes)
+        assertEquals(io.github.vibhor1102.macrion.core.ui.R.drawable.ic_detect_exact, ui.detectionTypeIconRes)
     }
 
     private fun imageCondition(detectionType: Int) = ScreenCondition.Image(

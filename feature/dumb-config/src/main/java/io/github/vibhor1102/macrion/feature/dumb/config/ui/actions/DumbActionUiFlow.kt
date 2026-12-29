@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.copy.DumbActi
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.pause.DumbPauseDialog
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.split.DumbSplitActionDialog
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.swipe.DumbSwipeDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun OverlayManager.startDumbActionCreationUiFlow(
     context: Context,
@@ -46,7 +47,7 @@ internal fun OverlayManager.startDumbActionCreationUiFlow(
     navigateTo(
         context = context,
         newOverlay = MultiChoiceDialog(
-            theme = R.style.AppTheme,
+            theme = UiR.style.AppTheme,
             dialogTitleText = R.string.dialog_overlay_title_dumb_action_type,
             choices = allDumbActionChoices(),
             onChoiceSelected = { choice ->

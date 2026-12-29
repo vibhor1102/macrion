@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsE
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbCombinationOptions
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbActionHeaderMenu
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.toPickerOptions
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbSwipeDialog(
     private val dumbSwipe: DumbAction.DumbSwipe,
@@ -48,7 +49,7 @@ class DumbSwipeDialog(
     private val isCombinedChild: Boolean = false,
     private val canDelete: Boolean = true,
     private val combinationOptions: DumbCombinationOptions? = null,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private var showingExistingPicker by mutableStateOf(false)
     private val viewModel: DumbSwipeViewModel by viewModels(
         entryPoint = DumbConfigViewModelsEntryPoint::class.java,
@@ -105,10 +106,10 @@ class DumbSwipeDialog(
             title = context.getString(R.string.item_title_dumb_swipe), name = name, duration = duration,
             repeatCount = count, repeatDelay = delay,
             showRepetition = !isCombinedChild,
-            positionTitle = context.getString(R.string.field_swipe_positions_title),
+            positionTitle = context.getString(UiR.string.field_swipe_positions_title),
             positionDescription = viewModel.swipePositionText.collectAsStateWithLifecycle("").value,
-            nameLabel = context.getString(R.string.input_field_label_name),
-            durationLabel = context.getString(R.string.input_field_label_swipe_duration),
+            nameLabel = context.getString(UiR.string.input_field_label_name),
+            durationLabel = context.getString(UiR.string.input_field_label_swipe_duration),
             repeatCountLabel = context.getString(R.string.input_field_label_repeat_count),
             repeatDelayLabel = context.getString(R.string.input_field_label_repeat_delay),
             nameError = viewModel.nameError.collectAsStateWithLifecycle(false).value,
@@ -117,7 +118,7 @@ class DumbSwipeDialog(
             repeatDelayError = viewModel.repeatDelayError.collectAsStateWithLifecycle(false).value,
             infiniteRepeat = viewModel.repeatInfiniteState.collectAsStateWithLifecycle(false).value,
             saveEnabled = viewModel.isValidDumbSwipe.collectAsStateWithLifecycle(false).value,
-            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
             infiniteRepeatIcon = R.drawable.ic_infinite,
             waitBefore = waitBefore,
             waitAfter = waitAfter,

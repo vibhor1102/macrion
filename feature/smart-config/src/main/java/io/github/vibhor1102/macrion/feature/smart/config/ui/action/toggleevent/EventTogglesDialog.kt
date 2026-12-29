@@ -43,6 +43,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class EventTogglesDialog(
     private val toggleEventAction: ToggleEvent,
@@ -105,10 +106,10 @@ class EventTogglesDialog(
 
     @Composable private fun TopBar() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_events_toggle), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledIconButton(onClick = ::save) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            FilledIconButton(onClick = ::save) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -126,8 +127,8 @@ class EventTogglesDialog(
                 Text(item.event.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Clip)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    EventCount(R.drawable.ic_condition, item.conditionsCount)
-                    EventCount(R.drawable.ic_click, item.actionsCount)
+                    EventCount(UiR.drawable.ic_condition, item.conditionsCount)
+                    EventCount(UiR.drawable.ic_click, item.actionsCount)
                 }
             }
             EventToggleButtons(when (item.toggleState) {

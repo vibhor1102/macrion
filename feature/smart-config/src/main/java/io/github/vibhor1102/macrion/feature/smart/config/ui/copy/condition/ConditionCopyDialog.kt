@@ -54,6 +54,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ConditionCopyDialog(
     private val requestTriggerConditions: Boolean,
@@ -78,9 +79,9 @@ class ConditionCopyDialog(
         var query by rememberSaveable { mutableStateOf("") }
         val list = state?.items.orEmpty()
         CopyPickerContent(
-            context.getString(R.string.dialog_overlay_title_copy_from),
+            context.getString(UiR.string.dialog_overlay_title_copy_from),
             context.getString(R.string.search_view_hint_condition_copy),
-            context.getString(R.string.message_empty_copy), query,
+            context.getString(UiR.string.message_empty_copy), query,
             loading = state == null, empty = state != null && list.isEmpty(),
             copyEnabled = list.any { it is ConditionCopyItem.ConditionItem && it.isChecked },
             onQueryChanged = { query = it; viewModel.updateSearchQuery(it) },
@@ -163,7 +164,7 @@ class ConditionCopyDialog(
                 is ScreenCondition.Color -> Box(Modifier.size(40.dp).background(Color(source.color), CircleShape))
                 is ScreenCondition.Image -> bitmap?.let {
                     Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                } ?: Icon(painterResource(if (condition.haveError) R.drawable.ic_cancel else condition.iconRes), null, Modifier.size(40.dp),
+                } ?: Icon(painterResource(if (condition.haveError) UiR.drawable.ic_cancel else condition.iconRes), null, Modifier.size(40.dp),
                     tint = if (condition.haveError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 is ScreenCondition.Number -> Text(
                     source.comparisonOperation.toEffectDescription(context, operand = source.counterValue.toNaturalDisplayString()),

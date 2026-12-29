@@ -23,11 +23,12 @@ import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
 internal fun getChangeCounterIconRes(): Int =
-    R.drawable.ic_change_counter
+    UiR.drawable.ic_change_counter
 
 internal fun ChangeCounter.getDescription(context: Context, inError: Boolean): String =
     if (inError) context.getString(R.string.item_change_counter_details_error)

@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.combineeve
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 internal fun getCombineEventsCategory() =
@@ -27,7 +28,7 @@ internal fun getCombineEventsCategory() =
         nameRes = R.string.tutorial_category_combine_event_name,
         shortDescriptionRes = R.string.tutorial_category_combine_event_desc_short,
         longDescriptionRes = R.string.tutorial_category_combine_event_desc_long,
-        iconRes = R.drawable.ic_screen_event,
+        iconRes = UiR.drawable.ic_screen_event,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Category(TutorialCategory.Type.EVENTS_PRIORITY),

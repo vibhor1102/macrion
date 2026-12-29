@@ -22,14 +22,15 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
 internal fun getClickIconRes(): Int =
-    R.drawable.ic_click
+    UiR.drawable.ic_click
 
 internal fun Click.getDescription(context: Context, parent: Event?, inError: Boolean): String {
-    if (inError) return context.getString(R.string.item_error_action_invalid_generic)
+    if (inError) return context.getString(UiR.string.item_error_action_invalid_generic)
 
     if (positionCounters != null) return context.getString(R.string.coordinate_counters_title) +
         " (${positionCounters?.names().orEmpty().joinToString()})"

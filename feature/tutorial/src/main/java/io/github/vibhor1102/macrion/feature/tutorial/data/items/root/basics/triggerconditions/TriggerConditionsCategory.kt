@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getTriggerConditionsCategory() =
     TutorialCategory(
@@ -27,7 +28,7 @@ internal fun getTriggerConditionsCategory() =
         nameRes = R.string.tutorial_category_trigger_condition_name,
         shortDescriptionRes = R.string.tutorial_category_trigger_condition_desc_short,
         longDescriptionRes = R.string.tutorial_category_trigger_condition_desc_long,
-        iconRes = R.drawable.ic_trigger_event,
+        iconRes = UiR.drawable.ic_trigger_event,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Tutorial(TutorialItem.Type.TIMER_REACHED_CONDITION),

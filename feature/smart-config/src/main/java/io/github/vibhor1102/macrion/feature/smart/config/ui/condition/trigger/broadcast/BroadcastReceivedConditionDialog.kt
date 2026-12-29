@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.inten
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditionConfigCompleteListener
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class BroadcastReceivedConditionDialog(private val listener: OnConditionConfigCompleteListener) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -81,12 +82,12 @@ class BroadcastReceivedConditionDialog(private val listener: OnConditionConfigCo
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(name, viewModel::setName, context.getString(R.string.generic_name),
-                        isError = nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     OutlinedTextField(
                         value = action, onValueChange = viewModel::setIntentAction, modifier = Modifier.fillMaxWidth(),
                         label = { Text(context.getString(R.string.field_intent_broadcast_action_label)) },
                         trailingIcon = { IconButton(onClick = ::showBroadcastActionSelectionDialog) {
-                            Icon(painterResource(R.drawable.ic_search), null)
+                            Icon(painterResource(UiR.drawable.ic_search), null)
                         } },
                         isError = actionError, singleLine = true,
                         keyboardOptions = macrionDoneKeyboardOptions(),
@@ -100,12 +101,12 @@ class BroadcastReceivedConditionDialog(private val listener: OnConditionConfigCo
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_broadcast_received), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge)
-            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
-            FilledIconButton(onClick = ::save, enabled = saveEnabled) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            FilledIconButton(onClick = ::save, enabled = saveEnabled) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 

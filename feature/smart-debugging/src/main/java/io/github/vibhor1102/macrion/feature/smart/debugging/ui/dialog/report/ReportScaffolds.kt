@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun ReportDialogTopBar(
@@ -37,7 +38,7 @@ internal fun ReportDialogTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onDismiss) {
-            Icon(painterResource(R.drawable.ic_cancel), contentDescription = stringResource(R.string.content_desc_close_report))
+            Icon(painterResource(UiR.drawable.ic_cancel), contentDescription = stringResource(R.string.content_desc_close_report))
         }
         Text(
             text = title,
@@ -48,7 +49,7 @@ internal fun ReportDialogTopBar(
         )
         if (onSave != null) {
             FilledIconButton(onClick = onSave) {
-                Icon(painterResource(R.drawable.ic_save_filled), contentDescription = stringResource(R.string.content_desc_save_report))
+                Icon(painterResource(UiR.drawable.ic_save_filled), contentDescription = stringResource(R.string.content_desc_save_report))
             }
         }
     }

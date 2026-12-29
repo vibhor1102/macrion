@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 internal fun getCountersCategory() =
@@ -28,7 +29,7 @@ internal fun getCountersCategory() =
         nameRes = R.string.tutorial_category_counters_name,
         shortDescriptionRes = R.string.tutorial_category_counters_desc_short,
         longDescriptionRes = R.string.tutorial_category_counters_desc_long,
-        iconRes = R.drawable.ic_counter_reached,
+        iconRes = UiR.drawable.ic_counter_reached,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Tutorial(TutorialItem.Type.COUNTERS_BASICS),

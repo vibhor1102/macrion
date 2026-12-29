@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.DialogChoice
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 fun <T : DialogChoice> TutorialChoiceList(
@@ -31,7 +32,7 @@ fun <T : DialogChoice> TutorialChoiceList(
             modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                IconButton(onClick = onDismiss) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                 Text(stringResource(title), Modifier.weight(1f).padding(8.dp), style = MaterialTheme.typography.titleLarge)
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 12.dp)) {
@@ -70,7 +71,7 @@ fun <T : DialogChoice> TutorialChoiceList(
                                     )
                                 }
                             }
-                            val trailingIcon = if (choice.enabled) R.drawable.ic_chevron_right else choice.disabledIconId
+                            val trailingIcon = if (choice.enabled) UiR.drawable.ic_chevron_right else choice.disabledIconId
                             trailingIcon?.let { Icon(painterResource(it), null, Modifier.size(24.dp)) }
                         }
                     }

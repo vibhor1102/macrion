@@ -69,7 +69,7 @@ internal fun Context.showStopWithVolumeDownTutorialDialog(
     tutorialRepository: TutorialRepository,
     onDismissed: (() -> Unit)?,
 ) {
-    val dialogContext = getDynamicColorsContext(R.style.AppTheme)
+    val dialogContext = getDynamicColorsContext(UiR.style.AppTheme)
     var dontShowAgain by mutableStateOf(false)
     lateinit var dialog: ComponentDialog
     val content = ComposeView(dialogContext).apply {
@@ -150,7 +150,7 @@ private fun StopWithVolumeDownTipContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = stringResource(R.string.dialog_title_tutorial),
+            text = stringResource(UiR.string.dialog_title_tutorial),
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
@@ -166,7 +166,7 @@ private fun StopWithVolumeDownTipContent(
                 modifier = Modifier.padding(top = 16.dp).size(50.dp),
             )
             Text(
-                text = stringResource(R.string.message_tutorial_volume_down_stop),
+                text = stringResource(UiR.string.message_tutorial_volume_down_stop),
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
@@ -182,7 +182,7 @@ private fun StopWithVolumeDownTipContent(
                     checked = dontShowAgain,
                     onCheckedChange = onDontShowAgainChanged,
                 )
-                Text(stringResource(R.string.message_dont_show_again))
+                Text(stringResource(UiR.string.message_dont_show_again))
             }
             Button(
                 onClick = onDismiss,

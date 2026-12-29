@@ -36,11 +36,12 @@ import io.github.vibhor1102.macrion.feature.dumb.config.ui.scenario.config.DumbS
 import android.app.Dialog
 
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbScenarioDialog(
     private val onConfigSaved: () -> Unit,
     private val onConfigDiscarded: () -> Unit,
-) : NavBarDialog(R.style.AppTheme) {
+) : NavBarDialog(UiR.style.AppTheme) {
 
     /** View model for this dialog. */
     private val viewModel: DumbScenarioViewModel by viewModels(
@@ -56,8 +57,8 @@ class DumbScenarioDialog(
     }
 
     override fun navigationItems(): List<DialogNavigationItem> = listOf(
-        DialogNavigationItem(R.id.page_config, R.drawable.ic_settings, R.string.menu_item_title_dumb_config),
-        DialogNavigationItem(R.id.page_actions, R.drawable.ic_click, R.string.menu_item_title_dumb_actions),
+        DialogNavigationItem(R.id.page_config, UiR.drawable.ic_settings, R.string.menu_item_title_dumb_config),
+        DialogNavigationItem(R.id.page_actions, UiR.drawable.ic_click, R.string.menu_item_title_dumb_actions),
     )
 
     override fun onCreateContent(navItemId: Int): NavBarDialogContent = when (navItemId) {

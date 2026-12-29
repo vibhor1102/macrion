@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.image.OneStillTargetRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 object ColorConditionsTutorial : TutorialItem {
@@ -109,7 +110,7 @@ object ColorConditionsTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_color_conditions_step_6,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_capture,
+                        imageResId = UiR.drawable.ic_capture,
                         imageDescResId = R.string.message_tutorial_color_conditions_step_secondary_6,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(
@@ -133,7 +134,7 @@ object ColorConditionsTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_color_conditions_step_8,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_color_validate,
+                        imageResId = UiR.drawable.ic_color_validate,
                         imageDescResId = R.string.message_tutorial_color_conditions_step_secondary_8,
                     ),
                     stepStartCondition = TutorialStepStartCondition.Immediate,
@@ -203,7 +204,7 @@ object ColorConditionsTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_color_conditions_step_15,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_visible_on,
+                        imageResId = UiR.drawable.ic_visible_on,
                         imageDescResId = R.string.message_tutorial_color_conditions_step_secondary_15,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(

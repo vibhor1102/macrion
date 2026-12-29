@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.act
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getChangeEventStateActionSlideshow() =
     TutorialSlideshow(
@@ -27,7 +28,7 @@ internal fun getChangeEventStateActionSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_toggle_event_action_step_1_text,
-                tutorialImage = R.drawable.ic_toggle_event,
+                tutorialImage = UiR.drawable.ic_toggle_event,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
@@ -37,7 +38,7 @@ internal fun getChangeEventStateActionSlideshow() =
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_toggle_event_action_step_3_text,
-                tutorialImage = R.drawable.ic_cancel,
+                tutorialImage = UiR.drawable.ic_cancel,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

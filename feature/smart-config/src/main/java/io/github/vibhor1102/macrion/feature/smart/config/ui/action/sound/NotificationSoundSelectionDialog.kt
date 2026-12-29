@@ -38,6 +38,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.domain.sound.NotificationSoundItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
 
@@ -125,7 +126,7 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = ::finishSelection) {
-                Icon(painterResource(R.drawable.ic_back), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_back), contentDescription = null)
             }
             Text(
                 text = stringResource(R.string.dialog_title_select_sound),
@@ -135,7 +136,7 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledIconButton(onClick = ::finishSelection) {
-                Icon(painterResource(R.drawable.ic_confirm), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_confirm), contentDescription = null)
             }
         }
     }
@@ -169,7 +170,7 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
             IconButton(onClick = onTogglePreview) {
                 Icon(
                     painter = painterResource(
-                        if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play_arrow
+                        if (isPlaying) UiR.drawable.ic_stop else UiR.drawable.ic_play_arrow
                     ),
                     contentDescription = null,
                     tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

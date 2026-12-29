@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 class DebugReportOverviewViewModel @Inject constructor(
@@ -72,7 +73,7 @@ class DebugReportOverviewViewModel @Inject constructor(
 
         return DebugReportOverviewUiState.Available(
             scenario = OverviewEntry(
-                titleRes = R.string.input_field_label_scenario_name,
+                titleRes = UiR.string.input_field_label_scenario_name,
                 value = scenarioName,
             ),
             totalDuration = OverviewEntry(

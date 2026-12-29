@@ -20,10 +20,11 @@ import android.content.Context
 import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
-internal fun getToggleEventIconRes(): Int = R.drawable.ic_toggle_event
+internal fun getToggleEventIconRes(): Int = UiR.drawable.ic_toggle_event
 
 internal fun ToggleEvent.getDescription(context: Context, inError: Boolean): String = when {
     inError -> context.getString(R.string.item_toggle_event_details_error)

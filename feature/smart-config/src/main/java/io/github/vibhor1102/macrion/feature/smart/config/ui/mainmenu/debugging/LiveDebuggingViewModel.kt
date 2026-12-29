@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import kotlin.collections.toMutableList
 import kotlin.time.Duration.Companion.milliseconds
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class LiveDebuggingViewModel @Inject constructor(
     @ApplicationContext context: Context,
@@ -69,17 +70,17 @@ private fun List<Action>.toActionItems(): List<LiveDebuggingActionsItem> =
     else subList(0, 4)
         .map { action -> LiveDebuggingActionsItem(action.getIconRes()) }
         .toMutableList()
-        .apply { add(LiveDebuggingActionsItem(R.drawable.ic_more)) }
+        .apply { add(LiveDebuggingActionsItem(UiR.drawable.ic_more)) }
 
 @DrawableRes
 private fun Event.getDebugIcon(): Int =
     when (this) {
-        is ScreenEvent -> R.drawable.ic_condition
-        is TriggerEvent -> R.drawable.ic_trigger_event
+        is ScreenEvent -> UiR.drawable.ic_condition
+        is TriggerEvent -> UiR.drawable.ic_trigger_event
     }
 
 private fun Context.getDurationText(durationMs: Long): String =
-    "$durationMs${getString(R.string.dropdown_label_time_unit_ms)}"
+    "$durationMs${getString(UiR.string.dropdown_label_time_unit_ms)}"
 
 /** Delay before removing the last positive result display in debug. */
 private val POSITIVE_VALUE_DISPLAY_TIMEOUT_MS = 1500.milliseconds

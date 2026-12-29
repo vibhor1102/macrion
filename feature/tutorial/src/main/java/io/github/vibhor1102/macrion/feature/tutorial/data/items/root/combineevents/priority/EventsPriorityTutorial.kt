@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.image.TwoStillTargetsPressAnyRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 object EventsPriorityTutorial : TutorialItem {
 
@@ -116,7 +117,7 @@ object EventsPriorityTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_events_priority_step_7,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_reorder,
+                        imageResId = UiR.drawable.ic_reorder,
                         imageDescResId = R.string.message_tutorial_events_priority_step_7_secondary,
                     ),
                     stepStartCondition = TutorialStepStartCondition.Immediate,

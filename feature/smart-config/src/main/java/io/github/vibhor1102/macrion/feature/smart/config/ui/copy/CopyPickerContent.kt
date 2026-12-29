@@ -35,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun CopyPickerContent(
@@ -64,10 +65,10 @@ internal fun CopyPickerContent(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                IconButton(onClick = onDismiss) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                 Text(title, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
                 FilledIconButton(onClick = onCopy, enabled = copyEnabled) {
-                    Icon(painterResource(R.drawable.ic_copy), null)
+                    Icon(painterResource(UiR.drawable.ic_copy), null)
                 }
             }
             OutlinedTextField(
@@ -75,7 +76,7 @@ internal fun CopyPickerContent(
                 onValueChange = onQueryChanged,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 placeholder = { Text(searchHint) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
+                leadingIcon = { Icon(painterResource(UiR.drawable.ic_search), null) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {

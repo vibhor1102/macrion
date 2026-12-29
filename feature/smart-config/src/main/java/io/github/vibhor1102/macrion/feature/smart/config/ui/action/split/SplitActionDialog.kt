@@ -129,7 +129,7 @@ class SplitActionDialog(
                         onValueChange = viewModel::setName,
                         label = stringResource(R.string.generic_name),
                         isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                 }
             },
@@ -176,7 +176,7 @@ class SplitActionDialog(
     private fun SmartChildEditor(ui: SplitActionUiState, item: SubActionItemUiState) {
         val parentId = ui.id
         val key = item.action.id.toString()
-        val maxNameLength = context.resources.getInteger(R.integer.name_max_length)
+        val maxNameLength = context.resources.getInteger(UiR.integer.name_max_length)
         val action = item.action
         val initialBefore = when (action) {
             is Click -> action.waitBeforeMs
@@ -218,7 +218,7 @@ class SplitActionDialog(
                             action.to!!.x, action.to!!.y)
                     else stringResource(R.string.generic_select_the_position),
                     nameLabel = stringResource(R.string.generic_name),
-                    durationLabel = stringResource(R.string.input_field_label_swipe_duration),
+                    durationLabel = stringResource(UiR.string.input_field_label_swipe_duration),
                     nameError = action.name.isNullOrBlank(),
                     durationError = (action.swipeDuration ?: 0L) <= 0L,
                     positionError = !isPositionConfigured(action.from, action.fromCounters) ||

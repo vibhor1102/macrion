@@ -18,12 +18,13 @@ import android.content.Context
 import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @DrawableRes
-internal fun getPlaySoundIconRes(): Int = R.drawable.ic_action_play_sound
+internal fun getPlaySoundIconRes(): Int = UiR.drawable.ic_action_play_sound
 
 internal fun PlaySound.getDescription(context: Context, inError: Boolean): String {
-    if (inError) return context.getString(R.string.item_error_action_invalid_generic)
+    if (inError) return context.getString(UiR.string.item_error_action_invalid_generic)
     val title = soundTitle
     return if (!title.isNullOrBlank()) {
         context.getString(R.string.item_play_sound_details_text, title)

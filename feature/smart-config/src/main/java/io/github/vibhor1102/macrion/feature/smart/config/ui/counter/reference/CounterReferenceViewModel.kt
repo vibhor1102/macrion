@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CounterReferenceViewModel @Inject constructor(
@@ -77,8 +78,8 @@ class CounterReferenceViewModel @Inject constructor(
     private fun CounterReference.toUiItem(context: Context): CounterReferenceUiItem {
         val eventName = event.name
         val eventIcon = when (event) {
-            is ScreenEvent -> R.drawable.ic_screen_event
-            is TriggerEvent -> R.drawable.ic_trigger_event
+            is ScreenEvent -> UiR.drawable.ic_screen_event
+            is TriggerEvent -> UiR.drawable.ic_trigger_event
         }
 
         return when (this) {

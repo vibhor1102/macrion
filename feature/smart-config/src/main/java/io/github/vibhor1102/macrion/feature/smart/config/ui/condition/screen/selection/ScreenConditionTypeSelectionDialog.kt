@@ -25,12 +25,13 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.TutorialChoiceList
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ScreenConditionTypeSelectionDialog(
     private val choices: List<ScreenConditionTypeChoice>,
     private val onChoiceSelectedListener: (ScreenConditionTypeChoice) -> Unit,
     private val onCancelledListener: (() -> Unit)? = null,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.SCREEN_CONDITION_TYPE_SELECTION.name
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {

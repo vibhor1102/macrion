@@ -56,7 +56,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
  */
 class DumbActionCopyDialog(
     private val onActionSelected: (DumbAction) -> Unit,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
 
     /** View model for this content. */
     private val viewModel: DumbActionCopyModel by viewModels(
@@ -64,9 +64,9 @@ class DumbActionCopyDialog(
         creator = { dumbActionCopyModel() },
     )
 
-    private val titleRes = R.string.dialog_overlay_title_copy_from
+    private val titleRes = UiR.string.dialog_overlay_title_copy_from
     private val searchHintRes = R.string.search_view_hint_dumb_action_copy
-    private val emptyRes = R.string.message_empty_copy
+    private val emptyRes = UiR.string.message_empty_copy
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -79,7 +79,7 @@ class DumbActionCopyDialog(
         val query = viewModel.searchQuery.collectAsStateWithLifecycle().value
         Column(
             Modifier.fillMaxSize()
-                .heightIn(min = dimensionResource(io.github.vibhor1102.macrion.core.common.overlays.R.dimen.bottom_sheet_min_height))
+                .heightIn(min = dimensionResource(UiR.dimen.bottom_sheet_min_height))
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
             DumbActionCopySearchBar(
@@ -95,7 +95,7 @@ class DumbActionCopyDialog(
                 items.isEmpty() -> androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     Text(stringResource(emptyRes), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineSmall)
                 }
-                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(bottom = dimensionResource(io.github.vibhor1102.macrion.core.common.overlays.R.dimen.margin_vertical_default))) {
+                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(bottom = dimensionResource(UiR.dimen.margin_vertical_default))) {
                     items(items, key = { item ->
                         when (item) {
                             is DumbActionCopyItem.HeaderItem -> "header-${item.title}"

@@ -52,6 +52,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfi
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ToggleEventDialog(private val listener: OnActionConfigCompleteListener) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.TOGGLE_EVENT.name
@@ -93,7 +94,7 @@ class ToggleEventDialog(private val listener: OnActionConfigCompleteListener) : 
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     MacrionTextField(name, { name = it; viewModel.setName(it) }, context.getString(R.string.generic_name),
-                        isError = nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             ToggleAllField(checkedIndex)
@@ -108,12 +109,12 @@ class ToggleEventDialog(private val listener: OnActionConfigCompleteListener) : 
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_toggle_event), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
-            FilledIconButton(onClick = ::save, enabled = saveEnabled) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            FilledIconButton(onClick = ::save, enabled = saveEnabled) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -153,15 +154,15 @@ class ToggleEventDialog(private val listener: OnActionConfigCompleteListener) : 
                 if (state.emptyText != null) Text(context.getString(state.emptyText), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) else ToggleCounts(state)
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), null)
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null)
         }
     }
 
     @Composable private fun ToggleCounts(state: EventToggleSelectorState) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ToggleCount(R.drawable.ic_confirm, state.enableCount)
-            ToggleCount(R.drawable.ic_invert, state.toggleCount)
-            ToggleCount(R.drawable.ic_cancel, state.disableCount)
+            ToggleCount(UiR.drawable.ic_confirm, state.enableCount)
+            ToggleCount(UiR.drawable.ic_invert, state.toggleCount)
+            ToggleCount(UiR.drawable.ic_cancel, state.disableCount)
         }
     }
     @Composable private fun ToggleCount(icon: Int, count: Int) {

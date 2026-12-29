@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getNumberConditionsCategory() =
     TutorialCategory(
@@ -27,7 +28,7 @@ internal fun getNumberConditionsCategory() =
         nameRes = R.string.tutorial_category_number_condition_name,
         shortDescriptionRes = R.string.tutorial_category_number_condition_desc_short,
         longDescriptionRes = R.string.tutorial_category_number_condition_desc_long,
-        iconRes = R.drawable.ic_number_condition,
+        iconRes = UiR.drawable.ic_number_condition,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Tutorial(TutorialItem.Type.NUMBER_CONDITION_STATIC_VALUE),

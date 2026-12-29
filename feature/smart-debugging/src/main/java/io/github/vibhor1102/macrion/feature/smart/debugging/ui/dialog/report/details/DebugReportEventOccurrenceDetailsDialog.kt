@@ -42,12 +42,13 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTim
 import android.app.Dialog
 import kotlinx.coroutines.launch
 import kotlin.getValue
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 /** Displays the content of the current debug report. */
 class DebugReportEventOccurrenceDetailsDialog(
     private val selection: DebugReportOccurrenceSelection,
-): NavBarDialog(R.style.AppTheme) {
+): NavBarDialog(UiR.style.AppTheme) {
 
     private val eventOccurrence = selection.occurrence
 
@@ -92,9 +93,9 @@ class DebugReportEventOccurrenceDetailsDialog(
     }
 
     override fun navigationItems(): List<DialogNavigationItem> = listOf(
-        DialogNavigationItem(R.id.page_conditions, R.drawable.ic_condition, R.string.menu_item_debug_event_occurrence_conditions),
-        DialogNavigationItem(R.id.page_events_state, R.drawable.ic_toggle_event, R.string.menu_item_debug_event_occurrence_events_state),
-        DialogNavigationItem(R.id.page_counters, R.drawable.ic_change_counter, R.string.menu_item_debug_event_occurrence_counters),
+        DialogNavigationItem(R.id.page_conditions, UiR.drawable.ic_condition, R.string.menu_item_debug_event_occurrence_conditions),
+        DialogNavigationItem(R.id.page_events_state, UiR.drawable.ic_toggle_event, R.string.menu_item_debug_event_occurrence_events_state),
+        DialogNavigationItem(R.id.page_counters, UiR.drawable.ic_change_counter, R.string.menu_item_debug_event_occurrence_counters),
     )
 
     override fun onCreateContent(navItemId: Int): NavBarDialogContent =

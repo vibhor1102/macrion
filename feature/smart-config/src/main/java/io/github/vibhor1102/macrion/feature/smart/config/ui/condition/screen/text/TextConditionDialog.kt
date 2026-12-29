@@ -62,6 +62,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.ima
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.text.alphabet.AlphabetActivity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class TextConditionDialog(private val listener: OnConditionConfigCompleteListener) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.TEXT_CONDITION.name
@@ -93,7 +94,7 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(name, { name = it; viewModel.setName(it) }, context.getString(R.string.generic_name),
-                        isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(vertical = 8.dp)) {
                         TextToDetectField(textToDetect) { textToDetect = it; viewModel.setTextToDetect(it) }
                         SelectorField(context.getString(R.string.field_text_detection_alphabet_title), ui.alphabetDesc, false, ::showAlphabetSelectionDialog)
@@ -127,10 +128,10 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_condition_config), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -140,7 +141,7 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -161,7 +162,7 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
                         MonitoredViewType.TEXT_CONDITION_DIALOG_FIELD_TEXT_TO_DETECT,
                         text = value,
                     ),
-                maxLength = context.resources.getInteger(R.integer.text_condition_max_length),
+                maxLength = context.resources.getInteger(UiR.integer.text_condition_max_length),
                 trimWhitespace = false,
             )
         }
@@ -188,7 +189,7 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
                 Text(description, style = MaterialTheme.typography.bodySmall,
                     color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), null)
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null)
         }
     }
 

@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.act
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getWriteTextActionSlideshow() =
     TutorialSlideshow(
@@ -32,7 +33,7 @@ internal fun getWriteTextActionSlideshow() =
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_write_text_action_step_2_text,
-                tutorialImage = R.drawable.ic_append_counter,
+                tutorialImage = UiR.drawable.ic_append_counter,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

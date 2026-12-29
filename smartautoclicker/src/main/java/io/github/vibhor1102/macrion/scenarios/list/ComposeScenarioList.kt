@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +98,7 @@ internal fun ComposeScenarioList(
                     if (uiState?.type == ScenarioListUiState.Type.SEARCH) {
                         IconButton(onClick = onCancel) {
                             Icon(
-                                painterResource(R.drawable.ic_cancel),
+                                painterResource(UiR.drawable.ic_cancel),
                                 contentDescription = stringResource(R.string.menu_item_title_cancel),
                             )
                         }
@@ -105,12 +106,12 @@ internal fun ComposeScenarioList(
                 },
                 actions = {
                     val menu = uiState?.menuUiState ?: return@TopAppBar
-                    if (menu.cancelItemState.visible) ScenarioToolbarButton(R.drawable.ic_cancel, R.string.menu_item_title_cancel, menu.cancelItemState.enabled, onCancel)
+                    if (menu.cancelItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_cancel, R.string.menu_item_title_cancel, menu.cancelItemState.enabled, onCancel)
                     if (menu.selectAllItemState.visible) ScenarioToolbarButton(R.drawable.ic_select_all, R.string.menu_item_title_select_all, menu.selectAllItemState.enabled, onSelectAll)
                     if (menu.importExportItemState.visible) ScenarioToolbarButton(R.drawable.ic_load, R.string.menu_item_title_import, menu.importExportItemState.enabled, onImportExport)
-                    if (menu.searchItemState.visible) ScenarioToolbarButton(R.drawable.ic_search, R.string.menu_item_title_search, menu.searchItemState.enabled, onSearchRequested)
-                    if (menu.tutorialsItemState.visible) ScenarioToolbarButton(R.drawable.ic_tutorials, R.string.menu_item_title_tutorials, menu.tutorialsItemState.enabled, onTutorials)
-                    if (menu.settingsItemState.visible) ScenarioToolbarButton(R.drawable.ic_settings, R.string.menu_item_title_settings, menu.settingsItemState.enabled, onSettings)
+                    if (menu.searchItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_search, R.string.menu_item_title_search, menu.searchItemState.enabled, onSearchRequested)
+                    if (menu.tutorialsItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_tutorials, R.string.menu_item_title_tutorials, menu.tutorialsItemState.enabled, onTutorials)
+                    if (menu.settingsItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_settings, R.string.menu_item_title_settings, menu.settingsItemState.enabled, onSettings)
                 },
             )
         },
@@ -118,7 +119,7 @@ internal fun ComposeScenarioList(
             if (isSelection && content.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = onCreate,
-                ) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.content_desc_add_scenario)) }
+                ) { Icon(painterResource(UiR.drawable.ic_add), stringResource(R.string.content_desc_add_scenario)) }
             }
         },
     ) { padding ->
@@ -190,7 +191,7 @@ private fun EmptyScenarioList(modifier: Modifier, onCreate: () -> Unit) {
         FloatingActionButton(
             onClick = onCreate,
             modifier = Modifier.padding(top = 24.dp),
-        ) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.content_desc_add_scenario)) }
+        ) { Icon(painterResource(UiR.drawable.ic_add), stringResource(R.string.content_desc_add_scenario)) }
     }
 }
 

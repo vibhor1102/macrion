@@ -40,6 +40,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CounterReferenceDialog(
     private val counterName: String,
@@ -76,7 +77,7 @@ class CounterReferenceDialog(
                         .padding(horizontal = 8.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                    IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                     Text(counterName, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
                 }
                 when (val references = items) {

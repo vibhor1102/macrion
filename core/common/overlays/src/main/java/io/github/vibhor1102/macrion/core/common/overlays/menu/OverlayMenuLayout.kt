@@ -194,7 +194,7 @@ private fun OverlayMenuContent(
         dockedOnLeft -> RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
         else -> RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
     }
-    val background = colorResource(R.color.overlayMenuBackground)
+    val background = colorResource(UiR.color.overlayMenuBackground)
     Box(
         Modifier.requiredSize(
             with(density) { animatedSize.width.toDp() },
@@ -237,8 +237,8 @@ private fun TuckedMenuTab(dockedOnLeft: Boolean) {
             painter = painterResource(
                 if (dockedOnLeft) UiR.drawable.ic_chevron_right else UiR.drawable.ic_chevron_left,
             ),
-            contentDescription = stringResource(R.string.content_desc_expand_toolbar),
-            tint = colorResource(R.color.overlayMenuButtons),
+            contentDescription = stringResource(UiR.string.content_desc_expand_toolbar),
+            tint = colorResource(UiR.color.overlayMenuButtons),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -271,7 +271,7 @@ private fun ColumnScope.AnimatedMenuButton(
                         painterResource(anchor.currentIconResource),
                         contentDescription = null,
                         modifier = Modifier.size(40.dp),
-                        tint = colorResource(R.color.overlayMenuButtons),
+                        tint = colorResource(UiR.color.overlayMenuButtons),
                     )
                 }
             }

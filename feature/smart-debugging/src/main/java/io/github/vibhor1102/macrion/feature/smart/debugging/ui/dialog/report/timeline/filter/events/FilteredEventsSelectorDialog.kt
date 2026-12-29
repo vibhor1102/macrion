@@ -53,11 +53,12 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewMode
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportDialogTopBar
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportFastScroller
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class FilteredEventsSelectorDialog(
     private val eventsFilter: DebugReportTimelineFilter.Events,
     private val onFilteredIdsChanged: (DebugReportTimelineFilter.Events) -> Unit,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private val viewModel: FilteredEventsSelectorViewModel by viewModels(
         entryPoint = DebuggingViewModelsEntryPoint::class.java,
         creator = { filteredEventsSelectorViewModel() },

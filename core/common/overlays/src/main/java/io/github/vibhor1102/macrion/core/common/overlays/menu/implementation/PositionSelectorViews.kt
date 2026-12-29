@@ -64,6 +64,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.overlay.GestureRecordOverlay
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
 import io.github.vibhor1102.macrion.core.ui.views.gesturerecord.RecordedGesture
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** The nearest handle wins; a later node sits above an earlier one at equal distance. */
 internal fun findSwipeNodeAt(points: List<SwipePoint>, touch: SwipePoint, hitRadiusPx: Float): Int? =
@@ -97,7 +98,7 @@ internal class PositionSelectorViews(
     private var isSwipeEditing by mutableStateOf(false)
     private var isRecordingSwipe by mutableStateOf(false)
     private var isDraggingSwipe by mutableStateOf(false)
-    private var instructionText by mutableIntStateOf(R.string.toast_configure_single_click)
+    private var instructionText by mutableIntStateOf(UiR.string.toast_configure_single_click)
     private var isInstructionsVisible by mutableStateOf(true)
     private var instructionsTimerTrigger by mutableIntStateOf(0)
 

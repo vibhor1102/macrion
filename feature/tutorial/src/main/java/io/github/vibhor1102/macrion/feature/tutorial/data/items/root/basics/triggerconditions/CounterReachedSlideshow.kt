@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.tri
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 internal fun getCounterReachedSlideshow() =
@@ -28,7 +29,7 @@ internal fun getCounterReachedSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_counter_reached_step_1_text,
-                tutorialImage = R.drawable.ic_counter_reached,
+                tutorialImage = UiR.drawable.ic_counter_reached,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

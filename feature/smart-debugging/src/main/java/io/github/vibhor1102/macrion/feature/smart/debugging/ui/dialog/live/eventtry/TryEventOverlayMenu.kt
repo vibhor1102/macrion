@@ -64,6 +64,8 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.creat
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uistate.EventResultUiState
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.view.DebugOverlayView
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class TryEventOverlayMenu(
     private val scenario: Scenario,
@@ -95,7 +97,7 @@ class TryEventOverlayMenu(
 
     override fun onStop() = viewModel.stopTry()
     override fun onMenuItemClicked(viewId: Int) {
-        if (viewId == R.id.btn_back) { viewModel.stopTry(); back() }
+        if (viewId == OverlaysR.id.btn_back) { viewModel.stopTry(); back() }
     }
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
         if (!keyEvent.isStopScenarioKey()) return false
@@ -104,8 +106,8 @@ class TryEventOverlayMenu(
     }
 
     @Composable private fun ResultPanel(state: EventResultUiState?) {
-        val textColor = colorResource(R.color.overlayViewPrimary)
-        val iconColor = colorResource(R.color.overlayMenuButtons)
+        val textColor = colorResource(UiR.color.overlayViewPrimary)
+        val iconColor = colorResource(UiR.color.overlayMenuButtons)
         val dividerColor = textColor.copy(alpha = 19f / 255f)
         val textStyle = TextStyle(
             fontFamily = FontFamily.SansSerif,
@@ -147,7 +149,7 @@ class TryEventOverlayMenu(
                     Spacer(Modifier.fillMaxHeight().width(2.dp).background(dividerColor))
                     Row(Modifier.weight(1f).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (state != null) Icon(
-                            painterResource(R.drawable.ic_duration),
+                            painterResource(UiR.drawable.ic_duration),
                             null,
                             Modifier.size(20.dp),
                             tint = iconColor,

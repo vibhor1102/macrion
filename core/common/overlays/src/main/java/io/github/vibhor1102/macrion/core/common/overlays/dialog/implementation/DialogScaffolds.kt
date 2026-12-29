@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.DialogNavigationItem
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun DialogNavigation(
@@ -103,7 +104,7 @@ internal fun NavBarDialogScaffold(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = dimensionResource(R.dimen.bottom_sheet_min_height)),
+            .heightIn(min = dimensionResource(UiR.dimen.bottom_sheet_min_height)),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (isPortrait) {
@@ -115,7 +116,7 @@ internal fun NavBarDialogScaffold(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .padding(bottom = dimensionResource(R.dimen.android_bottom_navigation_height)),
+                                .padding(bottom = dimensionResource(UiR.dimen.android_bottom_navigation_height)),
                         ) {
                             content()
                         }
@@ -124,8 +125,8 @@ internal fun NavBarDialogScaffold(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(
-                                end = dimensionResource(R.dimen.margin_horizontal_default),
-                                bottom = dimensionResource(R.dimen.dialog_create_copy_buttons_bottom_margin),
+                                end = dimensionResource(UiR.dimen.margin_horizontal_default),
+                                bottom = dimensionResource(UiR.dimen.dialog_create_copy_buttons_bottom_margin),
                             ),
                     ) {
                         floatingActions()
@@ -152,8 +153,8 @@ internal fun NavBarDialogScaffold(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(
-                                        end = dimensionResource(R.dimen.margin_horizontal_default),
-                                        bottom = dimensionResource(R.dimen.margin_vertical_extra_large),
+                                        end = dimensionResource(UiR.dimen.margin_horizontal_default),
+                                        bottom = dimensionResource(UiR.dimen.margin_vertical_extra_large),
                                     ),
                             ) {
                                 floatingActions()

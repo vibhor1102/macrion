@@ -204,7 +204,7 @@ internal fun ToolbarSizeDialog(
 
 @Composable
 private fun ToolbarLivePreview() {
-    val bg = colorResource(io.github.vibhor1102.macrion.core.common.overlays.R.color.overlayMenuBackground)
+    val bg = colorResource(io.github.vibhor1102.macrion.core.ui.R.color.overlayMenuBackground)
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))

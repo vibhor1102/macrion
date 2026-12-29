@@ -300,7 +300,7 @@ class TutorialActivity : ComponentActivity() {
             },
             onFailure = {
                 pendingTutorial = null
-                Toast.makeText(this, R.string.toast_screen_sharing_not_started, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, CoreUiR.string.toast_screen_sharing_not_started, Toast.LENGTH_SHORT).show()
             },
             onError = {
                 pendingTutorial = null

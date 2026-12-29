@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** The same click target control is used by a standalone click and a MultiTouch child. */
 @Composable
@@ -50,7 +51,7 @@ fun ClickPositionEditor(
                     val shape = RoundedCornerShape(20.dp)
                     Row(Modifier.height(32.dp).clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)) {
                         listOf(Click.PositionType.USER_SELECTED to R.drawable.ic_click_on_condition,
-                            Click.PositionType.ON_DETECTED_CONDITION to R.drawable.ic_condition).forEachIndexed { index, item ->
+                            Click.PositionType.ON_DETECTED_CONDITION to UiR.drawable.ic_condition).forEachIndexed { index, item ->
                             if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
                             Box(Modifier.width(44.dp).fillMaxHeight()
                                 .background(if (state.positionType == item.first) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
@@ -93,7 +94,7 @@ private fun ClickSelectorRow(
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 color = if (error) MaterialTheme.colorScheme.error else contentColor.copy(alpha = 0.75f)) }
         }
-        Icon(painterResource(R.drawable.ic_chevron_right), null, tint = contentColor)
+        Icon(painterResource(UiR.drawable.ic_chevron_right), null, tint = contentColor)
     }
 }
 
@@ -114,7 +115,7 @@ fun ColumnScope.ClickFields(
     io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField(name, onNameChanged,
         stringResource(R.string.generic_name), modifier = modifier, isError = nameError, maxLength = maxNameLength)
     OutlinedTextField(duration, { onDurationChanged(it.filter(Char::isDigit)) }, Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.input_field_label_click_press_duration)) },
+        label = { Text(stringResource(UiR.string.input_field_label_click_press_duration)) },
         isError = durationError, singleLine = true,
         keyboardOptions = io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions(
             androidx.compose.ui.text.input.KeyboardType.Number),

@@ -49,6 +49,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.sound.Notificati
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfigCompleteListener
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class PlaySoundDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -101,7 +102,7 @@ class PlaySoundDialog(
                         onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name),
                         isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
 
                     SoundSelectorField(
@@ -156,7 +157,7 @@ class PlaySoundDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_action_play_sound),
+                    painter = painterResource(UiR.drawable.ic_action_play_sound),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp),
@@ -185,14 +186,14 @@ class PlaySoundDialog(
                 ) {
                     Icon(
                         painter = painterResource(
-                            if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play_arrow
+                            if (isPlaying) UiR.drawable.ic_stop else UiR.drawable.ic_play_arrow
                         ),
                         contentDescription = null,
                         tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Icon(
-                    painter = painterResource(R.drawable.ic_chevron_right),
+                    painter = painterResource(UiR.drawable.ic_chevron_right),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(end = 4.dp),
@@ -209,18 +210,18 @@ class PlaySoundDialog(
                 .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(
                 text = context.getString(R.string.dialog_title_play_sound),
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }

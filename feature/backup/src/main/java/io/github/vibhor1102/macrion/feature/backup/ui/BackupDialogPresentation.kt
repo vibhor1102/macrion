@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.ImportIssue
 import io.github.vibhor1102.macrion.feature.backup.data.ImportIssueKind
 import io.github.vibhor1102.macrion.feature.backup.domain.Backup
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** Maps backup progress and review plans to the text and controls shown by the dialog. */
 internal object BackupDialogPresentation {
@@ -55,7 +56,7 @@ internal object BackupDialogPresentation {
     )
 
     fun importReview(context: Context, plan: BackupImportPlan, partial: Boolean) = BackupDialogUiState(
-        iconStatus = R.drawable.ic_warning,
+        iconStatus = UiR.drawable.ic_warning,
         confirmation = when {
             plan.recoverableCount == 0 -> null
             partial -> BackupConfirmation.RESTORE_PARTIAL_IMPORT
@@ -121,7 +122,7 @@ internal object BackupDialogPresentation {
     ) = BackupDialogUiState(
         warnOnExportLoss = true,
         klickrCompatibleChecked = true,
-        iconStatus = R.drawable.ic_warning,
+        iconStatus = UiR.drawable.ic_warning,
         confirmation = BackupConfirmation.SELECT_EXPORT_DESTINATION.takeIf {
             plan.dumbScenarios.isNotEmpty() || plan.smartScenarios.isNotEmpty()
         },
@@ -150,7 +151,7 @@ internal object BackupDialogPresentation {
         context: Context,
         klickrCompatibleExport: Boolean,
     ) = BackupDialogUiState(
-        iconStatus = R.drawable.ic_warning,
+        iconStatus = UiR.drawable.ic_warning,
         warnOnExportLoss = klickrCompatibleExport,
         klickrCompatibleChecked = klickrCompatibleExport,
         textStatusText = context.getString(R.string.message_backup_export_no_picker_downloads),
@@ -235,7 +236,7 @@ internal object BackupDialogPresentation {
                     backup.successCount,
                 )
             else -> {
-                iconStatus = R.drawable.ic_warning
+                iconStatus = UiR.drawable.ic_warning
                 context.getString(
                     R.string.message_backup_import_completed_with_error,
                     context.resources.getQuantityString(
@@ -252,7 +253,7 @@ internal object BackupDialogPresentation {
             }
         }
 
-        if (backup.compatWarning) iconStatus = R.drawable.ic_warning
+        if (backup.compatWarning) iconStatus = UiR.drawable.ic_warning
         val finalText = if (backup.savedToDownloadsFileName != null) {
             textStatus + "\n\n" + context.getString(
                 R.string.message_backup_create_saved_to_downloads,

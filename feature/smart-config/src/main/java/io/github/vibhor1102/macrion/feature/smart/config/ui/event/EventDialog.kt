@@ -84,6 +84,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.Tr
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.eventtry.TryEventOverlayMenu
 import kotlinx.coroutines.launch
 import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete: () -> Unit,
     private val onDismiss: () -> Unit) : OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -112,7 +113,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         MacrionTextField(name, { name = it; viewModel.setEventName(it) }, context.getString(R.string.generic_name),
-                            isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                            isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                         ConditionsCard(ui)
                         ActionsCard(ui.actionsItems)
                         StateCard(ui)
@@ -125,11 +126,11 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
 
     @Composable private fun TopBar(enabled: Boolean) { Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+        IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
         Text(context.getString(if (viewModel.isConfiguringScreenEvent()) R.string.dialog_title_image_event else R.string.dialog_title_trigger_event),
             Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge,
             maxLines = 1, overflow = TextOverflow.Clip)
-        FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+        FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
         Spacer(Modifier.width(8.dp))
         FilledIconButton(
             onClick = ::save,
@@ -139,11 +140,11 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
                 onClick = ::save,
                 enabled = enabled,
             ),
-        ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+        ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
     } }
 
     @Composable private fun ConditionsCard(ui: EventDialogUiState) {
-        EventCard(context.getString(R.string.menu_item_title_conditions), colorResource(R.color.event_conditions_color)) {
+        EventCard(context.getString(R.string.menu_item_title_conditions), colorResource(UiR.color.event_conditions_color)) {
             Box(Modifier.tutorialAnchor(
                 MonitoredViewType.EVENT_DIALOG_FIELD_CONDITIONS,
                 onClick = ::showConditions,
@@ -166,7 +167,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
     }
 
     @Composable private fun ActionsCard(items: List<EventChildrenItem>) = EventCard(
-        context.getString(R.string.menu_item_title_actions), colorResource(R.color.event_actions_color)) {
+        context.getString(R.string.menu_item_title_actions), colorResource(UiR.color.event_actions_color)) {
         Box(Modifier.tutorialAnchor(
             MonitoredViewType.EVENT_DIALOG_FIELD_ACTIONS,
             onClick = { showActionsOverlay() },
@@ -194,7 +195,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
             }
             Spacer(Modifier.width(8.dp))
             FilledTonalIconButton(onClick = ::showConditions, modifier = Modifier.size(40.dp)) {
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         }
     }
@@ -210,7 +211,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
             }
             Spacer(Modifier.width(8.dp))
             FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         }
     }
@@ -226,13 +227,13 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
                     else R.string.message_empty_trigger_condition_list_desc } else R.string.message_empty_action_list_desc),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), null)
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null)
         }
     }
 
     @Composable private fun OperatorButtons(selected: Int) { val shape = RoundedCornerShape(18.dp)
         Row(Modifier.height(32.dp).clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)) {
-            listOf(AND to R.string.condition_operator_and, OR to R.string.condition_operator_or).forEachIndexed { index, pair ->
+            listOf(AND to UiR.string.condition_operator_and, OR to UiR.string.condition_operator_or).forEachIndexed { index, pair ->
                 if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
                 val anchorType = if (pair.first == AND) MonitoredViewType.EVENT_DIALOG_FIELD_OPERATOR_ITEM_AND else MonitoredViewType.EVENT_DIALOG_FIELD_OPERATOR_ITEM_OR
                 Box(Modifier.width(48.dp).fillMaxHeight().background(if (selected == pair.first) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
@@ -246,7 +247,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
     }
 
     @Composable private fun StateCard(ui: EventDialogUiState) = EventCard(context.getString(R.string.menu_item_title_state),
-        colorResource(R.color.event_state_color)) {
+        colorResource(UiR.color.event_state_color)) {
         SwitchField(
             context.getString(R.string.field_event_state_title),
             context.getString(if (ui.enabledOnStart) R.string.field_event_state_desc_enabled else R.string.field_event_state_desc_disabled),
@@ -288,7 +289,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
         val units = listOf(TimeUnitDropDownItem.Milliseconds, TimeUnitDropDownItem.Seconds, TimeUnitDropDownItem.Minutes)
         ExposedDropdownMenuBox(expanded, { if (enabled) expanded = it }, modifier) {
             OutlinedTextField(stringResource(unit.title), {}, Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                enabled = enabled, readOnly = true, label = { Text(context.getString(R.string.dropdown_label_time_unit)) },
+                enabled = enabled, readOnly = true, label = { Text(context.getString(UiR.string.dropdown_label_time_unit)) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) })
             ExposedDropdownMenu(expanded, { expanded = false }) { units.forEach { item -> DropdownMenuItem({ Text(stringResource(item.title)) },
                 { viewModel.setCooldownTimeUnit(item); expanded = false }) } }
@@ -298,10 +299,10 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
     @Composable private fun TestCard(enabled: Boolean) {
         ElevatedCard(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(context.getString(R.string.item_title_try_element, context.getString(R.string.dialog_title_image_event)),
+                Text(context.getString(UiR.string.item_title_try_element, context.getString(R.string.dialog_title_image_event)),
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 FilledIconButton(::showTryElementMenu, enabled = enabled) {
-                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(18.dp))
+                    Icon(painterResource(UiR.drawable.ic_play_arrow), null, Modifier.size(18.dp))
                 }
             }
         }
@@ -344,7 +345,7 @@ private fun EventImageConditionCard(
                         is ScreenCondition.Color -> ColorIndicator(condition.color)
                         is ScreenCondition.Image -> when {
                             bitmap != null -> androidx.compose.foundation.Image(bitmap!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-                            bitmapFailed -> Icon(painterResource(R.drawable.ic_cancel), null, tint = MaterialTheme.colorScheme.error)
+                            bitmapFailed -> Icon(painterResource(UiR.drawable.ic_cancel), null, tint = MaterialTheme.colorScheme.error)
                         }
                         is ScreenCondition.Number -> Text(condition.comparisonOperation.toEffectDescription(LocalContext.current, operand = condition.counterValue.toNaturalDisplayString()), Modifier.padding(horizontal = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         is ScreenCondition.Text -> Text(condition.text, Modifier.padding(horizontal = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)

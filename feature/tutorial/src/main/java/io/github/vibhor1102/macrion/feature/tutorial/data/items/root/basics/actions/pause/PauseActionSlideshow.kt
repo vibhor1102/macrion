@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.act
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getPauseActionSlideshow() =
     TutorialSlideshow(
@@ -27,7 +28,7 @@ internal fun getPauseActionSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_pause_action_step_1_text,
-                tutorialImage = R.drawable.ic_wait,
+                tutorialImage = UiR.drawable.ic_wait,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

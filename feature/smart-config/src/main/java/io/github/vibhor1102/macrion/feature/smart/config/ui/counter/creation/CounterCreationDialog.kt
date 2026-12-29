@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardActions
 import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CounterCreationDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.COUNTER_CREATION.name
@@ -75,7 +76,7 @@ class CounterCreationDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                         .padding(horizontal = 8.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                    IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                     Text(
                         context.getString(R.string.dialog_title_new_counter),
                         Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -84,7 +85,7 @@ class CounterCreationDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                     FilledIconButton(
                         enabled = state?.canBeSaved == true && viewModel.numberInput.isValid,
                         onClick = { viewModel.createCounter(); back() },
-                    ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+                    ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
                 }
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
@@ -96,7 +97,7 @@ class CounterCreationDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                         onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name),
                         isError = state?.nameError == true,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                     if (state?.nameError == true) {
                         Text(

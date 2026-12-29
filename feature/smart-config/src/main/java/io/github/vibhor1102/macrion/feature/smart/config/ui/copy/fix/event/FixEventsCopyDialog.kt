@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class FixEventsCopyDialog(
     private val eventsToCopy: List<Event>, private val onFixConfirmed: (List<Event>) -> Unit,
@@ -72,7 +73,7 @@ class FixEventsCopyDialog(
     @Composable private fun EventRow(item: FixCopyUiItem.Item.EventItem) {
         val image = item.uiEvent as? UiImageEvent
         val trigger = item.uiEvent as? UiTriggerEvent
-        val icon = if (image != null) R.drawable.ic_screen_event else R.drawable.ic_trigger_event
+        val icon = if (image != null) UiR.drawable.ic_screen_event else UiR.drawable.ic_trigger_event
         val name = image?.name ?: trigger?.name.orEmpty()
         val actions = image?.actionsCountText ?: trigger?.actionsCountText.orEmpty()
         val conditions = image?.conditionsCountText ?: trigger?.conditionsCountText.orEmpty()
@@ -85,7 +86,7 @@ class FixEventsCopyDialog(
                 Text("$actions  •  $conditions", style = MaterialTheme.typography.bodySmall,
                     color = if (item.isValidForCopy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
-            Icon(painterResource(if (item.isValidForCopy) R.drawable.ic_confirm else R.drawable.ic_cancel), null,
+            Icon(painterResource(if (item.isValidForCopy) UiR.drawable.ic_confirm else UiR.drawable.ic_cancel), null,
                 Modifier.size(28.dp), tint = if (item.isValidForCopy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)

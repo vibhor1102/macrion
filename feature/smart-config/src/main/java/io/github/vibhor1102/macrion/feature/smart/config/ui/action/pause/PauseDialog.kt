@@ -36,6 +36,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfigCompleteListener
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class PauseDialog(private val listener: OnActionConfigCompleteListener) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.PAUSE.name
@@ -70,10 +71,10 @@ class PauseDialog(private val listener: OnActionConfigCompleteListener) : Overla
         MacrionPauseEditor(
             title = context.getString(R.string.dialog_title_pause), name = name, duration = duration.text,
             selectedUnit = duration.unit, nameLabel = context.getString(R.string.generic_name),
-            durationLabel = context.getString(R.string.input_field_label_pause_duration),
-            unitLabel = context.getString(R.string.dropdown_label_time_unit), nameError = nameError,
+            durationLabel = context.getString(UiR.string.input_field_label_pause_duration),
+            unitLabel = context.getString(UiR.string.dropdown_label_time_unit), nameError = nameError,
             durationError = durationError, saveEnabled = saveEnabled,
-            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
             onNameChanged = { name = it; viewModel.setName(it) },
             onDurationChanged = viewModel::setPauseDuration,
             onUnitChanged = viewModel::setTimeUnit, onDismiss = ::back,

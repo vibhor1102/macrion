@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.scr
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getScreenConditionsTypeSlideshow() =
     TutorialSlideshow(
@@ -27,17 +28,17 @@ internal fun getScreenConditionsTypeSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_screen_condition_type_step_1_text,
-                tutorialImage = R.drawable.ic_color_condition,
+                tutorialImage = UiR.drawable.ic_color_condition,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_screen_condition_type_step_2_text,
-                tutorialImage = R.drawable.ic_image_condition,
+                tutorialImage = UiR.drawable.ic_image_condition,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_screen_condition_type_step_3_text,
-                tutorialImage = R.drawable.ic_text_condition,
+                tutorialImage = UiR.drawable.ic_text_condition,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

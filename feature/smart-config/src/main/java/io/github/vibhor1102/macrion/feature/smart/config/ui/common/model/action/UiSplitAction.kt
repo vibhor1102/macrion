@@ -25,6 +25,6 @@ internal fun getSplitActionIconRes(): Int =
     UiR.drawable.ic_simultaneous_touch
 
 internal fun SplitAction.getDescription(context: Context, inError: Boolean): String = when {
-    inError -> context.getString(R.string.item_error_action_invalid_generic)
+    inError -> context.getString(UiR.string.item_error_action_invalid_generic)
     else -> context.getString(R.string.item_zoom_details)
 }

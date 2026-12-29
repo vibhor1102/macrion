@@ -102,7 +102,7 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
             MacrionTextField(
                 value = draft.name,
                 onValueChange = viewModel::setName,
-                label = stringResource(R.string.input_field_label_scenario_name),
+                label = stringResource(UiR.string.input_field_label_scenario_name),
                 isError = draft.name.isBlank(),
                 maxLength = 60,
                 modifier = Modifier.padding(vertical = 12.dp),

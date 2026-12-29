@@ -81,12 +81,14 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import kotlinx.coroutines.launch
 import kotlin.getValue
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 class ColorCaptureMenu (
     private val initialPosition: PointF? = null,
     private val onColorSelected: (position: PointF, colorInt: Int) -> Unit,
-) : OverlayMenu(theme = R.style.AppTheme, recreateOverlayViewOnRotation = true) {
+) : OverlayMenu(theme = UiR.style.AppTheme, recreateOverlayViewOnRotation = true) {
 
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.COLOR_CAPTURE_MENU.name
 
@@ -168,7 +170,7 @@ class ColorCaptureMenu (
 
         confirmButton.setImageResource(uiState.topButtonIcon)
         setMenuItemViewEnabled(confirmButton, uiState.topButtonEnabled)
-        setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), uiState.showHideButtonEnabled)
+        setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_hide_overlay), uiState.showHideButtonEnabled)
     }
 
     @Composable
@@ -232,7 +234,7 @@ class ColorCaptureMenu (
         val screenshot = uiState?.screenshot
         val screenshotSize = screenshot?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
         val imageBitmap = remember(screenshot) { screenshot?.asImageBitmap() }
-        val selectorColor = colorResource(R.color.overlayViewPrimary)
+        val selectorColor = colorResource(UiR.color.overlayViewPrimary)
         val selectorThickness = dimensionResource(R.dimen.overlay_pixel_selector_thickness)
         Canvas(
             modifier.pointerInput(screenshotSize) {

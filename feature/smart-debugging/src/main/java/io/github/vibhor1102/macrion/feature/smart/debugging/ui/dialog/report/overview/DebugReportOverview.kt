@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun DebugReportOverview(
@@ -98,7 +99,7 @@ private fun OverviewEntryRow(
         }
         if (showChevron) {
             Image(
-                painter = painterResource(R.drawable.ic_chevron_right),
+                painter = painterResource(UiR.drawable.ic_chevron_right),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(primary),
             )

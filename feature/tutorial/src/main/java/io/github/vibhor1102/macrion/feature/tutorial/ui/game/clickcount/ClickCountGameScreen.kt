@@ -65,6 +65,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.s
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun ClickCountGameScreen(
@@ -198,7 +199,7 @@ private fun GameArea(
             } else {
                 Button(onClick = onStartGame, modifier = Modifier.align(Alignment.Center)) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_play_arrow),
+                        painter = painterResource(UiR.drawable.ic_play_arrow),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )

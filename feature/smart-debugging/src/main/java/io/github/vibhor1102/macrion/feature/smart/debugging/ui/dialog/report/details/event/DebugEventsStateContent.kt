@@ -41,6 +41,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.Rep
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportIconTransition
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportNameValueRow
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportSectionHeader
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DebugEventsStateContent(
     appContext: Context,
@@ -104,4 +105,4 @@ private fun EventStateList(items: List<DebugEventStateItem>) {
 }
 
 private fun Boolean.toEventStateIcon(): Int =
-    if (this) R.drawable.ic_confirm else R.drawable.ic_cancel
+    if (this) UiR.drawable.ic_confirm else UiR.drawable.ic_cancel

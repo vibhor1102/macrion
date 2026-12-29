@@ -22,15 +22,16 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @StringRes
 internal fun ComparisonOperation.toNameRes(): Int =
     when (this) {
-        ComparisonOperation.GREATER -> R.string.comparison_operator_greater
-        ComparisonOperation.GREATER_OR_EQUALS -> R.string.comparison_operator_greater_or_equals
-        ComparisonOperation.EQUALS -> R.string.comparison_operator_equals
-        ComparisonOperation.LOWER_OR_EQUALS -> R.string.comparison_operator_lower_or_equals
-        ComparisonOperation.LOWER -> R.string.comparison_operator_lower
+        ComparisonOperation.GREATER -> UiR.string.comparison_operator_greater
+        ComparisonOperation.GREATER_OR_EQUALS -> UiR.string.comparison_operator_greater_or_equals
+        ComparisonOperation.EQUALS -> UiR.string.comparison_operator_equals
+        ComparisonOperation.LOWER_OR_EQUALS -> UiR.string.comparison_operator_lower_or_equals
+        ComparisonOperation.LOWER -> UiR.string.comparison_operator_lower
     }
 
 @StringRes

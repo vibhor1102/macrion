@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.se
 
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.DialogChoice
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 /** Choices for the dumb action type selection dialog. */
@@ -33,22 +34,22 @@ sealed class ScreenConditionTypeChoice(
     data object OnColorDetected : ScreenConditionTypeChoice(
         R.string.item_color_condition_title,
         R.string.item_color_condition_desc,
-        R.drawable.ic_color_condition,
+        UiR.drawable.ic_color_condition,
     )
     data object OnImageDetected : ScreenConditionTypeChoice(
         R.string.item_image_condition_title,
         R.string.item_image_condition_desc,
-        R.drawable.ic_image_condition,
+        UiR.drawable.ic_image_condition,
     )
     data object OnNumberDetected : ScreenConditionTypeChoice(
         R.string.item_number_condition_title,
         R.string.item_number_condition_desc,
-        R.drawable.ic_number_condition,
+        UiR.drawable.ic_number_condition,
     )
     data object OnTextDetected : ScreenConditionTypeChoice(
         R.string.item_text_condition_title,
         R.string.item_text_condition_desc,
-        R.drawable.ic_text_condition,
+        UiR.drawable.ic_text_condition,
     )
 }
 

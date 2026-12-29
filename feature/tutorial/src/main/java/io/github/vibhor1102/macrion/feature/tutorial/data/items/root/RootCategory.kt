@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 internal fun getRootCategory() =
@@ -26,7 +27,7 @@ internal fun getRootCategory() =
         nameRes = R.string.tutorial_category_root_name,
         shortDescriptionRes = R.string.tutorial_category_root_desc_long, // Unused for root
         longDescriptionRes = R.string.tutorial_category_root_desc_long,
-        iconRes = R.drawable.ic_tutorials,
+        iconRes = UiR.drawable.ic_tutorials,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Category(TutorialCategory.Type.BASICS),

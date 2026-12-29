@@ -46,6 +46,7 @@ import io.github.vibhor1102.macrion.core.ui.utils.getDynamicColorsContext
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.mapping.toTutorialSlideshow
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 fun TutorialSlideshowDialog(
@@ -91,7 +92,7 @@ internal fun Context.createTutorialSlideshowDialog(
         return null
     }
 
-    val dialogContext = getDynamicColorsContext(R.style.AppTheme)
+    val dialogContext = getDynamicColorsContext(UiR.style.AppTheme)
     lateinit var dialog: ComponentDialog
     val content = ComposeView(dialogContext).apply {
         setContent {

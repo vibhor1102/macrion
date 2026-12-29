@@ -59,6 +59,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
     theme = R.style.ScenarioConfigTheme,
@@ -261,14 +263,14 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         if (isRecording) {
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_back), true)
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_add_other), false)
-            setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), false)
-            setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_move), true)
+            setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_hide_overlay), false)
+            setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_move), true)
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_record), false)
         } else {
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_back), true)
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_add_other), true)
-            setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), true)
-            setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_move), true)
+            setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_hide_overlay), true)
+            setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_move), true)
             setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_record), true)
         }
         updatePreviewToggleAvailability()
@@ -280,8 +282,8 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         setOverlayViewVisibility(!isReplaying && isUserOverlayVisible)
         setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_back), !isReplaying)
         setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_add_other), !isReplaying)
-        setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), !isReplaying)
-        setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_move), !isReplaying)
+        setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_hide_overlay), !isReplaying)
+        setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_move), !isReplaying)
         setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_record), !isReplaying)
         updatePreviewToggleAvailability()
     }
@@ -310,7 +312,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         if (!this::menuView.isInitialized) return
         val button = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_show_all_action_previews)
         button.isSelected = showAll
-        button.setImageResource(if (showAll) R.drawable.ic_action_preview_all else R.drawable.ic_action_preview_current)
+        button.setImageResource(if (showAll) UiR.drawable.ic_action_preview_all else UiR.drawable.ic_action_preview_current)
         ViewCompat.setStateDescription(button, context.getString(
             if (showAll) R.string.action_previews_all_on else R.string.action_previews_all_off,
         ))

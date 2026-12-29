@@ -191,7 +191,7 @@ internal fun EventListRow(
                         modifier = Modifier.weight(1f),
                     )
                     EventDetail(
-                        iconRes = R.drawable.ic_click,
+                        iconRes = UiR.drawable.ic_click,
                         text = actionsCount,
                         tint = if (actionsInError) MaterialTheme.colorScheme.error else null,
                         modifier = Modifier.weight(1f),

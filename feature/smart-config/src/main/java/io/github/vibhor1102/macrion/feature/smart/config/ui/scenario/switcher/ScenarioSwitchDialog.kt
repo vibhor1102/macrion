@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) -> ScenarioSwitchResult) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -129,7 +130,7 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 when {
                     isShowingSwitchProgress && activeAttempt?.scenarioId == scenario.id -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
-                    confirmedScenario?.id == scenario.id -> Icon(painterResource(R.drawable.ic_confirm), null, Modifier.size(28.dp))
+                    confirmedScenario?.id == scenario.id -> Icon(painterResource(UiR.drawable.ic_confirm), null, Modifier.size(28.dp))
                 }
             }
         }

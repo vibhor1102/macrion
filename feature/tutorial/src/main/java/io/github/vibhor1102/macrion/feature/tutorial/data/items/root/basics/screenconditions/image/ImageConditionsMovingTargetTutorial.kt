@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.image.OneMovingTargetRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 object ImageConditionsMovingTargetTutorial : TutorialItem {
@@ -122,7 +123,7 @@ object ImageConditionsMovingTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_moving_target_step_8,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_capture,
+                        imageResId = UiR.drawable.ic_capture,
                         imageDescResId = R.string.message_tutorial_screen_condition_moving_target_step_secondary_8,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(
@@ -134,7 +135,7 @@ object ImageConditionsMovingTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_moving_target_step_9,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_cancel,
+                        imageResId = UiR.drawable.ic_cancel,
                         imageDescResId = R.string.message_tutorial_screen_condition_moving_target_step_secondary_9,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredViewClicked(
@@ -156,7 +157,7 @@ object ImageConditionsMovingTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_moving_target_step_11,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_warning,
+                        imageResId = UiR.drawable.ic_warning,
                         imageDescResId = R.string.message_tutorial_screen_condition_moving_target_step_secondary_11,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(

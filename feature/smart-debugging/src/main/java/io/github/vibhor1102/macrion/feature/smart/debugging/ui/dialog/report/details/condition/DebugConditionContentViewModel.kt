@@ -46,6 +46,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugDur
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 class DebugConditionContentViewModel @Inject constructor(
@@ -138,15 +139,15 @@ class DebugConditionContentViewModel @Inject constructor(
     @DrawableRes
     private fun TriggerCondition.getIcon(): Int =
         when (this) {
-            is TriggerCondition.OnBroadcastReceived -> R.drawable.ic_broadcast_received
-            is TriggerCondition.OnCounterCountReached -> R.drawable.ic_counter_reached
-            is TriggerCondition.OnTimerReached -> R.drawable.ic_timer_reached
+            is TriggerCondition.OnBroadcastReceived -> UiR.drawable.ic_broadcast_received
+            is TriggerCondition.OnCounterCountReached -> UiR.drawable.ic_counter_reached
+            is TriggerCondition.OnTimerReached -> UiR.drawable.ic_timer_reached
         }
 
     private fun Int.getOperatorDisplayName(context: Context) : String =
         when (this) {
-            AND -> context.getString(R.string.condition_operator_and)
-            OR -> context.getString(R.string.condition_operator_or)
+            AND -> context.getString(UiR.string.condition_operator_and)
+            OR -> context.getString(UiR.string.condition_operator_or)
             else -> ""
         }
 
@@ -159,11 +160,11 @@ class DebugConditionContentViewModel @Inject constructor(
 
     private fun ComparisonOperation.getComparisonOperationDisplayName(context: Context): String =
         when (this) {
-            GREATER -> context.getString(R.string.comparison_operator_greater)
-            GREATER_OR_EQUALS -> context.getString(R.string.comparison_operator_greater_or_equals)
-            EQUALS -> context.getString(R.string.comparison_operator_equals)
-            LOWER_OR_EQUALS -> context.getString(R.string.comparison_operator_lower_or_equals)
-            LOWER -> context.getString(R.string.comparison_operator_lower)
+            GREATER -> context.getString(UiR.string.comparison_operator_greater)
+            GREATER_OR_EQUALS -> context.getString(UiR.string.comparison_operator_greater_or_equals)
+            EQUALS -> context.getString(UiR.string.comparison_operator_equals)
+            LOWER_OR_EQUALS -> context.getString(UiR.string.comparison_operator_lower_or_equals)
+            LOWER -> context.getString(UiR.string.comparison_operator_lower)
         }
 
     private fun Double.toDisplayConfidence(): Double =

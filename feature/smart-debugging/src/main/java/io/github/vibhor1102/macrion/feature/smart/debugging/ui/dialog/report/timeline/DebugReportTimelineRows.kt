@@ -45,6 +45,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.tim
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.shouldFilter
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelinePhaseDurationValue
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelineTimestamp
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun DebugReportActivity.toTimelineUiState(
     context: Context,
@@ -175,17 +176,17 @@ private fun List<DebugReportConditionResult>.getConditionFulfilledText(
 @DrawableRes
 private fun Action.getDebugIconRes(): Int =
     when (this) {
-        is Click -> R.drawable.ic_click
-        is Swipe -> R.drawable.ic_swipe
-        is Pause -> R.drawable.ic_wait
-        is Intent -> R.drawable.ic_intent
-        is ToggleEvent -> R.drawable.ic_toggle_event
-        is ChangeCounter -> R.drawable.ic_change_counter
-        is ExternalAction -> R.drawable.ic_external_action
-        is Notification -> R.drawable.ic_action_notification
-        is PlaySound -> R.drawable.ic_action_play_sound
-        is CaptureScreenshot -> R.drawable.ic_action_screenshot
-        is SetText -> R.drawable.ic_action_set_text
-        is SystemAction -> R.drawable.ic_action_system
+        is Click -> UiR.drawable.ic_click
+        is Swipe -> UiR.drawable.ic_swipe
+        is Pause -> UiR.drawable.ic_wait
+        is Intent -> UiR.drawable.ic_intent
+        is ToggleEvent -> UiR.drawable.ic_toggle_event
+        is ChangeCounter -> UiR.drawable.ic_change_counter
+        is ExternalAction -> UiR.drawable.ic_external_action
+        is Notification -> UiR.drawable.ic_action_notification
+        is PlaySound -> UiR.drawable.ic_action_play_sound
+        is CaptureScreenshot -> UiR.drawable.ic_action_screenshot
+        is SetText -> UiR.drawable.ic_action_set_text
+        is SystemAction -> UiR.drawable.ic_action_system
         is SplitAction -> io.github.vibhor1102.macrion.core.ui.R.drawable.ic_simultaneous_touch
     }

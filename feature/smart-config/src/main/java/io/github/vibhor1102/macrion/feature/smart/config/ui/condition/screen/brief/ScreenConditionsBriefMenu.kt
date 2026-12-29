@@ -64,11 +64,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ScreenConditionsBriefMenu(
     initialFocusedIndex: Int,
 ) : ItemBriefMenu(
-    theme = R.style.AppTheme,
+    theme = UiR.style.AppTheme,
     noItemText = R.string.brief_empty_image_conditions,
     initialItemIndex = initialFocusedIndex,
 ) {

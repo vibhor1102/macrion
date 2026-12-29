@@ -64,6 +64,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditionConfigCompleteListener
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class TimerReachedConditionDialog(private val listener: OnConditionConfigCompleteListener) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -106,7 +107,7 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         MacrionTextField(name, { name = it; viewModel.setName(it) }, context.getString(R.string.generic_name),
-                            isError = nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                            isError = nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             OutlinedTextField(
                                 duration.text,
@@ -140,10 +141,10 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_timer_reached), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -153,7 +154,7 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -167,7 +168,7 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
         ExposedDropdownMenuBox(expanded, { expanded = it }, modifier) {
             OutlinedTextField(stringResource(selected.title), {},
                 Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(), readOnly = true,
-                label = { Text(context.getString(R.string.dropdown_label_time_unit)) },
+                label = { Text(context.getString(UiR.string.dropdown_label_time_unit)) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, singleLine = true)
             ExposedDropdownMenu(expanded, { expanded = false }) {
                 timeUnitDropdownItems.forEach { item -> DropdownMenuItem({ Text(stringResource(item.title)) }, {

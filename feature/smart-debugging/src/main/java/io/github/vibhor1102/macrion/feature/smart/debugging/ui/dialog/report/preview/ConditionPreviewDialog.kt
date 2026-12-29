@@ -62,6 +62,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal data class ConditionPreviewData(
     val condition: Condition,
@@ -138,7 +139,7 @@ internal fun ConditionPreviewDialog(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_cancel),
+                            painter = painterResource(UiR.drawable.ic_cancel),
                             contentDescription = stringResource(R.string.content_desc_close_condition_preview),
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,7 +186,7 @@ private fun ImageConditionPreview(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_cancel),
+                    painter = painterResource(UiR.drawable.ic_cancel),
                     contentDescription = null,
                     modifier = Modifier.size(56.dp),
                     tint = MaterialTheme.colorScheme.error,
@@ -241,7 +242,7 @@ private fun TextConditionPreview(condition: ScreenCondition.Text) {
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_text_condition),
+            painter = painterResource(UiR.drawable.ic_text_condition),
             contentDescription = null,
             modifier = Modifier.size(40.dp),
             tint = MaterialTheme.colorScheme.primary,
@@ -281,7 +282,7 @@ private fun NumberConditionPreview(condition: ScreenCondition.Number) {
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_number_condition),
+            painter = painterResource(UiR.drawable.ic_number_condition),
             contentDescription = null,
             modifier = Modifier.size(40.dp),
             tint = MaterialTheme.colorScheme.primary,
@@ -370,7 +371,7 @@ private fun TriggerConditionPreviewShell(
 @Composable
 private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastReceived) {
     TriggerConditionPreviewShell(
-        iconRes = R.drawable.ic_broadcast_received,
+        iconRes = UiR.drawable.ic_broadcast_received,
         name = condition.name,
         chipLabel = stringResource(R.string.title_trigger_type_broadcast),
         footerContent = {
@@ -411,7 +412,7 @@ private fun CounterConditionPreview(condition: TriggerCondition.OnCounterCountRe
     val symbol = condition.comparisonOperation.toSymbol()
     val operand = condition.counterValue.toNaturalDisplayString()
     TriggerConditionPreviewShell(
-        iconRes = R.drawable.ic_counter_reached,
+        iconRes = UiR.drawable.ic_counter_reached,
         name = condition.name,
         chipLabel = stringResource(R.string.title_trigger_type_counter),
         primaryContent = {
@@ -431,7 +432,7 @@ private fun CounterConditionPreview(condition: TriggerCondition.OnCounterCountRe
 private fun TimerConditionPreview(condition: TriggerCondition.OnTimerReached) {
     val durationText = formatDuration(condition.durationMs).ifEmpty { "${condition.durationMs} ms" }
     TriggerConditionPreviewShell(
-        iconRes = R.drawable.ic_timer_reached,
+        iconRes = UiR.drawable.ic_timer_reached,
         name = condition.name,
         chipLabel = stringResource(
             if (condition.restartWhenReached) R.string.label_trigger_timer_repeating

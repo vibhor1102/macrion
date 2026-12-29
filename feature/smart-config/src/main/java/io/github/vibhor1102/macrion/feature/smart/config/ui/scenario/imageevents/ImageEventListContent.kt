@@ -426,7 +426,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                     actionsCount = item.actionsCountText,
                     enabledTextRes = item.enabledOnStartTextRes,
                     enabledIconRes = item.enabledOnStartIconRes,
-                    conditionIconRes = R.drawable.ic_condition,
+                    conditionIconRes = UiR.drawable.ic_condition,
                     actionsInError = item.haveError,
                     showReorderHandle = true,
                     onClick = onEventClick,

@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 data class UiTriggerCondition(
@@ -64,11 +65,11 @@ private fun TriggerCondition.getTriggerConditionDescription(context: Context): S
 
 private fun TriggerCondition.OnCounterCountReached.getComparisonOperationDisplayName(context: Context): String =
     when (comparisonOperation) {
-        GREATER -> context.getString(R.string.comparison_operator_greater)
-        GREATER_OR_EQUALS -> context.getString(R.string.comparison_operator_greater_or_equals)
-        EQUALS -> context.getString(R.string.comparison_operator_equals)
-        LOWER_OR_EQUALS -> context.getString(R.string.comparison_operator_lower_or_equals)
-        LOWER -> context.getString(R.string.comparison_operator_lower)
+        GREATER -> context.getString(UiR.string.comparison_operator_greater)
+        GREATER_OR_EQUALS -> context.getString(UiR.string.comparison_operator_greater_or_equals)
+        EQUALS -> context.getString(UiR.string.comparison_operator_equals)
+        LOWER_OR_EQUALS -> context.getString(UiR.string.comparison_operator_lower_or_equals)
+        LOWER -> context.getString(UiR.string.comparison_operator_lower)
     }
 
 private fun TriggerCondition.OnBroadcastReceived.toBroadcastActionDisplayName(): String {

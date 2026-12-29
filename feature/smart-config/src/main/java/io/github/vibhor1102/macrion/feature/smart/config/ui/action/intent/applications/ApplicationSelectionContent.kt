@@ -34,6 +34,7 @@ import androidx.core.graphics.drawable.toBitmap
 import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidApplicationInfo
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun ApplicationSelectionContent(
@@ -54,7 +55,7 @@ internal fun ApplicationSelectionContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss) {
-                    Icon(painterResource(R.drawable.ic_cancel), contentDescription = null)
+                    Icon(painterResource(UiR.drawable.ic_cancel), contentDescription = null)
                 }
                 Text(
                     text = title,

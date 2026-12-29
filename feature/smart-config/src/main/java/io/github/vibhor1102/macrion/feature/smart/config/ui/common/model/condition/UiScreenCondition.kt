@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
 import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 data class UiScreenCondition(
@@ -55,7 +56,7 @@ fun ScreenCondition.toUiScreenCondition(context: Context, shortThreshold: Boolea
 
 @DrawableRes
 private fun ScreenCondition.getShouldBeDetectedIconRes(): Int =
-    if (shouldBeDetected) R.drawable.ic_confirm else R.drawable.ic_cancel
+    if (shouldBeDetected) UiR.drawable.ic_confirm else UiR.drawable.ic_cancel
 
 @StringRes
 private fun ScreenCondition.getShouldBeDetectedTextRes(): Int =
@@ -76,15 +77,15 @@ private fun ScreenCondition.getThresholdText(context: Context): String =
 @DrawableRes
 private fun ScreenCondition.getDetectionTypeIconRes(): Int? =
     when (this) {
-        is ScreenCondition.Color -> R.drawable.ic_detect_in_area
+        is ScreenCondition.Color -> UiR.drawable.ic_detect_in_area
 
         is ScreenCondition.Image -> when (detectionType) {
-            EXACT -> R.drawable.ic_detect_exact
-            WHOLE_SCREEN -> R.drawable.ic_detect_whole_screen
-            IN_AREA -> R.drawable.ic_detect_in_area
+            EXACT -> UiR.drawable.ic_detect_exact
+            WHOLE_SCREEN -> UiR.drawable.ic_detect_whole_screen
+            IN_AREA -> UiR.drawable.ic_detect_in_area
             else -> null
         }
 
-        is ScreenCondition.Text -> R.drawable.ic_text_condition
-        is ScreenCondition.Number -> R.drawable.ic_number_condition
+        is ScreenCondition.Text -> UiR.drawable.ic_text_condition
+        is ScreenCondition.Number -> UiR.drawable.ic_number_condition
     }

@@ -51,6 +51,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategoryUiItems
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategoryUiState
 import kotlinx.coroutines.flow.StateFlow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun TutorialListScreen(
@@ -151,7 +152,7 @@ private fun TutorialItemCard(item: TutorialCategoryUiItems.Item, onClick: () -> 
                 )
             }
             Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
+                painter = painterResource(UiR.drawable.ic_chevron_right),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
