@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.database.entity.EventToggleType
 import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.database.entity.IntentExtraEntity
 import io.github.vibhor1102.macrion.core.database.entity.IntentExtraType
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioFolderEntity
 import io.github.vibhor1102.macrion.core.domain.data.ScenarioDataSource
@@ -214,101 +215,154 @@ class CompiledScenarioBenchmarkTest {
     fun sameDistinctActionEditsThroughRoomSaveTargetedRoomUpdateAndCsgJournal() = runTest {
         val profile = ScenarioProfile("Large", eventCount = 120, condsPerEvent = 3, actionsPerEvent = 4, uniqueAssets = 24, counterCount = 20)
         val original = buildSyntheticScenario(1L, profile)
-        val snapshot = ClickDatabaseBridge.compileFromCompleteScenario(original)
-        val targetEventId = original.events.first().event.id
+        val usage = ScenarioStatsEntity(0, 1, 1700000000000L, 17)
         val target = original.events.first().actions.first().action
         val root = temporary.newFolder()
-        fun openRoomDatabase(name: String): ClickDatabase = Room.databaseBuilder(context(), ClickDatabase::class.java, File(root, name).absolutePath)
+        fun openRoom(name: String) = Room.databaseBuilder(context(), ClickDatabase::class.java, File(root, name).absolutePath)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .allowMainThreadQueries()
             .build()
+        fun openStore() = CompiledScenarioStore(context(), File(root, "csg.db").absolutePath, compactionDeltaThreshold = 12)
+        val seed = openRoom("whole.db").useRoom { room ->
+            configureFullSync(room)
+            ClickDatabaseBridge.insertIntoRoom(room, original, usage, assignNewScenarioId = false)
+            val source = ScenarioDataSource(room)
+            val (scenario, events, counters) = source.getCompleteScenario(1)!!.toDomain()
+            assertTrue(source.updateScenario(scenario, events, counters) {})
+            source.getCompleteScenario(1)!!.canonicalRoomOrder()
+        }
+        openRoom("targeted.db").useRoom { room ->
+            configureFullSync(room)
+            ClickDatabaseBridge.insertIntoRoom(room, seed, usage, assignNewScenarioId = false)
+            installRevisionTriggers(room)
+        }
+        openStore().use { it.putSnapshot(ClickDatabaseBridge.compileFromCompleteScenario(seed, usage)) }
 
-        openRoomDatabase("whole.db").useRoom { wholeRoom ->
-            openRoomDatabase("targeted.db").useRoom { targetedRoom ->
-                CompiledScenarioStore(context(), File(root, "csg.db").absolutePath, compactionDeltaThreshold = 12).use { csg ->
-                    configureFullSync(wholeRoom)
-                    configureFullSync(targetedRoom)
-                    assertEquals(2, csg.writerSynchronousModeForTest())
-                    ClickDatabaseBridge.exportToClickDatabase(wholeRoom, snapshot)
-                    val wholePath = ScenarioDataSource(wholeRoom)
-                    // Normalize the synthetic seed once through the real editor writer before
-                    // seeding the other paths. The timed changes must affect only the target name.
-                    val (initialScenario, initialEvents, initialCounters) = wholePath.getCompleteScenario(1L)!!.toDomain()
-                    assertTrue(wholePath.updateScenario(initialScenario, initialEvents, initialCounters) {})
-                    val persistedSeed = wholePath.getCompleteScenario(1L)!!
-                    ClickDatabaseBridge.insertIntoRoom(targetedRoom, persistedSeed, assignNewScenarioId = false)
-                    csg.putSnapshot(ClickDatabaseBridge.compileFromCompleteScenario(persistedSeed))
-                    val (scenario, events, counters) = wholePath.getCompleteScenario(1L)!!.toDomain()
-                    val editor = EditorGraphSession(1, csg, csg.openLazy(1)!!) {}
-                    val names = List(40) { "Tap revision " + it }
-                    val whole = ArrayList<Long>()
-                    val targeted = ArrayList<Long>()
-                    val compiled = ArrayList<Long>()
-                    var previousName = target.name
+        fun expected(name: String) = seed.copy(events = seed.events.map { event ->
+            if (event.event.id != target.eventId) event else event.copy(actions = event.actions.map {
+                if (it.action.id != target.id) it else it.copy(action = it.action.copy(name = name))
+            })
+        })
+        suspend fun verifyRoom(room: ClickDatabase, desired: CompleteScenario) {
+            val state = room.withTransaction { room.readRoomScenario(1)!! }
+            assertEquals(desired, state.complete.canonicalRoomOrder())
+            assertEquals(usage, state.stats!!.copy(id = 0))
+        }
+        fun verifyStore(store: CompiledScenarioStore, desired: CompleteScenario) {
+            val snapshot = store.loadSnapshot(1)!!
+            assertEquals(desired, ClickDatabaseBridge.materializeCompleteScenario(snapshot).canonicalRoomOrder())
+            assertEquals(usage, snapshot.roomUsage())
+        }
 
-                    suspend fun saveWhole(name: String) {
-                        val edited = events.map { event ->
-                            if (event.id.databaseId != targetEventId) event else {
-                                val actions = event.actions.map { action ->
-                                    if (action.id.databaseId == target.id) (action as Click).copy(name = name) else action
-                                }
-                                event.copyEvent(actions)
+        val (scenario, events, counters) = seed.toDomain()
+        suspend fun whole(room: ClickDatabase, name: String) {
+            val edited = events.map { event ->
+                if (event.id.databaseId != target.eventId) event else event.copyEvent(event.actions.map { action ->
+                    if (action.id.databaseId == target.id) (action as Click).copy(name = name) else action
+                })
+            }
+            assertTrue(ScenarioDataSource(room).updateScenario(scenario, edited, counters) {})
+        }
+        suspend fun targeted(room: ClickDatabase, name: String, revision: Long) = room.withTransaction {
+            room.openHelper.writableDatabase.compileStatement(
+                "UPDATE action_table SET name=? WHERE id=? AND eventId=? AND (SELECT revision FROM edit_head)=?",
+            ).use {
+                it.bindString(1, name)
+                it.bindLong(2, target.id)
+                it.bindLong(3, target.eventId)
+                it.bindLong(4, revision)
+                it.executeUpdateDelete()
+            }
+        }
+        var revision = openStore().use { it.openLazy(1)!!.revision }
+        fun editor(store: CompiledScenarioStore) = EditorGraphSession(1, store, store.openLazy(1)!!) {}
+        fun compiled(session: EditorGraphSession, name: String): Boolean {
+            assertEquals(revision, session.revision)
+            session.stage(ScenarioDelta.UpdateActionName(target.id, name))
+            val result = checkNotNull(session.commit())
+            assertTrue(result.changed)
+            revision = result.revision
+            return result.compacted
+        }
+
+        // Warm sessions retain their original draft and expected revisions. Reopen measurements
+        // retain the exact same draft but recreate each database and writer for every save.
+        var ordinal = 0
+        for (reopen in listOf(false, true)) {
+            val samples = List(3) { mutableListOf<Long>() }
+            var compactions = 0
+            val count = if (reopen) 12 else 36
+            val warmup = if (reopen) 0 else 4
+            val wholeDb = if (reopen) null else openRoom("whole.db").also { configureFullSync(it) }
+            val targetDb = if (reopen) null else openRoom("targeted.db").also { configureFullSync(it) }
+            val store = if (reopen) null else openStore().also { assertEquals(2, it.writerSynchronousModeForTest()) }
+            val session = store?.let(::editor)
+            try {
+                repeat(count + warmup) { index ->
+                    val name = "Tap revision $ordinal"
+                    val desired = expected(name)
+                    val expectedRevision = ordinal.toLong()
+                    for (step in 0..2) {
+                        val path = (step + index) % 3
+                        var compacted = false
+                        val ns = measureNanoTime {
+                            when (path) {
+                                0 -> if (wholeDb != null) whole(wholeDb, name)
+                                    else openRoom("whole.db").useRoom { configureFullSync(it); whole(it, name) }
+                                1 -> if (targetDb != null) assertEquals(1, targeted(targetDb, name, expectedRevision))
+                                    else openRoom("targeted.db").useRoom {
+                                        configureFullSync(it)
+                                        assertEquals(1, targeted(it, name, expectedRevision))
+                                    }
+                                2 -> compacted = if (session != null) compiled(session, name)
+                                    else openStore().use {
+                                        assertEquals(2, it.writerSynchronousModeForTest())
+                                        compiled(editor(it), name)
+                                    }
                             }
                         }
-                        assertTrue(wholePath.updateScenario(scenario, edited, counters) {})
-                    }
-
-                    suspend fun saveTargeted(name: String) = targetedRoom.withTransaction {
-                        targetedRoom.openHelper.writableDatabase.compileStatement(
-                            "UPDATE action_table SET name = ? WHERE id = ? AND eventId = ? AND name = ?",
-                        ).use { statement ->
-                            statement.bindString(1, name)
-                            statement.bindLong(2, target.id)
-                            statement.bindLong(3, targetEventId)
-                            statement.bindString(4, previousName)
-                            assertEquals(1, statement.executeUpdateDelete())
+                        if (index >= warmup) {
+                            samples[path].add(ns)
+                            if (compacted) compactions++
                         }
                     }
-
-                    fun saveCompiled(name: String) {
-                        editor.stage(ScenarioDelta.UpdateActionName(target.id, name))
-                        checkNotNull(editor.commit())
-                    }
-
-                    for ((index, name) in names.withIndex()) {
-                        // Rotate order so no backend always benefits from running first or last.
-                        val tasks: List<Pair<MutableList<Long>, suspend () -> Unit>> = listOf(
-                            whole to { saveWhole(name) },
-                            targeted to { saveTargeted(name) },
-                            compiled to { saveCompiled(name) },
-                        )
-                        for (step in tasks.indices) {
-                            val (samples, save) = tasks[(step + index) % tasks.size]
-                            val ns = measureNanoTime { save() }
-                            if (index >= 4) samples.add(ns)
-                        }
-                        previousName = name
-                    }
-
-                    val wholeResult = wholeRoom.withTransaction { wholeRoom.readRoomScenario(1L)!! }
-                    val targetedResult = targetedRoom.withTransaction { targetedRoom.readRoomScenario(1L)!! }
-                    val csgResult = RoomScenarioState(ClickDatabaseBridge.materializeCompleteScenario(csg.loadSnapshot(1L)!!), null)
-                    assertEquals(wholeResult.fingerprint(), targetedResult.fingerprint())
-                    assertEquals(wholeResult.fingerprint(), csgResult.fingerprint())
-                    assertEquals(names.last(), wholeResult.complete.events.first().actions.first().action.name)
-                    assertEquals(names.last(), editor.event(0).actions.first().action.name)
-                    assertEquals(40L, editor.revision.number)
-                    assertEquals(3L, csg.metrics().compactions)
-
-                    val fullMs = whole.sum() / 1e6
-                    val targetedMs = targeted.sum() / 1e6
-                    val csgMs = compiled.sum() / 1e6
-                    println(
-                        "36 matched saves after warm-up, 120 events, WAL/FULL, 3 CSG compactions: " +
-                            "Room editor %.2f ms, Room targeted %.2f ms, CSG %.2f ms, CSG vs editor %.2fx, CSG vs targeted %.2fx"
-                                .format(Locale.ROOT, fullMs, targetedMs, csgMs, fullMs / csgMs, targetedMs / csgMs),
-                    )
+                    // Deliberately outside timing. Verify all entities, child identities and nonzero usage on every save.
+                    if (wholeDb != null) verifyRoom(wholeDb, desired) else openRoom("whole.db").useRoom { verifyRoom(it, desired) }
+                    if (targetDb != null) verifyRoom(targetDb, desired) else openRoom("targeted.db").useRoom { verifyRoom(it, desired) }
+                    if (store != null) verifyStore(store, desired) else openStore().use { verifyStore(it, desired) }
+                    ordinal++
+                    assertEquals(ordinal.toLong(), revision.number)
                 }
+            } finally {
+                wholeDb?.close()
+                targetDb?.close()
+                store?.close()
+            }
+            assertEquals(count / 12, compactions)
+            val label = if (reopen) "reopen" else "warm"
+            println("$label $count saves, 120 events, WAL/FULL, $compactions measured compactions. " +
+                listOf("Room editor", "Room revision", "CSG").zip(samples).joinToString { (path, times) ->
+                    "%s %.2f ms (median %.2f, p95 %.2f)".format(Locale.ROOT, path, times.sum() / 1e6,
+                        times.sorted()[times.size / 2] / 1e6, times.sorted()[(times.size * 95 - 1) / 100] / 1e6)
+                })
+        }
+        openRoom("targeted.db").useRoom { room ->
+            room.scenarioDao().incrementScenarioStats(1, usage.lastStartTimestampMs + 1)
+            assertEquals(0, targeted(room, "Stale", ordinal.toLong()))
+        }
+    }
+
+    // Benchmark-only single-scenario database. Any writer, including a legacy DAO or FK cascade,
+    // advances the revision. A product implementation needs per-scenario ownership and migration.
+    private suspend fun installRevisionTriggers(room: ClickDatabase) = room.withTransaction {
+        val db = room.openHelper.writableDatabase
+        db.execSQL("CREATE TABLE edit_head (revision INTEGER NOT NULL)")
+        db.execSQL("INSERT INTO edit_head VALUES (0)")
+        for (table in listOf("scenario", "scenario_usage", "event", "condition", "action",
+            "intent_extra", "event_toggle", "split_action_item", "counters")) {
+            for (operation in listOf("INSERT", "UPDATE", "DELETE")) {
+                db.execSQL("CREATE TRIGGER edit_${table}_$operation AFTER $operation ON ${table}_table " +
+                    "BEGIN UPDATE edit_head SET revision = revision + 1; END")
             }
         }
     }

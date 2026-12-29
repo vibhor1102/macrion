@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.core.domain.graph
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 
 /** Identifies one scenario incarnation and one logical revision within it. */
+@ConsistentCopyVisibility
 data class ScenarioRevision internal constructor(internal val incarnation: String, val number: Long)
 
 class CsgEditConflictException(message: String) : IllegalStateException(message)
@@ -22,6 +23,15 @@ internal data class JournalBatch(
         expectedSeq: Long,
         current: CompiledScenarioSnapshot,
     ): CompiledScenarioSnapshot {
+        val edits = decode(scenarioId, incarnation, expectedBaseVersion, expectedSeq)
+        return try {
+            edits.fold(current, ::applyJournalDelta)
+        } catch (e: IllegalArgumentException) {
+            throw CsgCorruptException("Invalid edit in CSG journal batch $seq", e)
+        }
+    }
+
+    fun decode(scenarioId: Long, incarnation: String, expectedBaseVersion: Long, expectedSeq: Long): List<ScenarioDelta> {
         if (seq != expectedSeq || baseVersion != expectedBaseVersion || crc32 != computeCrc32(payload)) {
             throw CsgCorruptException("Invalid CSG journal batch at sequence $expectedSeq")
         }
@@ -37,16 +47,9 @@ internal data class JournalBatch(
         }
         val count = reader.readVarInt()
         if (count !in 1..reader.remaining) throw CsgCorruptException("Invalid CSG batch size at $seq")
-        var next = current
-        repeat(count) {
-            try {
-                next = applyJournalDelta(next, ScenarioDelta.decode(reader.readRawByteArray()))
-            } catch (e: IllegalArgumentException) {
-                throw CsgCorruptException("Invalid edit in CSG journal batch $seq: ${e.message}")
-            }
-        }
+        val edits = List(count) { ScenarioDelta.decode(reader.readRawByteArray()) }
         if (reader.remaining != 0) throw CsgCorruptException("Trailing data in CSG journal batch $seq")
-        return next
+        return edits
     }
 
     companion object {
@@ -57,7 +60,7 @@ internal data class JournalBatch(
             incarnation: String,
             baseVersion: Long,
             seq: Long,
-            deltas: List<ScenarioDelta>,
+            frames: List<ByteArray>,
         ): JournalBatch {
             val writer = CsgWriter(64)
             writer.writeIntLE(MAGIC)
@@ -65,8 +68,8 @@ internal data class JournalBatch(
             writer.writeUtf8(incarnation)
             writer.writeVarLong(baseVersion)
             writer.writeVarLong(seq)
-            writer.writeVarInt(deltas.size)
-            for (delta in deltas) writer.writeRawByteArray(delta.encode())
+            writer.writeVarInt(frames.size)
+            for (frame in frames) writer.writeRawByteArray(frame)
             require(writer.size <= 512 * 1024) { "CSG journal batches are limited to 512 KiB" }
             val payload = writer.toByteArray()
             return JournalBatch(seq, baseVersion, computeCrc32(payload), payload)
@@ -83,7 +86,7 @@ internal fun applyJournalDelta(snapshot: CompiledScenarioSnapshot, delta: Scenar
     }
     if (delta is ScenarioDelta.UpdateConditionThreshold) {
         val index = snapshot.conditions.findByDbId(delta.conditionDbId)
-        require(index != NO_INDEX && snapshot.conditions.type(index) in SCREEN_CONDITION_TYPES) {
+        require(delta.newThreshold in 0..100 && index != NO_INDEX && snapshot.conditions.type(index) in SCREEN_CONDITION_TYPES) {
             "Threshold edit targets a missing or non-screen condition"
         }
     }

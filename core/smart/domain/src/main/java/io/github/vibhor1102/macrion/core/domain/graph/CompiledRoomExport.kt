@@ -8,6 +8,9 @@ import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
+import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.domain.model.OR
+import io.github.vibhor1102.macrion.core.domain.model.event.toDomain
 import java.security.MessageDigest
 
 internal data class RoomScenarioState(val complete: CompleteScenario, val stats: ScenarioStatsEntity?) {
@@ -42,17 +45,17 @@ internal suspend fun ClickDatabase.updateFromCompiledScenario(
     val id = snapshot.scenarioId
     val old = readRoomScenario(id) ?: throw CsgEditConflictException("Room scenario $id was removed")
     val oldFingerprint = old.fingerprint()
+    if (images.anchor(oldFingerprint, old.complete, isolated = false) != expectedAnchor) {
+        throw CsgEditConflictException("Room scenario $id changed since import or its last export")
+    }
     val desired = images.forExistingRoomScenario(ClickDatabaseBridge.materializeCompleteScenario(snapshot), old.complete)
-    desired.requireLocalChildIds()
+    desired.requireValidAutomation()
     val stats = (old.stats ?: ScenarioStatsEntity(0L, id, 0L, 0L)).copy(
         lastStartTimestampMs = snapshot.lastStartTimestampMs,
         startCount = snapshot.startCount,
     )
     val nextFingerprint = RoomScenarioState(desired, stats).fingerprint()
-    if (oldFingerprint == nextFingerprint) return@withTransaction nextFingerprint
-    if (oldFingerprint != expectedAnchor) {
-        throw CsgEditConflictException("Room scenario $id changed since import or its last export")
-    }
+    if (oldFingerprint == nextFingerprint) return@withTransaction expectedAnchor
 
     val events = changedRows(old.complete.events.map { it.event }, desired.events.map { it.event }) { it.scenarioId }
     val conditions = changedRows(old.complete.conditions(), desired.conditions()) { it.eventId }
@@ -95,7 +98,7 @@ internal suspend fun ClickDatabase.updateFromCompiledScenario(
     else if (old.stats == null && (stats.startCount != 0L || stats.lastStartTimestampMs != 0L)) scenarios.addScenarioStats(stats)
 
     check(readRoomScenario(id)?.fingerprint() == nextFingerprint) { "Room export did not persist the requested graph and usage" }
-    nextFingerprint
+    images.anchor(nextFingerprint, desired, isolated = false)
 }
 
 private data class ChangedRows<T>(val updated: List<T>, val removed: List<T>)
@@ -180,7 +183,7 @@ private fun List<Long>.uniqueIds(kind: String): Set<Long> = toSet().also {
 private fun CompleteScenario.conditions() = events.flatMap(CompleteEventEntity::conditions)
 private fun CompleteScenario.actions() = events.flatMap(CompleteEventEntity::actions)
 
-private fun CompleteScenario.canonicalRoomOrder() = copy(
+internal fun CompleteScenario.canonicalRoomOrder() = copy(
     events = events.sortedBy { it.event.id }.map { event ->
         event.copy(
             actions = event.actions.sortedBy { it.action.id }.map { action ->
@@ -195,3 +198,38 @@ private fun CompleteScenario.canonicalRoomOrder() = copy(
     },
     counters = counters.sortedBy { it.name },
 )
+
+/** Validate the final state, allowing a batch to remove both a target and its dependents. */
+internal fun CompleteScenario.requireValidAutomation() {
+    requireLocalChildIds()
+    require(scenario.name.isNotBlank() && scenario.computeRate.isFinite() && scenario.detectionQuality > 0)
+    require(counters.all { it.name.isNotBlank() && it.startingValue.isFinite() })
+    for (row in events) {
+        require(row.event.conditionOperator == AND || row.event.conditionOperator == OR)
+        require((row.event.detectionCooldownMs ?: 0) >= 0)
+        val event = row.toDomain()
+        require(event.conditions.size == row.conditions.size && event.isComplete()) {
+            "Invalid automation at event ${row.event.id}. Fix dependent actions in the same save."
+        }
+    }
+}
+
+/** A rename cannot affect dependencies. Keep this common path independent of event count. */
+internal fun CompiledScenarioSnapshot.validateChange(next: CompiledScenarioSnapshot, edits: List<ScenarioDelta>): Boolean {
+    when (val edit = edits.singleOrNull()) {
+        is ScenarioDelta.UpdateActionName -> {
+            require(edit.newName.isNotBlank())
+            return strings.get(actions.nameIds[actions.findByDbId(edit.actionDbId)]) != edit.newName
+        }
+        is ScenarioDelta.UpdateConditionName -> {
+            require(edit.newName.isNotBlank())
+            return strings.get(conditions.nameIds[conditions.findByDbId(edit.conditionDbId)]) != edit.newName
+        }
+        is ScenarioDelta.RecordUsage -> return true
+        else -> Unit
+    }
+    val complete = ClickDatabaseBridge.materializeCompleteScenario(next)
+    complete.requireValidAutomation()
+    return startCount != next.startCount || lastStartTimestampMs != next.lastStartTimestampMs ||
+        complete.canonicalRoomOrder() != ClickDatabaseBridge.materializeCompleteScenario(this).canonicalRoomOrder()
+}

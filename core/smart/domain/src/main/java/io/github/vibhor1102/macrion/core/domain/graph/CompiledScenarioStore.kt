@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.core.domain.graph
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
@@ -45,6 +46,7 @@ data class DeltaCommitResult(
     val deltaBytes: Int,
     val compacted: Boolean,
     val revision: ScenarioRevision,
+    val changed: Boolean = true,
 )
 
 data class RecoveryReport(
@@ -68,9 +70,10 @@ class CompiledScenarioStore(
         require(it == "FULL" || it == "NORMAL") { "Expected FULL or NORMAL synchronization" }
     }
 
-    private val helper = object : SQLiteOpenHelper(context, databaseName, null, STORE_SCHEMA_VERSION, {
+    private val preserveCorruptDatabase = DatabaseErrorHandler {
         throw CsgCorruptException("SQLite reported corruption in the CSG store $databaseName")
-    }) {
+    }
+    private val helper = object : SQLiteOpenHelper(context, databaseName, null, STORE_SCHEMA_VERSION, preserveCorruptDatabase) {
         override fun onConfigure(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P && databaseName != null) {
@@ -82,10 +85,11 @@ class CompiledScenarioStore(
         override fun onCreate(db: SQLiteDatabase) = createSchema(db)
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion != 1 || newVersion != STORE_SCHEMA_VERSION) {
-                throw CsgUnsupportedVersionException("Unsupported CSG migration from $oldVersion to $newVersion")
+            when (oldVersion) {
+                1 -> migrateV1(db)
+                2 -> migrateV2(db)
+                else -> throw CsgUnsupportedVersionException("Unsupported CSG migration from $oldVersion to $newVersion")
             }
-            migrateV1(db)
         }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -93,7 +97,10 @@ class CompiledScenarioStore(
         }
     }.apply {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && databaseName != null) {
-            setOpenParams(SQLiteDatabase.OpenParams.Builder().setSynchronousMode(syncMode).build())
+            // setOpenParams replaces the constructor's builder, including its error handler.
+            setOpenParams(SQLiteDatabase.OpenParams.Builder()
+                .setErrorHandler(preserveCorruptDatabase)
+                .setSynchronousMode(syncMode).build())
             setWriteAheadLoggingEnabled(true)
         }
     }
@@ -113,7 +120,10 @@ class CompiledScenarioStore(
                 graph_version INTEGER NOT NULL,
                 head_seq INTEGER NOT NULL,
                 journal_bytes INTEGER NOT NULL,
-                room_anchor TEXT
+                room_anchor TEXT,
+                export_token TEXT,
+                base_crc INTEGER NOT NULL,
+                head_crc INTEGER NOT NULL
             )
             """.trimIndent(),
         )
@@ -141,6 +151,7 @@ class CompiledScenarioStore(
         )
         db.execSQL("CREATE TABLE csg_asset_ref (path TEXT PRIMARY KEY, ref_count INTEGER NOT NULL)")
         createScenarioAssets(db)
+        createImageRegistry(db)
     }
 
     init {
@@ -154,23 +165,13 @@ class CompiledScenarioStore(
     private val compactionCounter = AtomicLong()
     private val deltaCounter = AtomicLong()
 
-    // Only writer operations use this private graph. Objects returned by read APIs come from disk.
-    @Volatile private var appendCache: CachedGraph? = null
     @Volatile internal var afterBaseReadForTest: (() -> Unit)? = null
     @Volatile internal var beforeAppendCommitForTest: (() -> Unit)? = null
-
-    private data class CachedGraph(
-        val scenarioId: Long,
-        val revision: ScenarioRevision,
-        val baseVersion: Long,
-        val headSeq: Long,
-        val snapshot: CompiledScenarioSnapshot,
-    )
 
     private data class CommittedEdit(
         val result: DeltaCommitResult,
         val summary: ScenarioSummaryHeader,
-        val graph: CachedGraph,
+        val graph: CompiledScenarioSnapshot,
     )
 
     private data class Head(
@@ -182,9 +183,52 @@ class CompiledScenarioStore(
         val journalBytes: Long,
         val summaryBlob: ByteArray,
         val roomAnchor: String?,
-    )
+        val exportToken: String?,
+        val baseCrc: Int,
+        val name: String,
+    ) {
+        // Derived summaries have their own checksum and can be rebuilt independently.
+        fun checksum(id: Long): Int = CsgWriter(128).run {
+            writeLongLE(id)
+            writeLongLE(baseVersion)
+            writeIntLE(baseBytes)
+            writeUtf8(revision.incarnation)
+            writeLongLE(revision.number)
+            writeLongLE(graphVersion)
+            writeLongLE(seq)
+            writeLongLE(journalBytes)
+            writeNullableUtf8(roomAnchor)
+            writeNullableUtf8(exportToken)
+            writeIntLE(baseCrc)
+            writeUtf8(name)
+            crc32(0)
+        }
+
+        fun values(id: Long, now: Long) = ContentValues().apply {
+            put("version", baseVersion)
+            put("snapshot_bytes", baseBytes)
+            put("incarnation", revision.incarnation)
+            put("head_revision", revision.number)
+            put("graph_version", graphVersion)
+            put("head_seq", seq)
+            put("journal_bytes", journalBytes)
+            put("summary_blob", summaryBlob)
+            put("room_anchor", roomAnchor)
+            put("export_token", exportToken)
+            put("base_crc", baseCrc)
+            put("name", name)
+            put("head_crc", checksum(id))
+            put("updated_at_ms", now)
+        }
+
+        fun requireIdle(): Head {
+            if (exportToken != null) throw CsgEditConflictException("Export pending. Resolve it before editing.")
+            return this
+        }
+    }
 
     internal data class ExportGraph(
+        val token: String,
         val revision: ScenarioRevision,
         val snapshot: CompiledScenarioSnapshot,
         val roomAnchor: String?,
@@ -214,14 +258,13 @@ class CompiledScenarioStore(
             snapshot.scenarioId
         }
 
-    fun listOverviews(): List<ScenarioSummaryHeader> {
+    fun listOverviews(): List<ScenarioSummaryHeader> = db.transaction(readOnly = true) {
         sqlCounter.incrementAndGet()
-        return db.rawQuery("SELECT id, graph_version, summary_blob FROM csg_scenario ORDER BY name ASC", null).use { rows ->
+        rawQuery("SELECT $HEAD_COLUMNS, id FROM csg_scenario ORDER BY name ASC", null).use { rows ->
             buildList {
                 while (rows.moveToNext()) {
-                    val blob = rows.getBlob(2)
-                    bytesReadCounter.addAndGet(blob.size.toLong())
-                    add(decodeSummary(rows.getLong(0), rows.getLong(1), blob))
+                    val id = rows.getLong(rows.getColumnIndexOrThrow("id"))
+                    add(decodeSummary(id, decodeHead(rows, id)))
                 }
             }
         }
@@ -243,31 +286,44 @@ class CompiledScenarioStore(
         readGraph(this, scenarioId, head)
     }
 
-    internal fun loadForExport(scenarioId: Long): ExportGraph? = db.transaction(readOnly = true) {
-        val head = readHead(this, scenarioId) ?: return@transaction null
-        ExportGraph(head.revision, readGraph(this, scenarioId, head), head.roomAnchor)
+    internal fun loadRun(id: Long): Pair<ScenarioRevision, CompiledScenarioSnapshot>? = db.transaction(readOnly = true) {
+        val head = readHead(this, id) ?: return@transaction null
+        head.revision to readGraph(this, id, head)
     }
 
-    internal fun updateRoomAnchor(
-        scenarioId: Long,
-        revision: ScenarioRevision,
-        previous: String,
-        next: String,
-    ) = db.transaction {
-        update(
-            "csg_scenario",
-            ContentValues().apply { put("room_anchor", next) },
-            "id = ? AND incarnation = ? AND room_anchor = ?",
-            arrayOf(scenarioId.toString(), revision.incarnation, previous),
-        )
-        Unit
+    // No CSG transaction spans Room. A committed token freezes this incarnation across connections
+    // until the owner completes or a crash is explicitly reconciled.
+    internal fun reserveExport(scenarioId: Long, asNew: Boolean): ExportGraph? = db.transaction {
+        val head = readHead(this, scenarioId)?.requireIdle() ?: return@transaction null
+        if (!asNew && head.roomAnchor == null) {
+            throw CsgEditConflictException("No trusted Room origin. Reimport or export as new.")
+        }
+        val graph = readGraph(this, scenarioId, head)
+        val token = UUID.randomUUID().toString()
+        updateHead(this, scenarioId, head.copy(exportToken = token))
+        ExportGraph(token, head.revision, graph, head.roomAnchor)
+    }
+
+    internal fun finishExport(export: ExportGraph, anchor: String?) = db.transaction {
+        val id = export.snapshot.scenarioId
+        val head = requireHead(this, id, export.revision)
+        check(head.exportToken == export.token && head.roomAnchor == export.roomAnchor)
+        updateHead(this, id, head.copy(exportToken = null, roomAnchor = anchor))
+    }
+
+    /** Only called under the process and file publication locks after the prior owner is gone. */
+    internal fun abandonExport(id: Long): Boolean = db.transaction {
+        val head = readHead(this, id) ?: return@transaction false
+        if (head.exportToken == null) return@transaction false
+        updateHead(this, id, head.copy(exportToken = null, roomAnchor = null))
+        true
     }
 
     fun appendDelta(scenarioId: Long, delta: ScenarioDelta, expectedRevision: ScenarioRevision): DeltaCommitResult =
         append(scenarioId, listOf(delta), expectedRevision).result
 
-    internal fun recordUsage(scenarioId: Long, timestampMs: Long): DeltaCommitResult =
-        append(scenarioId, listOf(ScenarioDelta.RecordUsage(timestampMs)), expectedRevision = null).result
+    internal fun recordUsage(scenarioId: Long, run: ScenarioRevision, timestampMs: Long): DeltaCommitResult =
+        append(scenarioId, listOf(ScenarioDelta.RecordUsage(timestampMs)), run, usageOnly = true).result
 
     fun appendDeltasBatch(
         scenarioId: Long,
@@ -281,73 +337,65 @@ class CompiledScenarioStore(
         expectedRevision: ScenarioRevision,
     ): Pair<DeltaCommitResult, LazyScenarioHandle> {
         val edit = append(scenarioId, deltas, expectedRevision)
-        return edit.result to LazyScenarioHandle(edit.summary, edit.result.revision) { edit.graph.snapshot }
+        return edit.result to LazyScenarioHandle(edit.summary, edit.result.revision) { edit.graph }
     }
 
     private fun append(
         scenarioId: Long,
         deltas: List<ScenarioDelta>,
-        expectedRevision: ScenarioRevision?,
+        expectedRevision: ScenarioRevision,
+        usageOnly: Boolean = false,
     ): CommittedEdit {
-        require(deltas.isNotEmpty()) { "Delta batch must not be empty" }
+        // Own the submitted list and nested arrays before inspecting it or acquiring the writer.
+        val frames = deltas.map { it.encode() }
+        require(frames.isNotEmpty()) { "Delta batch must not be empty" }
         val committed = db.transaction {
-            val head = requireHead(this, scenarioId, expectedRevision)
-            val nextSeq = head.seq + 1
-            val batch = JournalBatch.encode(scenarioId, head.revision.incarnation, head.baseVersion, nextSeq, deltas)
-            val cached = appendCache
-            val current = if (cached?.scenarioId == scenarioId && cached.revision == head.revision &&
-                cached.baseVersion == head.baseVersion && cached.headSeq == head.seq
-            ) cached.snapshot else readGraph(this, scenarioId, head)
-            // Validate the actual serialized transaction before acknowledging the save.
-            val next = try {
-                batch.replay(scenarioId, head.revision.incarnation, head.baseVersion, nextSeq, current)
-            } catch (error: CsgCorruptException) {
-                throw IllegalArgumentException("Cannot commit the CSG batch: ${error.message}", error)
+            val head = requireHead(this, scenarioId, if (usageOnly) null else expectedRevision).requireIdle()
+            if (head.revision.incarnation != expectedRevision.incarnation) {
+                throw CsgEditConflictException("The running scenario was replaced")
             }
-            val revision = head.revision.copy(number = head.revision.number + 1)
+            val nextSeq = Math.addExact(head.seq, 1L)
+            val batch = JournalBatch.encode(scenarioId, head.revision.incarnation, head.baseVersion, nextSeq, frames)
+            val current = readGraph(this, scenarioId, head)
+            val edits = batch.decode(scenarioId, head.revision.incarnation, head.baseVersion, nextSeq)
+            val next = edits.fold(current, ::applyJournalDelta)
+            if (!current.validateChange(next, edits)) {
+                val result = DeltaCommitResult(scenarioId, head.seq, head.baseVersion, 0, false, head.revision, changed = false)
+                return@transaction CommittedEdit(result, current.buildSummaryHeader(), current)
+            }
+            val revision = head.revision.copy(number = Math.addExact(head.revision.number, 1L))
             val recordBytes = head.journalBytes + batch.payload.size
-            val rebuildSummary = deltas.any {
-                it is ScenarioDelta.UpdateScenarioMeta || it is ScenarioDelta.UpdateEventMeta ||
-                    it is ScenarioDelta.ReorderEvents || it is ScenarioDelta.RemoveEvent ||
-                    it is ScenarioDelta.RemoveAction || it is ScenarioDelta.RemoveCondition || it is ScenarioDelta.RecordUsage
-            }
-            val summary = if (rebuildSummary) next.buildSummaryHeader() else decodeSummary(scenarioId, head).copy(version = next.version)
+            val summary = next.buildSummaryHeader()
             val compact = nextSeq >= compactionDeltaThreshold || recordBytes > head.baseBytes * compactionByteRatio
-            val effective = if (compact) rewriteBase(this, next, summary, revision) else {
+            val effective = if (compact) rewriteBase(this, next, summary, revision, head.roomAnchor) else {
                 writeJournalRow(this, scenarioId, batch)
-                updateGraphRow(this, scenarioId, summaryValues(summary).apply {
-                    put("head_revision", revision.number)
-                    put("graph_version", next.version)
-                    put("head_seq", nextSeq)
-                    put("journal_bytes", recordBytes)
-                })
+                updateHead(this, scenarioId, head.copy(
+                    revision = revision, graphVersion = next.version, seq = nextSeq, journalBytes = recordBytes,
+                    summaryBlob = summary.encode(), name = summary.name,
+                ))
                 next
             }
-            if (deltas.any { it is ScenarioDelta.RemoveEvent || it is ScenarioDelta.RemoveCondition }) {
+            if (edits.any { it is ScenarioDelta.RemoveEvent || it is ScenarioDelta.RemoveCondition }) {
                 setScenarioAssets(this, scenarioId, effective.imagePathRefCounts())
             }
-            val cachedGraph = CachedGraph(
-                scenarioId, revision, if (compact) effective.version else head.baseVersion,
-                if (compact) 0 else nextSeq, effective,
-            )
             val result = DeltaCommitResult(scenarioId, nextSeq, head.baseVersion, batch.payload.size, compact, revision)
             beforeAppendCommitForTest?.invoke()
-            CommittedEdit(result, summary, cachedGraph)
+            CommittedEdit(result, summary, effective)
         }
-        appendCache = committed.graph
-        deltaCounter.addAndGet(deltas.size.toLong())
+        if (committed.result.changed) deltaCounter.addAndGet(frames.size.toLong())
         return committed
     }
 
     /** Fold a complete, verified journal into a new base without changing the logical revision. */
     fun compact(scenarioId: Long): CompiledScenarioSnapshot? = db.transaction {
-        val head = readHead(this, scenarioId) ?: return@transaction null
+        val head = readHead(this, scenarioId)?.requireIdle() ?: return@transaction null
         val current = readGraph(this, scenarioId, head)
-        rewriteBase(this, current, current.buildSummaryHeader(), head.revision)
+        rewriteBase(this, current, current.buildSummaryHeader(), head.revision, head.roomAnchor)
     }
 
     /** Copies graph-local child IDs. A new Room export allocates fresh Room IDs for every child. */
     fun copyScenario(sourceScenarioId: Long, newScenarioId: Long, newName: String): Long? = db.transaction {
+        require(newName.isNotBlank()) { "A scenario copy needs a name" }
         if (readHead(this, newScenarioId) != null) return@transaction null
         val head = readHead(this, sourceScenarioId) ?: return@transaction null
         val source = readGraph(this, sourceScenarioId, head)
@@ -364,6 +412,7 @@ class CompiledScenarioStore(
 
     /** Removes the CSG graph and its index rows. Room and all physical image files keep their ownership. */
     fun deleteScenario(scenarioId: Long): Boolean = db.transaction {
+        readHead(this, scenarioId)?.requireIdle() ?: return@transaction false
         setScenarioAssets(this, scenarioId, emptyMap())
         delete("csg_delta", "scenario_id = ?", idArgs(scenarioId))
         delete("csg_scenario", "id = ?", idArgs(scenarioId)) == 1
@@ -408,6 +457,7 @@ class CompiledScenarioStore(
         val corruptJournals = ArrayList<Long>()
         val staleSummaries = ArrayList<Long>()
         val expectedAssets = HashMap<String, Int>()
+        val badOwners = mutableSetOf<String>()
         for (id in ids) {
             val head = requireHead(this, id)
             val base = try {
@@ -427,12 +477,17 @@ class CompiledScenarioStore(
             } catch (_: CsgCorruptException) {
                 staleSummaries += id
             }
-            for ((path, count) in graph.imagePathRefCounts()) expectedAssets.merge(path, count, Int::plus)
+            val counts = graph.imagePathRefCounts()
+            val stored = rawQuery("SELECT path, ref_count FROM csg_scenario_asset WHERE scenario_id=?", idArgs(id)).use { rows ->
+                buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getInt(1)) }
+            }
+            (counts.keys + stored.keys).filterTo(badOwners) { counts[it] != stored[it] }
+            for ((path, count) in counts) expectedAssets.merge(path, count, Int::plus)
         }
         val actual = indexedAssets(this)
         StoreHealthReport(
             integrityOk, ids.size, corruptBases, corruptJournals,
-            (expectedAssets.keys + actual.keys).count { expectedAssets[it] != actual[it] },
+            (expectedAssets.keys + actual.keys + badOwners).count { it in badOwners || expectedAssets[it] != actual[it] },
             staleSummaries,
         )
     }
@@ -442,7 +497,7 @@ class CompiledScenarioStore(
      * journal is compacted and its summary, image ownership, and revision are repaired atomically.
      */
     fun recoverScenario(scenarioId: Long): RecoveryReport = db.transaction {
-        val head = readHead(this, scenarioId) ?: return@transaction RecoveryReport(scenarioId, 0, 0, 0, false)
+        val head = readHead(this, scenarioId)?.requireIdle() ?: return@transaction RecoveryReport(scenarioId, 0, 0, 0, false)
         var graph = try {
             readBase(this, scenarioId, head)
         } catch (_: CsgCorruptException) {
@@ -470,12 +525,13 @@ class CompiledScenarioStore(
             true
         }
         if (lost != 0L || bytes != head.journalBytes || summaryNeedsRepair || graph.version != head.graphVersion) {
+            // Never authorize a recovered graph to replace an intact Room export.
             val version = Math.addExact(maxOf(graph.version, head.graphVersion), 1)
-            rewriteBase(this, graph, summary, head.revision.copy(number = head.revision.number + 1), version)
+            val revision = head.revision.copy(number = Math.addExact(head.revision.number, 1L))
+            rewriteBase(this, graph, summary, revision, roomAnchor = null, version = version)
         }
         setScenarioAssets(this, scenarioId, graph.imagePathRefCounts())
         rebuildGlobalAssetIndex(this)
-        appendCache = null
         RecoveryReport(scenarioId, rows.size, retained, lost, true)
     }
 
@@ -486,21 +542,13 @@ class CompiledScenarioStore(
         nowMs: Long,
     ) {
         val blob = snapshot.encode()
-        val values = summaryValues(snapshot.buildSummaryHeader()).apply {
-            put("id", snapshot.scenarioId)
-            put("version", snapshot.version)
-            put("snapshot_bytes", blob.size)
-            put("updated_at_ms", nowMs)
-            put("incarnation", UUID.randomUUID().toString())
-            put("head_revision", 0)
-            put("graph_version", snapshot.version)
-            put("head_seq", 0)
-            put("journal_bytes", 0)
-            put("room_anchor", roomAnchor)
-        }
+        val revision = ScenarioRevision(UUID.randomUUID().toString(), 0)
+        val head = baseHead(snapshot.buildSummaryHeader(), blob, revision, roomAnchor)
+        val values = head.values(snapshot.scenarioId, nowMs).apply { put("id", snapshot.scenarioId) }
         database.insertOrThrow("csg_scenario", null, values)
+        bytesWrittenCounter.addAndGet(head.summaryBlob.size.toLong())
         sqlCounter.incrementAndGet()
-        writeBase(database, snapshot.scenarioId, blob, insert = true)
+        writeBase(database, snapshot.scenarioId, blob, head.baseCrc, insert = true)
         setScenarioAssets(database, snapshot.scenarioId, snapshot.imagePathRefCounts())
     }
 
@@ -512,19 +560,24 @@ class CompiledScenarioStore(
         return head
     }
 
-    private fun readHead(database: SQLiteDatabase, id: Long): Head? {
+    private fun readHead(database: SQLiteDatabase, id: Long, verify: Boolean = true): Head? {
         sqlCounter.incrementAndGet()
-        return database.rawQuery(
-            "SELECT version, snapshot_bytes, incarnation, head_revision, graph_version, head_seq, journal_bytes, summary_blob, room_anchor " +
-                "FROM csg_scenario WHERE id = ?",
-            idArgs(id),
-        ).use { row ->
-            if (!row.moveToFirst()) return null
-            val summary = row.getBlob(7)
-            bytesReadCounter.addAndGet(summary.size.toLong())
-            Head(row.getLong(0), row.getInt(1), ScenarioRevision(row.getString(2), row.getLong(3)),
-                row.getLong(4), row.getLong(5), row.getLong(6), summary, row.getString(8))
+        return database.rawQuery("SELECT $HEAD_COLUMNS FROM csg_scenario WHERE id = ?", idArgs(id)).use { row ->
+            if (row.moveToFirst()) decodeHead(row, id, verify) else null
         }
+    }
+
+    private fun decodeHead(row: android.database.Cursor, id: Long, verify: Boolean = true): Head {
+        val summary = row.getBlob(7)
+        bytesReadCounter.addAndGet(summary.size.toLong())
+        val head = Head(row.getLong(0), row.getInt(1), ScenarioRevision(row.getString(2), row.getLong(3)),
+            row.getLong(4), row.getLong(5), row.getLong(6), summary, row.getString(8), row.getString(9),
+            row.getInt(10), row.getString(11))
+        if (verify && (head.checksum(id).toLong() != row.getLong(12) || head.baseBytes.toLong() != row.getLong(1) ||
+                head.baseCrc.toLong() != row.getLong(10))) {
+            throw CsgCorruptException("Untrusted head for scenario $id. Preserve the database for inspection.")
+        }
+        return head
     }
 
     private fun decodeSummary(id: Long, head: Head): ScenarioSummaryHeader =
@@ -544,7 +597,7 @@ class CompiledScenarioStore(
     }
 
     private fun readBase(database: SQLiteDatabase, id: Long, head: Head): CompiledScenarioSnapshot =
-        readBaseBlob(database, id, head.baseVersion, head.baseBytes, "csg_base", "scenario_id")
+        readBaseBlob(database, id, head.baseVersion, head.baseBytes, "csg_base", "scenario_id", head.baseCrc)
 
     private fun readBaseBlob(
         database: SQLiteDatabase,
@@ -553,6 +606,7 @@ class CompiledScenarioStore(
         size: Int,
         table: String,
         key: String,
+        expectedCrc: Int? = null,
     ): CompiledScenarioSnapshot {
         if (size !in CSG_HEADER_SIZE..MAX_SNAPSHOT_BYTES) throw CsgCorruptException("Invalid CSG base size for $id")
         val assembled = if (size <= BASE_CHUNK_BYTES) null else ByteArray(size)
@@ -575,7 +629,7 @@ class CompiledScenarioStore(
             offset += blob.size
         }
         val bytes = assembled ?: blob
-        if (computeCrc32(bytes) != checksum) throw CsgCorruptException("Bad CSG base checksum for $id")
+        if ((expectedCrc != null && expectedCrc != checksum) || computeCrc32(bytes) != checksum) throw CsgCorruptException("Bad CSG base checksum for $id")
         return CompiledScenarioSnapshot.decode(bytes, verifyCrc = false).also {
             if (it.scenarioId != id || it.version != baseVersion) {
                 throw CsgCorruptException("CSG base has the wrong scenario ID or version for $id")
@@ -633,6 +687,7 @@ class CompiledScenarioStore(
         current: CompiledScenarioSnapshot,
         summary: ScenarioSummaryHeader,
         revision: ScenarioRevision,
+        roomAnchor: String?,
         version: Long = current.version,
     ): CompiledScenarioSnapshot {
         // Re-intern only live strings so interim rename values do not accumulate across compactions.
@@ -645,25 +700,19 @@ class CompiledScenarioStore(
             nextVersion = version,
         )
         val blob = compacted.encode()
-        updateGraphRow(database, current.scenarioId, summaryValues(summary.copy(version = compacted.version)).apply {
-            put("version", compacted.version)
-            put("snapshot_bytes", blob.size)
-            put("head_revision", revision.number)
-            put("graph_version", version)
-            put("head_seq", 0)
-            put("journal_bytes", 0)
-        })
-        writeBase(database, current.scenarioId, blob, insert = false)
+        val head = baseHead(summary.copy(version = version), blob, revision, roomAnchor)
+        updateHead(database, current.scenarioId, head)
+        writeBase(database, current.scenarioId, blob, head.baseCrc, insert = false)
         database.delete("csg_delta", "scenario_id = ?", idArgs(current.scenarioId))
         sqlCounter.incrementAndGet()
         compactionCounter.incrementAndGet()
         return compacted
     }
 
-    private fun writeBase(database: SQLiteDatabase, id: Long, blob: ByteArray, insert: Boolean) {
+    private fun writeBase(database: SQLiteDatabase, id: Long, blob: ByteArray, checksum: Int, insert: Boolean) {
         require(blob.size <= MAX_SNAPSHOT_BYTES) { "CSG base exceeds $MAX_SNAPSHOT_BYTES bytes" }
         val values = ContentValues().apply {
-            put("content_crc32", computeCrc32(blob))
+            put("content_crc32", checksum)
             put("snapshot_blob", blob)
         }
         if (insert) {
@@ -676,19 +725,15 @@ class CompiledScenarioStore(
         bytesWrittenCounter.addAndGet(blob.size.toLong())
     }
 
-    private fun updateGraphRow(database: SQLiteDatabase, id: Long, values: ContentValues) {
-        check(database.update("csg_scenario", values, "id = ?", idArgs(id)) == 1)
-        sqlCounter.incrementAndGet()
-    }
+    private fun baseHead(summary: ScenarioSummaryHeader, blob: ByteArray, revision: ScenarioRevision, anchor: String?) =
+        Head(summary.version, blob.size, revision, summary.version, 0, 0, summary.encode(), anchor, null,
+            computeCrc32(blob), summary.name)
 
-    private fun summaryValues(summary: ScenarioSummaryHeader): ContentValues {
-        val blob = summary.encode()
-        bytesWrittenCounter.addAndGet(blob.size.toLong())
-        return ContentValues().apply {
-            put("name", summary.name)
-            put("summary_blob", blob)
-            put("updated_at_ms", System.currentTimeMillis())
-        }
+    private fun updateHead(database: SQLiteDatabase, id: Long, head: Head) {
+        val values = head.values(id, System.currentTimeMillis())
+        check(database.update("csg_scenario", values, "id = ?", idArgs(id)) == 1)
+        bytesWrittenCounter.addAndGet(head.summaryBlob.size.toLong())
+        sqlCounter.incrementAndGet()
     }
 
     private fun createScenarioAssets(database: SQLiteDatabase) {
@@ -753,7 +798,84 @@ class CompiledScenarioStore(
             buildList { while (rows.moveToNext()) add(rows.getLong(0)) }
         }
 
+    private fun createImageRegistry(database: SQLiteDatabase) {
+        database.execSQL("CREATE TABLE csg_image_folder (id TEXT PRIMARY KEY)")
+        database.execSQL("CREATE TABLE csg_room_cleanup (path TEXT PRIMARY KEY)")
+    }
+
+    private fun registerFolder(database: SQLiteDatabase): String = UUID.randomUUID().toString().also {
+        database.execSQL("INSERT INTO csg_image_folder VALUES (?)", arrayOf(it))
+    }
+
+    internal fun reserveImageFolder(): String = db.transaction { registerFolder(this) }
+
+    internal fun queueRoomCleanup(path: String) {
+        require(path.matches(Regex("Condition_-?[0-9]+[.]png")))
+        db.execSQL("INSERT OR IGNORE INTO csg_room_cleanup VALUES (?)", arrayOf(path))
+    }
+
+    internal fun pendingRoomCleanup(): List<String> = db.transaction(readOnly = true) {
+        rawQuery("SELECT path FROM csg_room_cleanup", null).use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+    }
+
+    internal fun completeRoomCleanup(paths: List<String>) = db.transaction {
+        for (path in paths) delete("csg_room_cleanup", "path = ?", arrayOf(path))
+    }
+
+    /** Caller holds CsgPublication. A damaged graph aborts the entire scan before any unlink.
+     * The base remains reachable through prefix recovery even after a journal removal.
+     */
+    internal fun sweepPrivateImages(images: CompiledImageFiles) {
+        val (folders, retained) = db.transaction {
+            val paths = mutableSetOf<String>()
+            for (id in scenarioIds(this)) {
+                val head = requireHead(this, id)
+                val base = readBase(this, id, head)
+                paths.addAll(base.uniqueImagePaths())
+                paths.addAll(replayJournal(this, id, head, base).uniqueImagePaths())
+            }
+            val owned = rawQuery("SELECT id FROM csg_image_folder", null).use { rows ->
+                buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+            }
+            owned to paths
+        }
+        for (folder in folders) {
+            if (images.sweepFolder(folder, retained)) db.delete("csg_image_folder", "id=?", arrayOf(folder))
+        }
+    }
+
+    private fun migrateV2(database: SQLiteDatabase) {
+        database.execSQL("ALTER TABLE csg_scenario ADD COLUMN export_token TEXT")
+        database.execSQL("ALTER TABLE csg_scenario ADD COLUMN head_crc INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("ALTER TABLE csg_scenario ADD COLUMN base_crc INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("UPDATE csg_scenario SET base_crc=(SELECT content_crc32 FROM csg_base WHERE scenario_id=csg_scenario.id)")
+        createImageRegistry(database)
+        for (id in scenarioIds(database)) {
+            val head = checkNotNull(readHead(database, id, verify = false))
+            val graph = readGraph(database, id, head)
+            // v2 anchors and revision tokens lack integrity protection. Retire them together.
+            val revision = ScenarioRevision(UUID.randomUUID().toString(), 0)
+            rewriteBase(database, graph, graph.buildSummaryHeader(), revision, roomAnchor = null)
+            setScenarioAssets(database, id, graph.imagePathRefCounts())
+        }
+        rebuildGlobalAssetIndex(database)
+    }
+
     private fun migrateV1(database: SQLiteDatabase) {
+        val images = CompiledImageFiles(filesDir)
+        val folders = mutableListOf<String>()
+        try {
+            foldLegacyGraphs(database, images, folders)
+        } catch (error: Throwable) {
+            // These brand-new directories belong exclusively to this failed schema transaction.
+            for (folder in folders) runCatching { images.sweepFolder(folder, emptySet()) }
+            throw error
+        }
+    }
+
+    private fun foldLegacyGraphs(database: SQLiteDatabase, images: CompiledImageFiles, folders: MutableList<String>) {
         database.execSQL("ALTER TABLE csg_scenario RENAME TO csg_scenario_v1")
         database.execSQL("ALTER TABLE csg_delta RENAME TO csg_delta_v1")
         database.execSQL("ALTER TABLE csg_asset_ref RENAME TO csg_asset_ref_v1")
@@ -778,7 +900,7 @@ class CompiledScenarioStore(
             val graph = applyDeltas(base, frames)
             val complete = ClickDatabaseBridge.materializeCompleteScenario(graph)
             complete.requireLocalChildIds()
-            val safe = CompiledImageFiles(filesDir).isolateForMigration(complete)
+            val safe = images.isolateForMigration(complete, registerFolder(database).also { folders.add(it) })
             val snapshot = ClickDatabaseBridge.compileFromCompleteScenario(safe, version = graph.version).withMetadata(
                 newLastStartMs = graph.lastStartTimestampMs,
                 newStartCount = graph.startCount,
@@ -802,11 +924,14 @@ class CompiledScenarioStore(
     internal fun injectRawDeltaForTest(scenarioId: Long, seq: Long, baseVersion: Long, crc32: Int, payload: ByteArray) {
         db.transaction {
             writeJournalRow(this, scenarioId, JournalBatch(seq, baseVersion, crc32, payload))
-            appendCache = null
         }
     }
 
     internal fun writerSynchronousModeForTest(): Int = db.transaction {
+        rawQuery("PRAGMA journal_mode", null).use { rows ->
+            check(rows.moveToFirst())
+            if (Build.VERSION.SDK_INT >= 28 && path != ":memory:") check(rows.getString(0).equals("wal", true))
+        }
         rawQuery("PRAGMA synchronous", null).use { rows ->
             check(rows.moveToFirst())
             rows.getInt(0)
@@ -826,7 +951,9 @@ class CompiledScenarioStore(
     override fun close() = helper.close()
 
     private companion object {
-        const val STORE_SCHEMA_VERSION = 2
+        const val STORE_SCHEMA_VERSION = 3
+        const val HEAD_COLUMNS = "version, snapshot_bytes, incarnation, head_revision, graph_version, head_seq, " +
+            "journal_bytes, summary_blob, room_anchor, export_token, base_crc, name, head_crc"
         const val BASE_CHUNK_BYTES = 512 * 1024
         const val MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
         fun idArgs(id: Long): Array<String> = arrayOf(id.toString())

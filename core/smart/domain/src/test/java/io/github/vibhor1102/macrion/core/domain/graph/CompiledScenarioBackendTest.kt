@@ -5,6 +5,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import androidx.room.Room
+import androidx.room.withTransaction
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
@@ -112,12 +117,14 @@ class CompiledScenarioBackendTest {
                     counterValue = 10.0,
                 ),
             ),
-            actions = emptyList(),
+            actions = listOf(CompleteActionEntity(ActionEntity(202, 11, name = "Wait", type = ActionType.PAUSE, pauseDuration = 50))),
         )
         val unreachableScreen = CompleteEventEntity(
             event = EventEntity(12L, id, "Orphan Screen", 1, 1, false, EventType.IMAGE_EVENT, false, 0L, null),
-            conditions = emptyList(),
-            actions = emptyList(),
+            conditions = listOf(ConditionEntity(120, 12, "Color", ConditionType.ON_COLOR_DETECTED,
+                priority = 0, shouldBeDetected = true, threshold = 1, colorRgba = 0,
+                detectionAreaLeft = 0, detectionAreaTop = 0, detectionAreaRight = 5, detectionAreaBottom = 5)),
+            actions = listOf(CompleteActionEntity(ActionEntity(203, 12, name = "Wait", type = ActionType.PAUSE, pauseDuration = 50))),
         )
         return CompleteScenario(
             scenario = ScenarioEntity(id = id, name = "Reactive Demo", detectionQuality = 700),
@@ -138,7 +145,7 @@ class CompiledScenarioBackendTest {
                 val orig = ClickDatabaseBridge.compileFromCompleteScenario(buildReactiveScenario(1L, image.name))
                 ClickDatabaseBridge.exportToClickDatabase(roomDb, orig, assignNewScenarioId = false)
 
-                val backend = CompiledScenarioBackend(roomDb, csgStore)
+                val backend = backend(roomDb, csgStore)
                 val imported = requireNotNull(backend.importScenarioFromRoom(1L, verifyRoundTrip = true))
                 assertTrue(imported.verifiedRoundTrip)
                 assertEquals(3, imported.eventCount)
@@ -164,8 +171,7 @@ class CompiledScenarioBackendTest {
                 assertEquals("Tap Play", roomBeforeExport.events.first().actions.first().action.name)
 
                 // Direct compiled runtime plan sees the CSG edit immediately
-                val plan = requireNotNull(backend.openRuntimePlan(1L))
-                assertEquals("Edited In CSG", plan.actionEntityAt(0).action.name)
+                assertEquals("Edited In CSG", backend.withRuntimePlan(1L) { plan, _ -> plan.actionEntityAt(0).action.name })
 
                 // Explicit export commits back into Room
                 backend.exportScenarioToRoom(1L)
@@ -174,7 +180,7 @@ class CompiledScenarioBackendTest {
 
                 // Rollback removes CSG copy while leaving authoritative Room intact
                 backend.rollbackScenarioToRoom(1L)
-                assertNull(backend.openRuntimePlan(1L))
+                assertNull(backend.withRuntimePlan(1L) { _, _ -> true })
                 assertNotNull(roomDb.scenarioDao().getCompleteScenario(1L))
                 assertTrue(image.isFile)
             } finally {
@@ -425,7 +431,7 @@ class CompiledScenarioBackendTest {
             store.beforeAppendCommitForTest = { throw IllegalStateException("injected after writes") }
             try {
                 assertThrows(IllegalStateException::class.java) {
-                    store.appendDeltasBatch(1L, listOf(ScenarioDelta.RemoveCondition(100), ScenarioDelta.RecordUsage(1)), revision)
+                    store.appendDeltasBatch(1L, listOf(ScenarioDelta.RemoveCondition(100), ScenarioDelta.RemoveAction(200), ScenarioDelta.RecordUsage(1)), revision)
                 }
             } finally {
                 store.beforeAppendCommitForTest = null
@@ -436,7 +442,7 @@ class CompiledScenarioBackendTest {
             assertEquals(0L, store.listOverviews().single().startCount)
         }
         CompiledScenarioStore(context(), path).use { reopened ->
-            assertEquals(5, reopened.loadSnapshot(1L)!!.conditions.size)
+            assertEquals(6, reopened.loadSnapshot(1L)!!.conditions.size)
             assertEquals("Tap Play", actionName(reopened.loadSnapshot(1L)!!))
         }
     }
@@ -452,6 +458,7 @@ class CompiledScenarioBackendTest {
             draft.commit()
             draft.stage(ScenarioDelta.UpdateScenarioMeta("Discard this", 500, 0.0, false, false, emptyList()))
             draft.stage(ScenarioDelta.RemoveCondition(100))
+            draft.stage(ScenarioDelta.RemoveAction(200))
             draft.commit()
             draft.stage(ScenarioDelta.RecordUsage(99))
             draft.commit()
@@ -483,6 +490,7 @@ class CompiledScenarioBackendTest {
         val path = temporary.newFile().absolutePath
         CompiledScenarioStore(context(), path, compactionByteRatio = 100.0).use { store ->
             seed(store)
+            assertThrows(IllegalArgumentException::class.java) { store.copyScenario(1, 2, " ") }
             assertEquals(2L, store.copyScenario(1, 2, "Copy"))
             val source = editor(store)
             val copy = editor(store, 2)
@@ -531,9 +539,9 @@ class CompiledScenarioBackendTest {
                     buildReactiveScenario(imagePath = path), ScenarioStatsEntity(0, 1, 10, 7),
                 )
                 ClickDatabaseBridge.exportToClickDatabase(room, input)
-                val backend = CompiledScenarioBackend(room, store)
+                val backend = backend(room, store)
                 backend.importScenarioFromRoom(1)!!
-                backend.recordUsage(1, 20)
+                backend.withRuntimePlan(1) { _, run -> backend.recordUsage(1, run, 20) }
                 val session = backend.openEditorSession(1)!!
                 session.stage(ScenarioDelta.UpdateActionName(200, "From sidecar"))
                 session.commit()
@@ -565,7 +573,7 @@ class CompiledScenarioBackendTest {
                 val file = roomImage(3)
                 val bytes = file.readBytes()
                 ClickDatabaseBridge.exportToClickDatabase(room, ClickDatabaseBridge.compileFromCompleteScenario(buildReactiveScenario(imagePath = file.name)))
-                val backend = CompiledScenarioBackend(room, store)
+                val backend = backend(room, store)
                 backend.importScenarioFromRoom(1)!!
                 assertEquals(10L, backend.copyScenario(1, 10, "Copy"))
                 val source = room.scenarioDao().getCompleteScenario(1)!!
@@ -618,7 +626,7 @@ class CompiledScenarioBackendTest {
                 room.eventDao().addEvents(listOf(EventEntity(2000, 2, "Other event", 1, 0, true, EventType.TRIGGER_EVENT)))
                 room.actionDao().addActions(listOf(ActionEntity(3000, 2000, name = "External toggle", type = ActionType.TOGGLE_EVENT)))
                 room.actionDao().addEventToggles(listOf(EventToggleEntity(4000, 3000, EventToggleType.ENABLE, 12)))
-                val backend = CompiledScenarioBackend(room, store)
+                val backend = backend(room, store)
                 backend.importScenarioFromRoom(1)!!
                 val editor = backend.openEditorSession(1)!!
                 editor.stage(ScenarioDelta.RemoveEvent(12))
@@ -720,6 +728,20 @@ class CompiledScenarioBackendTest {
         }
     }
 
+    private val coordinator = ConditionImageWrites()
+
+    private fun backend(room: ClickDatabase, store: CompiledScenarioStore) =
+        CompiledScenarioBackend(room, store, coordinator) { paths ->
+            paths.forEach { File(context().filesDir, it).delete() }
+        }
+
+    private suspend fun seedRoom(room: ClickDatabase, image: File) {
+        val snapshot = ClickDatabaseBridge.compileFromCompleteScenario(
+            buildReactiveScenario(imagePath = image.name), ScenarioStatsEntity(0, 1, 10, 7),
+        )
+        ClickDatabaseBridge.exportToClickDatabase(room, snapshot)
+    }
+
     private fun seed(store: CompiledScenarioStore) {
         store.putSnapshot(ClickDatabaseBridge.compileFromCompleteScenario(buildReactiveScenario()))
     }
@@ -739,5 +761,342 @@ class CompiledScenarioBackendTest {
 
     private fun writeRaw(path: String, sql: String) {
         SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { it.execSQL(sql) }
+    }
+
+    @Test
+    fun warmAppendRejectsPersistedDamageEvenWhenItWouldCompact() {
+        for (threshold in listOf(2, 64)) for (damage in listOf(
+            "DELETE FROM csg_delta WHERE seq=1",
+            "UPDATE csg_delta SET crc32=crc32+1 WHERE seq=1",
+            "UPDATE csg_base SET content_crc32=content_crc32+1",
+        )) {
+            val path = temporary.newFile().absolutePath
+            CompiledScenarioStore(context(), path, threshold, 100.0).use { store ->
+                seed(store)
+                val session = editor(store)
+                session.stage(ScenarioDelta.UpdateActionName(200, "First"))
+                session.commit()
+                val revision = session.revision
+                writeRaw(path, damage)
+                session.stage(ScenarioDelta.UpdateActionName(200, "Must fail"))
+                assertThrows(CsgCorruptException::class.java) { session.commit() }
+                assertEquals(revision, store.openLazy(1)!!.revision)
+                assertEquals(1, session.pendingEditCount)
+                assertEquals(0L, store.metrics().compactions)
+            }
+        }
+    }
+
+    @Test
+    fun untrustedHeadCannotAuthorizeRollbackOrDestroyAnIntactPrefix() {
+        for (assignment in listOf("head_seq=1", "head_revision=0", "incarnation='other'", "room_anchor='other'",
+            "journal_bytes=1", "export_token='other'", "graph_version=1")) {
+            val path = temporary.newFile().absolutePath
+            CompiledScenarioStore(context(), path, compactionByteRatio = 100.0).use { store ->
+                seed(store)
+                val session = editor(store)
+                repeat(3) {
+                    session.stage(ScenarioDelta.UpdateActionName(200, "Edit $it"))
+                    session.commit()
+                }
+                writeRaw(path, "UPDATE csg_scenario SET $assignment")
+                assertThrows(CsgCorruptException::class.java) { store.recoverScenario(1) }
+                assertThrows(CsgCorruptException::class.java) { store.listOverviews() }
+                assertThrows(CsgCorruptException::class.java) { store.deleteScenario(1) }
+                assertEquals(3, store.pendingDeltaCount(1))
+            }
+        }
+    }
+
+    @Test
+    fun recoveryCannotPropagateLossToAnAlreadyExportedRoomGraph() = runTest {
+        val path = temporary.newFile().absolutePath
+        openRoom().useRoom { room ->
+            seedRoom(room, roomImage(20))
+            CompiledScenarioStore(context(), path, compactionByteRatio = 100.0).use { store ->
+                val gateway = backend(room, store)
+                gateway.importScenarioFromRoom(1)
+                val session = gateway.openEditorSession(1)!!
+                session.stage(ScenarioDelta.UpdateActionName(200, "Keep in Room"))
+                session.stage(ScenarioDelta.RecordUsage(20))
+                session.commit()
+                gateway.exportScenarioToRoom(1)
+                writeRaw(path, "DELETE FROM csg_delta")
+                assertEquals(1L, store.recoverScenario(1).discardedOrMissingBatches)
+                assertEquals(7L, store.loadSnapshot(1)!!.startCount)
+                assertTrue(runCatching { gateway.exportScenarioToRoom(1) }.exceptionOrNull() is CsgEditConflictException)
+                val intact = room.withTransaction { room.readRoomScenario(1)!! }
+                assertEquals(8L, intact.stats!!.startCount)
+                assertEquals("Keep in Room", intact.complete.events.first().actions.first().action.name)
+            }
+        }
+    }
+
+    @Test
+    fun anActivePublisherExcludesCompetingHandlesAndNestedRoomTransactions() = runTest {
+        val path = temporary.newFile().absolutePath
+        openRoom().useRoom { room ->
+            seedRoom(room, roomImage(21))
+            CompiledScenarioStore(context(), path).use { store ->
+                CompiledScenarioStore(context(), path).use { other ->
+                    val gateway = backend(room, store)
+                    val competitor = backend(room, other)
+                    room.withTransaction {
+                        assertTrue(runCatching { gateway.importScenarioFromRoom(1) }.exceptionOrNull() is IllegalStateException)
+                    }
+                    gateway.importScenarioFromRoom(1)
+                    room.withTransaction {
+                        assertTrue(runCatching { gateway.exportScenarioToRoom(1) }.exceptionOrNull() is IllegalStateException)
+                    }
+                    val draft = editor(other)
+                    draft.stage(ScenarioDelta.UpdateActionName(200, "Later"))
+                    val reserved = CompletableDeferred<Unit>()
+                    val resume = CompletableDeferred<Unit>()
+                    gateway.afterReservationForTest = { reserved.complete(Unit); resume.await() }
+                    val export = async(Dispatchers.IO) { gateway.exportScenarioToRoom(1) }
+                    try {
+                        reserved.await()
+                        assertThrows(CsgEditConflictException::class.java) { draft.commit() }
+                        assertThrows(CsgEditConflictException::class.java) { competitor.rollbackScenarioToRoom(1) }
+                        assertThrows(CsgEditConflictException::class.java) { other.recoverScenario(1) }
+                        assertTrue(runCatching { competitor.abandonInterruptedExport(1) }.exceptionOrNull() is CsgEditConflictException)
+                        assertTrue(runCatching { competitor.exportScenarioToRoom(1) }.exceptionOrNull() is CsgEditConflictException)
+                    } finally {
+                        resume.complete(Unit)
+                    }
+                    assertEquals(1L, export.await())
+                    assertTrue(draft.commit()!!.changed)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun interruptedExportBeforeOrAfterRoomCommitRequiresExplicitReconciliation() = runTest {
+        for (published in listOf(false, true)) {
+            val path = temporary.newFile().absolutePath
+            openRoom().useRoom { room ->
+                seedRoom(room, roomImage(22))
+                CompiledScenarioStore(context(), path).use { store ->
+                    backend(room, store).importScenarioFromRoom(1)
+                    val session = editor(store)
+                    session.stage(ScenarioDelta.UpdateActionName(200, "Published"))
+                    session.commit()
+                    val export = store.reserveExport(1, false)!!
+                    if (published) room.updateFromCompiledScenario(export.snapshot, export.roomAnchor!!, CompiledImageFiles(store.filesDir))
+                    // Process exits here, after the reservation but before the second sidecar commit.
+                }
+                CompiledScenarioStore(context(), path).use { reopened ->
+                    val gateway = backend(room, reopened)
+                    assertThrows(CsgEditConflictException::class.java) { reopened.deleteScenario(1) }
+                    assertTrue(gateway.abandonInterruptedExport(1))
+                    assertFalse(gateway.abandonInterruptedExport(1))
+                    assertTrue(runCatching { gateway.exportScenarioToRoom(1) }.exceptionOrNull() is CsgEditConflictException)
+                    assertEquals(if (published) "Published" else "Tap Play",
+                        room.scenarioDao().getCompleteScenario(1)!!.events.first().actions.first().action.name)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun noOpsDoNotInvalidateSessionsAndUsageCannotCrossIncarnations() {
+        CompiledScenarioStore(context(), null).use { store ->
+            seed(store)
+            var notifications = 0
+            val session = EditorGraphSession(1, store, store.openLazy(1)!!) { notifications++ }
+            val peer = editor(store)
+            val run = session.revision
+            session.stage(ScenarioDelta.UpdateActionName(200, "Tap Play"))
+            assertFalse(session.commit()!!.changed)
+            session.stage(ScenarioDelta.UpdateActionName(200, "Transient"))
+            session.stage(ScenarioDelta.UpdateActionName(200, "Tap Play"))
+            assertFalse(session.commit()!!.changed)
+            assertEquals(0, notifications)
+            assertEquals(0, store.pendingDeltaCount(1))
+            assertEquals(run, session.revision)
+            peer.stage(ScenarioDelta.UpdateActionName(200, "New"))
+            peer.commit()
+            session.stage(ScenarioDelta.UpdateActionName(200, "New"))
+            assertThrows(CsgEditConflictException::class.java) { session.commit() }
+            store.recordUsage(1, run, 55)
+            assertEquals(1L, store.loadSnapshot(1)!!.startCount)
+            store.deleteScenario(1)
+            seed(store)
+            assertThrows(CsgEditConflictException::class.java) { store.recordUsage(1, run, 66) }
+            assertEquals(0L, store.loadSnapshot(1)!!.startCount)
+        }
+    }
+
+    @Test
+    fun finalBatchMustBeExecutableAndOnlyTheSerializedOperationsDriveIndexes() {
+        CompiledScenarioStore(context(), null).use { store ->
+            seed(store)
+            val revision = store.openLazy(1)!!.revision
+            for (invalid in listOf(ScenarioDelta.RemoveCondition(100), ScenarioDelta.RemoveAction(202),
+                ScenarioDelta.UpdateConditionThreshold(100, 101), ScenarioDelta.UpsertCounter("score", Double.NaN))) {
+                assertThrows(IllegalArgumentException::class.java) { store.appendDelta(1, invalid, revision) }
+            }
+            val edits = mutableListOf<ScenarioDelta>(ScenarioDelta.RemoveCondition(100), ScenarioDelta.RemoveAction(200))
+            store.afterBaseReadForTest = { edits.clear() }
+            store.appendDeltasBatch(1, edits, revision)
+            store.afterBaseReadForTest = null
+            assertEquals(0, store.getAssetRefCount("assets/play.png"))
+            assertEquals(store.loadSnapshot(1)!!.buildSummaryHeader(), store.listOverviews().single())
+        }
+    }
+
+    @Test
+    fun ownerDriftIsDetectedEvenIfGlobalTotalsAreCorrect() {
+        val path = temporary.newFile().absolutePath
+        CompiledScenarioStore(context(), path).use { store ->
+            seed(store)
+            store.copyScenario(1, 2, "Other")
+            writeRaw(path, "UPDATE csg_scenario_asset SET ref_count=2 WHERE scenario_id=1")
+            assertEquals(2, store.getAssetRefCount("assets/play.png"))
+            assertEquals(1, store.healthCheck().driftedAssetRefCount)
+            store.reconcileAssetRefs()
+            store.deleteScenario(1)
+            assertEquals(1, store.getAssetRefCount("assets/play.png"))
+            assertEquals(0, store.healthCheck().driftedAssetRefCount)
+        }
+    }
+
+    @Test
+    fun importRetainsRoomOriginalAndSweepRespectsCopiesRecoveryAndActiveReaders() = runTest {
+        openRoom().useRoom { room ->
+            val original = roomImage(23)
+            seedRoom(room, original)
+            CompiledScenarioStore(context(), null, compactionByteRatio = 100.0).use { store ->
+                val gateway = backend(room, store)
+                val read = CompletableDeferred<Unit>()
+                val resume = CompletableDeferred<Unit>()
+                gateway.afterRoomReadForTest = { read.complete(Unit); resume.await() }
+                val importing = async(Dispatchers.IO) { gateway.importScenarioFromRoom(1) }
+                read.await()
+                val deleting = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    coordinator.withLock { original.delete() }
+                }
+                assertFalse(deleting.isCompleted)
+                resume.complete(Unit)
+                assertNotNull(importing.await())
+                assertTrue(deleting.await())
+                val mirror = File(store.filesDir, store.loadSnapshot(1)!!.uniqueImagePaths().single())
+                gateway.copyScenario(1, 2, "Shared")
+                val session = editor(store)
+                session.stage(ScenarioDelta.RemoveCondition(100))
+                session.stage(ScenarioDelta.RemoveAction(200))
+                session.commit()
+                gateway.reclaimImages()
+                assertTrue(mirror.exists())
+                gateway.withRuntimePlan(2) { _, _ ->
+                    gateway.deleteScenario(2)
+                    assertTrue(runCatching { gateway.reclaimImages() }.exceptionOrNull() is CsgEditConflictException)
+                }
+                gateway.reclaimImages()
+                assertTrue(mirror.exists()) // still needed by recovery from the old base
+                store.compact(1)
+                gateway.reclaimImages()
+                assertFalse(mirror.exists())
+            }
+        }
+    }
+
+    @Test
+    fun cleanupRechecksRoomOwnershipAndDefersAnActiveReader() = runTest {
+        openRoom().useRoom { room ->
+            val original = roomImage(24)
+            seedRoom(room, original)
+            val path = temporary.newFile().absolutePath
+            CompiledScenarioStore(context(), path).use { store ->
+                val gateway = backend(room, store)
+                gateway.importScenarioFromRoom(1)
+                coordinator.retainForRead({ listOf(original.name) }) { Unit } // interrupted before release
+                val abandoned = roomImage(25)
+                store.queueRoomCleanup(original.name)
+                store.queueRoomCleanup(abandoned.name)
+                gateway.reclaimImages()
+                assertTrue(original.exists())
+                assertFalse(abandoned.exists())
+                val session = editor(store)
+                session.stage(ScenarioDelta.RemoveCondition(100))
+                session.stage(ScenarioDelta.RemoveAction(200))
+                session.commit()
+                gateway.exportScenarioToRoom(1)
+                assertTrue(original.exists())
+                assertEquals(listOf(original.name), store.pendingRoomCleanup())
+                assertTrue(room.scenarioDao().getImagePaths(1).isEmpty())
+            }
+            CompiledScenarioStore(context(), path).use { reopened ->
+                val fresh = ConditionImageWrites()
+                // Reproduce the bitmap repository's log-only failure, then retry.
+                CompiledScenarioBackend(room, reopened, fresh) { }.reclaimImages()
+                assertEquals(listOf(original.name), reopened.pendingRoomCleanup())
+                CompiledScenarioBackend(room, reopened, fresh) { paths ->
+                    paths.forEach { File(context().filesDir, it).delete() }
+                }.reclaimImages()
+                assertFalse(original.exists())
+                assertTrue(reopened.pendingRoomCleanup().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun corruptSqliteHeaderIsPreservedInsteadOfRecreatingAnEmptySidecar() {
+        val file = temporary.newFile()
+        CompiledScenarioStore(context(), file.absolutePath).use { seed(it) }
+        java.io.RandomAccessFile(file, "rw").use { it.write(ByteArray(16)) }
+        val damaged = file.readBytes()
+        val failure = runCatching {
+            CompiledScenarioStore(context(), file.absolutePath).use { it.listOverviews() }
+        }.exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(file.readBytes().contentEquals(damaged))
+    }
+
+    @Test
+    fun v2UpgradeReplaysOnlyVerifiedRowsAndRetiresUnprotectedAuthorization() {
+        val path = temporary.newFile().absolutePath
+        val previous = CompiledScenarioStore(context(), path, compactionByteRatio = 100.0).use { store ->
+            seed(store)
+            store.appendDelta(1, ScenarioDelta.UpdateActionName(200, "From v2"), store.openLazy(1)!!.revision).revision
+        }
+        SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("CREATE TABLE legacy AS SELECT id,version,name,summary_blob,snapshot_bytes,updated_at_ms," +
+                "incarnation,head_revision,graph_version,head_seq,journal_bytes,'untrusted' AS room_anchor FROM csg_scenario")
+            db.execSQL("DROP TABLE csg_scenario")
+            db.execSQL("ALTER TABLE legacy RENAME TO csg_scenario")
+            db.execSQL("CREATE UNIQUE INDEX legacy_id ON csg_scenario(id)")
+            db.execSQL("DROP TABLE csg_image_folder")
+            db.execSQL("DROP TABLE csg_room_cleanup")
+            db.version = 2
+        }
+        CompiledScenarioStore(context(), path).use { store ->
+            assertEquals("From v2", actionName(store.loadSnapshot(1)!!))
+            assertEquals(0, store.pendingDeltaCount(1))
+            assertNotEquals(previous.incarnation, store.openLazy(1)!!.revision.incarnation)
+            assertThrows(CsgEditConflictException::class.java) { store.reserveExport(1, false) }
+        }
+    }
+
+    @Test
+    fun replacingBytesOfAnImageScheduledForRemovalConflictsBeforeDeletion() = runTest {
+        openRoom().useRoom { room ->
+            val original = roomImage(26)
+            seedRoom(room, original)
+            CompiledScenarioStore(context(), null).use { store ->
+                val gateway = backend(room, store)
+                gateway.importScenarioFromRoom(1)
+                val session = editor(store)
+                session.stage(ScenarioDelta.RemoveCondition(100))
+                session.stage(ScenarioDelta.RemoveAction(200))
+                session.commit()
+                original.writeBytes(byteArrayOf(8, 7, 6, 5))
+                assertTrue(runCatching { gateway.exportScenarioToRoom(1) }.exceptionOrNull() is CsgEditConflictException)
+                assertEquals(listOf(original.name), room.scenarioDao().getImagePaths(1))
+                gateway.reclaimImages()
+                assertTrue(original.exists())
+            }
+        }
     }
 }
