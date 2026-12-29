@@ -244,5 +244,65 @@ int main() {
         std::cout << "[PASS] Tier B rejects prefixed 'x4.25' fixture (falls back to full OCR)\n";
     }
 
+    // Reject test on real label-only "SCORE" and non-numeric sentence from 01_sizes_weights_fonts.png.
+    {
+        for (const auto& neg : std::vector<std::pair<const char*, HudFixture>>{
+                 {"SCORE", {"SCORE", &img02, 70, 860, 210, 896, true}},
+                 {"non_numeric_01", {"non_numeric_01", &img01, 36, 818, 535, 868, true}},
+             }) {
+            const auto& f = neg.second;
+            const ImageRgba crop = cropRgba(*f.img, f.x0, f.y0, f.x1, f.y1);
+            std::vector<uint8_t> mask;
+            const auto line = findHudSingleLineCrop(crop.pixels.data(), static_cast<size_t>(crop.width) * 4u, crop.width, crop.height, &mask);
+            if (line.eligible) {
+                const auto m = bank.matchNumber(mask.data(), crop.width, line.tightBox, NumberFormat::AUTO);
+                assert(!m.matched);
+            }
+        }
+        std::cout << "[PASS] Tier B rejects real 'SCORE' label and non-numeric sentence (0 false accepts)\n";
+    }
+
+    // Isolation, geometry invalidation, polarity separation, and font-change reset tests.
+    {
+        HudNumericRoiCache cache;
+        const ImageRgba row5 = cropRgba(imgMono, 0, 5 * rowStridePx, imgMono.width, std::min(imgMono.height, 6 * rowStridePx - 15));
+        std::vector<uint8_t> mask;
+        const auto line = findHudSingleLineCrop(row5.pixels.data(), static_cast<size_t>(row5.width) * 4u, row5.width, row5.height, &mask);
+        assert(line.eligible);
+
+        const HudRoiBankKey keyA{1080, 2400, 10, 20, row5.width, row5.height, false};
+        const HudRoiBankKey keyB{1080, 2400, 200, 20, row5.width, row5.height, false}; // Different ROI
+        const HudRoiBankKey keyDark{1080, 2400, 10, 20, row5.width, row5.height, true}; // Different polarity
+
+        // Low-confidence teacher must NOT bootstrap.
+        assert(!cache.bootstrapFromTeacher(keyA, mask.data(), row5.width, line.tightBox, "1.234.567,890", 0.50f));
+        assert(cache.size() == 0);
+
+        // High-confidence teacher bootstraps keyA only (keyB and keyDark stay isolated).
+        assert(cache.bootstrapFromTeacher(keyA, mask.data(), row5.width, line.tightBox, "1.234.567,890", 0.96f));
+        assert(cache.find(keyA) != nullptr);
+        assert(cache.find(keyB) == nullptr);
+        assert(cache.find(keyDark) == nullptr);
+
+        // Consecutive fallbacks reset stale bank (simulates font/theme change).
+        cache.recordFallback(keyA);
+        cache.recordFallback(keyA);
+        assert(cache.find(keyA) != nullptr);
+        cache.recordHit(keyA); // Hit resets fallback counter
+        cache.recordFallback(keyA);
+        cache.recordFallback(keyA);
+        assert(cache.find(keyA) != nullptr);
+        cache.recordFallback(keyA); // 3rd consecutive fallback evicts stale bank
+        assert(cache.find(keyA) == nullptr);
+
+        // Re-bootstrap and verify screen geometry change invalidates all banks.
+        assert(cache.bootstrapFromTeacher(keyA, mask.data(), row5.width, line.tightBox, "1.234.567,890", 0.99f));
+        assert(cache.size() == 1);
+        cache.syncScreenGeometry(2400, 1080); // Rotated screen
+        assert(cache.size() == 0);
+
+        std::cout << "[PASS] HudNumericRoiCache isolation (ROI, polarity, low-conf teacher, 3-fallback reset, rotation invalidate)\n";
+    }
+
     return 0;
 }

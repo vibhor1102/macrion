@@ -43,6 +43,7 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
     ocrRoiCache.clear();
+    hudNumericRoiCache.clear();
     cachedFrameId = 0;
     return true;
 }
@@ -164,7 +165,66 @@ TextMatchingResult* TextMatcher::matchNumber(
         return &currentMatchingResult;
     }
 
-    // Recognize the text in the detectionArea
+    // Opt-in approximate HUD numeric fast path (disabled by default; strictly isolated from ocrRoiCache).
+    // Uses self-bootstrapped 16x24 1-bit glyph signatures taught by existing rec.ncnn OCR.
+    // On any miss, ambiguity, multi-line crop, or parse rejection, falls through to full DBNet+SVTR.
+    std::vector<uint8_t> hudBinaryMask;
+    HudLineCropResult hudLine;
+    HudRoiBankKey hudKey;
+    bool hudAttempted = false;
+    if (hudNumericFastPathEnabled) {
+        const cv::Mat screenCrop = screenImage.cropColor(detectionArea);
+        if (!screenCrop.empty()) {
+            hudLine = findHudSingleLineCrop(
+                    screenCrop.data,
+                    screenCrop.step,
+                    screenCrop.cols,
+                    screenCrop.rows,
+                    &hudBinaryMask);
+            if (hudLine.eligible) {
+                hudAttempted = true;
+                const cv::Rect screenRoi = screenImage.getRoi();
+                hudKey = HudRoiBankKey{
+                        screenRoi.width,
+                        screenRoi.height,
+                        detectionArea.x,
+                        detectionArea.y,
+                        detectionArea.width,
+                        detectionArea.height,
+                        hudLine.bgLuma < 128};
+                if (HudGlyphBank* bank = hudNumericRoiCache.find(hudKey)) {
+                    const HudGlyphMatchResult fast = bank->matchNumber(
+                            hudBinaryMask.data(),
+                            screenCrop.cols,
+                            hudLine.tightBox,
+                            numberFormat);
+                    constexpr float kApproxFastPathScore = 95.0f;
+                    if (fast.matched && static_cast<int>(kApproxFastPathScore) >= threshold) {
+                        hudNumericRoiCache.recordHit(hudKey);
+                        currentMatchingResult.updateResults(
+                                detectionArea,
+                                cv::Rect(hudLine.tightBox.x, hudLine.tightBox.y, hudLine.tightBox.width, hudLine.tightBox.height),
+                                kApproxFastPathScore,
+                                fast.parsedNumber,
+                                fast.recognizedText);
+                        currentMatchingResult.setCandidates({TextCandidate{
+                                cv::Rect(detectionArea.x + hudLine.tightBox.x,
+                                         detectionArea.y + hudLine.tightBox.y,
+                                         hudLine.tightBox.width,
+                                         hudLine.tightBox.height),
+                                fast.recognizedText,
+                                kApproxFastPathScore / 100.0f,
+                                kApproxFastPathScore}});
+                        currentMatchingResult.markResultAsDetected();
+                        return &currentMatchingResult;
+                    }
+                    hudNumericRoiCache.recordFallback(hudKey);
+                }
+            }
+        }
+    }
+
+    // Recognize the text in the detectionArea (exact teacher / default pipeline)
     auto recognizerResults = recognizeText(screenImage, detectionArea, defaultRecognitionModelId);
 
     std::vector<TextCandidate> candidates;
@@ -217,6 +277,22 @@ TextMatchingResult* TextMatcher::matchNumber(
     if (currentMatchingResult.getRecognizedText().empty() && !fallbackRecognizedText.empty()) {
         currentMatchingResult.setRecognizedText(fallbackRecognizedText);
     }
+
+    // Bootstrap per-ROI glyph bank from a single clean, high-confidence numeric teacher read.
+    if (hudAttempted && recognizerResults.size() == 1 && currentMatchingResult.isDetected()) {
+        const auto& teacher = recognizerResults.front();
+        const cv::Mat screenCrop = screenImage.cropColor(detectionArea);
+        if (!screenCrop.empty() && !hudBinaryMask.empty()) {
+            hudNumericRoiCache.bootstrapFromTeacher(
+                    hudKey,
+                    hudBinaryMask.data(),
+                    screenCrop.cols,
+                    hudLine.tightBox,
+                    teacher.text,
+                    teacher.confidence);
+        }
+    }
+
     currentMatchingResult.setCandidates(std::move(candidates));
 
     return &currentMatchingResult;

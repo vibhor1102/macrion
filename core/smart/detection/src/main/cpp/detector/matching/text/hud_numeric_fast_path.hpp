@@ -428,6 +428,131 @@ namespace smartautoclicker {
         }
     };
 
+    /**
+     * Isolation key for per-ROI opt-in HUD glyph banks.
+     * Separates banks across screen geometry, ROI coordinates/dimensions, and background polarity.
+     */
+    struct HudRoiBankKey {
+        int screenWidth = 0;
+        int screenHeight = 0;
+        int roiX = 0;
+        int roiY = 0;
+        int roiWidth = 0;
+        int roiHeight = 0;
+        bool darkBackground = false;
+
+        bool operator==(const HudRoiBankKey& o) const {
+            return screenWidth == o.screenWidth &&
+                   screenHeight == o.screenHeight &&
+                   roiX == o.roiX &&
+                   roiY == o.roiY &&
+                   roiWidth == o.roiWidth &&
+                   roiHeight == o.roiHeight &&
+                   darkBackground == o.darkBackground;
+        }
+    };
+
+    /**
+     * Bounded, geometry-aware cache of per-ROI approximate HudGlyphBank entries.
+     * - Invalidates all entries when screen dimensions change.
+     * - Automatically resets a bank after `kResetBankAfterFallbacks` consecutive misses
+     *   (e.g., font/theme change) so the next clean teacher read re-bootstraps it.
+     * - Strictly separate from TextMatcher's shared OcrRoiCache so Text conditions
+     *   sharing the same ROI always receive full neural OCR results.
+     */
+    class HudNumericRoiCache {
+    public:
+        static constexpr size_t kMaxEntries = 16;
+        static constexpr int kResetBankAfterFallbacks = 3;
+        static constexpr float kTeacherMinConfidence = 0.90f;
+
+        struct Entry {
+            HudRoiBankKey key;
+            HudGlyphBank bank;
+            int consecutiveFallbacks = 0;
+        };
+
+        void clear() {
+            entries_.clear();
+            activeScreenWidth_ = 0;
+            activeScreenHeight_ = 0;
+        }
+
+        [[nodiscard]] size_t size() const { return entries_.size(); }
+
+        void syncScreenGeometry(int screenWidth, int screenHeight) {
+            if (activeScreenWidth_ != screenWidth || activeScreenHeight_ != screenHeight) {
+                entries_.clear();
+                activeScreenWidth_ = screenWidth;
+                activeScreenHeight_ = screenHeight;
+            }
+        }
+
+        [[nodiscard]] HudGlyphBank* find(const HudRoiBankKey& key) {
+            syncScreenGeometry(key.screenWidth, key.screenHeight);
+            for (auto& e : entries_) {
+                if (e.key == key) return &e.bank;
+            }
+            return nullptr;
+        }
+
+        void recordHit(const HudRoiBankKey& key) {
+            for (auto& e : entries_) {
+                if (e.key == key) {
+                    e.consecutiveFallbacks = 0;
+                    return;
+                }
+            }
+        }
+
+        void recordFallback(const HudRoiBankKey& key) {
+            for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+                if (it->key == key) {
+                    ++it->consecutiveFallbacks;
+                    if (it->consecutiveFallbacks >= kResetBankAfterFallbacks) {
+                        entries_.erase(it);
+                    }
+                    return;
+                }
+            }
+        }
+
+        bool bootstrapFromTeacher(
+                const HudRoiBankKey& key,
+                const uint8_t* binaryMask,
+                int fullWidth,
+                const HudBox& lineBox,
+                std::string_view teacherText,
+                float teacherConfidence
+        ) {
+            if (teacherConfidence < kTeacherMinConfidence) return false;
+            syncScreenGeometry(key.screenWidth, key.screenHeight);
+
+            for (auto& e : entries_) {
+                if (e.key == key) {
+                    const bool ok = e.bank.learnFromTeacher(binaryMask, fullWidth, lineBox, teacherText);
+                    if (ok) e.consecutiveFallbacks = 0;
+                    return ok;
+                }
+            }
+
+            HudGlyphBank bank;
+            if (!bank.learnFromTeacher(binaryMask, fullWidth, lineBox, teacherText)) {
+                return false;
+            }
+            if (entries_.size() >= kMaxEntries) {
+                entries_.erase(entries_.begin());
+            }
+            entries_.push_back(Entry{key, std::move(bank), 0});
+            return true;
+        }
+
+    private:
+        int activeScreenWidth_ = 0;
+        int activeScreenHeight_ = 0;
+        std::vector<Entry> entries_;
+    };
+
 } // namespace smartautoclicker
 
 #endif // MACRION_HUD_NUMERIC_FAST_PATH_HPP
