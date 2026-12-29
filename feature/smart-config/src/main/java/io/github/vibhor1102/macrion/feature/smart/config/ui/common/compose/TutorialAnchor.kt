@@ -78,7 +78,7 @@ fun Modifier.tutorialAnchor(
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    LifecycleStartEffect(type, enabled, currentClick, lifecycleOwner = lifecycleOwner) {
+    LifecycleStartEffect(type, enabled, lifecycleOwner = lifecycleOwner) {
         if (enabled && currentClick != null) {
             manager.setClickHandler(type) { currentClick?.invoke() }
         }
@@ -116,6 +116,7 @@ fun Modifier.tutorialTextAnchor(
     if (!isMonitoring) return this
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentText by rememberUpdatedState(text)
 
     LaunchedEffect(type, text, lifecycleOwner) {
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
@@ -123,8 +124,8 @@ fun Modifier.tutorialTextAnchor(
         }
     }
 
-    LifecycleStartEffect(type, text, lifecycleOwner = lifecycleOwner) {
-        manager.updateText(type, text)
+    LifecycleStartEffect(type, lifecycleOwner = lifecycleOwner) {
+        manager.updateText(type, currentText)
         onStopOrDispose {
             manager.updateText(type, null)
         }
