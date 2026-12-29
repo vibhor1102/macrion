@@ -41,6 +41,39 @@ internal object NativeFrameCopy {
         return copyRgbaToBitmap(buffer, offset, rowStride, pixelStride, bitmap)
     }
 
+    fun createGrid(): Long = if (loaded) createTileGrid() else 0L
+
+    fun destroyGrid(handle: Long) {
+        if (loaded && handle != 0L) destroyTileGrid(handle)
+    }
+
+    fun tryCopyWithGrid(
+        handle: Long,
+        buffer: ByteBuffer,
+        offset: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        bitmap: Bitmap,
+        frameGen: Long,
+        resetGrid: Boolean,
+        outRowMaxVersion: LongArray,
+        outTileVersion: LongArray,
+    ): Int {
+        if (!loaded || handle == 0L || !buffer.isDirect) return -1
+        return copyRgbaToBitmapWithGrid(
+            handle = handle,
+            srcBuffer = buffer,
+            srcOffset = offset,
+            rowStride = rowStride,
+            pixelStride = pixelStride,
+            bitmap = bitmap,
+            frameGen = frameGen,
+            resetGrid = resetGrid,
+            outRowMaxVersion = outRowMaxVersion,
+            outTileVersion = outTileVersion,
+        )
+    }
+
     @JvmStatic
     private external fun copyRgbaToBitmap(
         srcBuffer: ByteBuffer,
@@ -49,4 +82,24 @@ internal object NativeFrameCopy {
         pixelStride: Int,
         bitmap: Bitmap,
     ): Boolean
+
+    @JvmStatic
+    private external fun createTileGrid(): Long
+
+    @JvmStatic
+    private external fun destroyTileGrid(handle: Long)
+
+    @JvmStatic
+    private external fun copyRgbaToBitmapWithGrid(
+        handle: Long,
+        srcBuffer: ByteBuffer,
+        srcOffset: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        bitmap: Bitmap,
+        frameGen: Long,
+        resetGrid: Boolean,
+        outRowMaxVersion: LongArray,
+        outTileVersion: LongArray,
+    ): Int
 }

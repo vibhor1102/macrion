@@ -317,8 +317,12 @@ class DisplayRecorder @Inject internal constructor(
     }
 }
 
-/** A captured screen bitmap paired with a monotonic generation ID that changes on every new frame or reader reset. */
-data class CapturedFrame(val bitmap: Bitmap, val generation: Long)
+/** A captured screen bitmap paired with a monotonic generation ID and optional immutable dirty-tile snapshot. */
+data class CapturedFrame(
+    val bitmap: Bitmap,
+    val generation: Long,
+    val tileGrid: FrameTileGrid? = null,
+)
 
 /** How long to wait for a screenshot frame, in milliseconds. */
 private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2_000L

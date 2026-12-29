@@ -604,7 +604,7 @@ class DetectorEngine @Inject constructor(
             displayRecorder.acquireLatestFrame()?.let { screenFrame ->
                 if (!isReadyToProcessFrame()) return@let
                 val processingDurationNs = measureNanoTime {
-                    scenarioProcessor?.process(screenFrame.bitmap, screenFrame.generation)
+                    scenarioProcessor?.process(screenFrame.bitmap, screenFrame.generation, screenFrame.tileGrid)
                 }
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 
