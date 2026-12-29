@@ -27,7 +27,7 @@ using namespace smartautoclicker;
 
 bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     alphabetRecognizers.clear();
-    cropCache.clear();
+    cropLruCache.clear();
 
     for (auto const& [id, path] : models) {
         AlphabetRecognizer recognizer;
@@ -190,23 +190,6 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
         const auto& detectionResult = detectionResults[idx];
         const cv::Mat& crop = detectionResult.crop;
         if (crop.empty()) continue;
-
-        // Per-crop exact pixel-hash LRU: skip the 4.3 MB SVTR Transformer for unchanged lines
-        // when another line inside the same OCR ROI changed.
-        const auto cropDigest = ocr_opt::computeRoiDigest(
-                crop.data, crop.step, crop.cols, crop.rows, crop.channels());
-        if (cropDigest.isFlat()) continue;
-
-        uint64_t modelHash = 14695981039346656037ULL;
-        for (unsigned char ch : recognitionModelId) {
-            modelHash ^= ch;
-            modelHash *= 1099511628211ULL;
-        }
-        const uint64_t cropCacheKey = cropDigest.hash ^ (modelHash + 0x9e3779b97f4a7c15ULL);
-        if (const auto* cached = cropCache.get(cropCacheKey)) {
-            results.push_back({detectionResult.boundingBox, cached->text, cached->confidence});
-            continue;
-        }
 
         const int naturalWidth = paddleCtcNaturalWidth(crop.cols, crop.rows);
         const auto windows = paddleCtcWindowPlan(naturalWidth);

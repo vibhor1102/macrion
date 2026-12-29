@@ -255,8 +255,9 @@ namespace smartautoclicker {
             _mm256_storeu_si256(reinterpret_cast<__m256i*>(outErr + x), h);
         }
 #elif defined(__ARM_NEON)
-        const uint8x8_t vConst = vld1_u8(std::array<uint8_t, 8>{
-                c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]}.data());
+        const std::array<uint8_t, 8> kConst = {
+                c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]};
+        const uint8x8_t vConst = vld1_u8(kConst.data());
         for (; x + 4 <= width; x += 4) {
             const uint8x16_t vPx = vld1q_u8(rgbaRow + x * 4);
             const uint16x8_t dLo = vabdl_u8(vget_low_u8(vPx), vConst);
