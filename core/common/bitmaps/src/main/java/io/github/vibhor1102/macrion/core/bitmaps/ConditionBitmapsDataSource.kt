@@ -41,6 +41,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -50,7 +51,17 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     private val appDataDir: File,
 ) {
 
+    internal val dispatcher: CoroutineDispatcher get() = ioDispatcher
+
+    private data class CachedDimensions(
+        val fileLength: Long,
+        val lastModified: Long,
+        val width: Int,
+        val height: Int,
+    )
+
     private val imageWriteMutex = Mutex()
+    private val dimensionsCache = ConcurrentHashMap<String, CachedDimensions>()
 
     /** Convert raw pixels and keep the source available until the database has committed the new path. */
     suspend fun migrateLegacyBitmap(path: String, width: Int, height: Int): MigratedConditionBitmap? {
@@ -177,13 +188,45 @@ internal class ConditionBitmapsDataSource @Inject constructor(
         }
 
         return try {
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, options)
-            val fileWidth = options.outWidth
-            val fileHeight = options.outHeight
-            if (fileWidth <= 0 || fileHeight <= 0) {
-                Log.w(TAG, "Invalid condition bitmap dimensions: $path")
-                return null
+            val fileLength = file.length()
+            val lastModified = file.lastModified()
+            val fullSizeRequested = targetWidth == 0 && targetHeight == 0
+
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+
+            val fileWidth: Int
+            val fileHeight: Int
+            if (fullSizeRequested) {
+                // Single-pass decode when full resolution is explicitly requested.
+                options.inJustDecodeBounds = false
+                options.inSampleSize = 1
+                val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
+                if (bitmap == null) {
+                    Log.w(TAG, "Could not decode condition bitmap pixels: $path")
+                    return null
+                }
+                dimensionsCache[path] = CachedDimensions(fileLength, lastModified, bitmap.width, bitmap.height)
+                return bitmap
+            }
+
+            val cached = dimensionsCache[path]?.takeIf {
+                it.fileLength == fileLength && it.lastModified == lastModified
+            }
+            if (cached != null) {
+                fileWidth = cached.width
+                fileHeight = cached.height
+            } else {
+                options.inJustDecodeBounds = true
+                BitmapFactory.decodeFile(file.absolutePath, options)
+                fileWidth = options.outWidth
+                fileHeight = options.outHeight
+                if (fileWidth <= 0 || fileHeight <= 0) {
+                    Log.w(TAG, "Invalid condition bitmap dimensions: $path")
+                    return null
+                }
+                dimensionsCache[path] = CachedDimensions(fileLength, lastModified, fileWidth, fileHeight)
             }
 
             options.apply {
@@ -194,6 +237,7 @@ internal class ConditionBitmapsDataSource @Inject constructor(
 
             val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
             if (bitmap == null) {
+                dimensionsCache.remove(path)
                 Log.w(TAG, "Could not decode condition bitmap pixels: $path")
                 return null
             }
@@ -209,6 +253,7 @@ internal class ConditionBitmapsDataSource @Inject constructor(
 
     suspend fun deleteBitmaps(paths: List<String>): Unit = withContext(ioDispatcher) {
         paths.forEach { path ->
+            dimensionsCache.remove(path)
             val file = File(appDataDir, path)
             if (!file.isFile) return@forEach
 

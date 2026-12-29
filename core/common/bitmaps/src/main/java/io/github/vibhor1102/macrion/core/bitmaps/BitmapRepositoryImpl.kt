@@ -20,18 +20,53 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.core.graphics.createBitmap
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
-internal class BitmapRepositoryImpl @Inject constructor(
+internal class BitmapRepositoryImpl(
     private val bitmapLRUCache: BitmapLRUCache,
     private val conditionBitmapsDataSource: ConditionBitmapsDataSource,
+    private val decodeLoader: suspend (path: String, width: Int, height: Int) -> Bitmap? =
+        conditionBitmapsDataSource::loadBitmap,
 ) : BitmapRepository {
 
-    // Keep a decode in progress from filling the cache after its image has been removed.
-    private val conditionFiles = Mutex()
+    @Inject
+    constructor(
+        bitmapLRUCache: BitmapLRUCache,
+        conditionBitmapsDataSource: ConditionBitmapsDataSource,
+    ) : this(
+        bitmapLRUCache = bitmapLRUCache,
+        conditionBitmapsDataSource = conditionBitmapsDataSource,
+        decodeLoader = conditionBitmapsDataSource::loadBitmap,
+    )
+
+    private class InFlightDecode(
+        val key: BitmapCacheKey.Condition,
+        val startedEpoch: Long,
+        val clearEpoch: Long,
+        val deferred: CompletableDeferred<Bitmap?> = CompletableDeferred(),
+        var waiters: Int = 1,
+        var job: Job? = null,
+    )
+
+    // Metadata mutex is held only for in-memory map/epoch updates, never across disk IO or PNG decode.
+    private val stateMutex = Mutex()
+    private val decodeScope = CoroutineScope(SupervisorJob() + conditionBitmapsDataSource.dispatcher)
+    private val inFlight = mutableMapOf<BitmapCacheKey.Condition, InFlightDecode>()
+    private val deletingPaths = mutableSetOf<String>()
+    private val deleteSignals = mutableMapOf<String, CompletableDeferred<Unit>>()
+    private val pathDeletedEpoch = mutableMapOf<String, Long>()
+    private val epochCounter = AtomicLong(0L)
+    private val cacheClearEpoch = AtomicLong(0L)
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
         conditionBitmapsDataSource.createConditionBitmap(bitmap)
@@ -39,12 +74,98 @@ internal class BitmapRepositoryImpl @Inject constructor(
     override suspend fun conditionImageFilesExist(paths: Set<String>): Boolean =
         conditionBitmapsDataSource.filesExist(paths)
 
-    override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? =
-        bitmapLRUCache.getImageConditionBitmap(path, width, height) ?: conditionFiles.withLock {
-            bitmapLRUCache.getImageConditionBitmapOrDefault(path, width, height) {
-                conditionBitmapsDataSource.loadBitmap(path, width, height)
+    override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? {
+        bitmapLRUCache.getImageConditionBitmap(path, width, height)?.let { return it }
+
+        val key = BitmapCacheKey.Condition(path, width, height)
+        while (true) {
+            var deleteSignal: CompletableDeferred<Unit>? = null
+            var entry: InFlightDecode? = null
+
+            stateMutex.withLock {
+                bitmapLRUCache.getImageConditionBitmap(path, width, height)?.let { return it }
+
+                if (path in deletingPaths) {
+                    deleteSignal = deleteSignals.getOrPut(path) { CompletableDeferred() }
+                } else {
+                    val existing = inFlight[key]
+                    if (existing != null) {
+                        existing.waiters += 1
+                        entry = existing
+                    } else {
+                        val created = InFlightDecode(
+                            key = key,
+                            startedEpoch = epochCounter.incrementAndGet(),
+                            clearEpoch = cacheClearEpoch.get(),
+                        )
+                        inFlight[key] = created
+                        created.job = launchDecode(created)
+                        entry = created
+                    }
+                }
+            }
+
+            if (deleteSignal != null) {
+                deleteSignal!!.await()
+                continue
+            }
+
+            val activeEntry = entry!!
+            try {
+                return activeEntry.deferred.await()
+            } catch (cancelled: CancellationException) {
+                stateMutex.withLock {
+                    activeEntry.waiters -= 1
+                    if (activeEntry.waiters <= 0 && inFlight[key] === activeEntry) {
+                        inFlight.remove(key)
+                        activeEntry.job?.cancel(cancelled)
+                    }
+                }
+                throw cancelled
             }
         }
+    }
+
+    private fun launchDecode(entry: InFlightDecode): Job = decodeScope.launch {
+        var decoded: Bitmap? = null
+        var failure: Throwable? = null
+        try {
+            decoded = decodeLoader(entry.key.path, entry.key.width, entry.key.height)
+        } catch (cancelled: CancellationException) {
+            failure = cancelled
+        } catch (error: Throwable) {
+            failure = error
+        }
+
+        stateMutex.withLock {
+            if (inFlight[entry.key] === entry) {
+                inFlight.remove(entry.key)
+            }
+            val invalidatedByDelete = entry.key.path in deletingPaths ||
+                (pathDeletedEpoch[entry.key.path] ?: 0L) > entry.startedEpoch
+            val invalidatedByClear = cacheClearEpoch.get() != entry.clearEpoch
+
+            if (inFlight.isEmpty() && deletingPaths.isEmpty()) {
+                pathDeletedEpoch.clear()
+            }
+
+            if (failure != null) {
+                entry.deferred.completeExceptionally(failure)
+            } else if (invalidatedByDelete) {
+                entry.deferred.complete(null)
+            } else {
+                if (!invalidatedByClear && decoded != null) {
+                    bitmapLRUCache.putImageConditionBitmap(
+                        entry.key.path,
+                        entry.key.width,
+                        entry.key.height,
+                        decoded,
+                    )
+                }
+                entry.deferred.complete(decoded)
+            }
+        }
+    }
 
     override fun getDisplayRecorderBitmap(width: Int, height: Int): Bitmap =
         bitmapLRUCache.getDisplayRecorderBitmapOrDefault(width, height) {
@@ -52,11 +173,34 @@ internal class BitmapRepositoryImpl @Inject constructor(
         } ?: throw IllegalStateException("Can't create display recorder bitmap with size $width/$height")
 
     override suspend fun deleteImageConditionBitmaps(paths: List<String>) {
-        conditionFiles.withLock {
-            try {
-                conditionBitmapsDataSource.deleteBitmaps(paths)
-            } finally {
-                bitmapLRUCache.removeImageConditionBitmaps(paths)
+        if (paths.isEmpty()) return
+        val distinctPaths = paths.distinct()
+        val targetJobs: List<Job>
+
+        stateMutex.withLock {
+            val epoch = epochCounter.incrementAndGet()
+            for (path in distinctPaths) {
+                pathDeletedEpoch[path] = epoch
+                deletingPaths.add(path)
+                deleteSignals.getOrPut(path) { CompletableDeferred() }
+            }
+            bitmapLRUCache.removeImageConditionBitmaps(distinctPaths)
+            targetJobs = inFlight.values
+                .filter { it.key.path in distinctPaths }
+                .mapNotNull { it.job }
+        }
+
+        try {
+            // Wait only for decodes of the deleted paths; unrelated paths stay fully concurrent.
+            targetJobs.forEach { it.join() }
+            conditionBitmapsDataSource.deleteBitmaps(distinctPaths)
+        } finally {
+            stateMutex.withLock {
+                bitmapLRUCache.removeImageConditionBitmaps(distinctPaths)
+                for (path in distinctPaths) {
+                    deletingPaths.remove(path)
+                    deleteSignals.remove(path)?.complete(Unit)
+                }
             }
         }
     }
@@ -65,6 +209,7 @@ internal class BitmapRepositoryImpl @Inject constructor(
         conditionBitmapsDataSource.migrateLegacyBitmap(path, width, height)
 
     override fun clearCache() {
+        cacheClearEpoch.incrementAndGet()
         bitmapLRUCache.evictAll()
     }
 
