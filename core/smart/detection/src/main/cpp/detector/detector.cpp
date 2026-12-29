@@ -74,6 +74,23 @@ void Detector::clearTemplateKeyHandles() {
     templateKeyToHandle.clear();
 }
 
+int Detector::registerTextQuery(const std::string& conditionText, const std::string& recognitionModelId) {
+    const std::string composite = recognitionModelId + '\0' + conditionText;
+    auto it = textQueryToHandle.find(composite);
+    if (it != textQueryToHandle.end()) {
+        return it->second;
+    }
+    const int handle = static_cast<int>(textQueryTable.size());
+    textQueryTable.push_back(TextQueryEntry{conditionText, recognitionModelId});
+    textQueryToHandle.emplace(composite, handle);
+    return handle;
+}
+
+void Detector::clearTextQueryHandles() {
+    textQueryTable.clear();
+    textQueryToHandle.clear();
+}
+
 int Detector::evaluateConditionsBatch(
         int op,
         const int* descriptors,
@@ -137,10 +154,42 @@ int Detector::evaluateConditionsBatch(
             out[4] = static_cast<double>(res->getResultAreaWidth());
             out[5] = static_cast<double>(res->getResultAreaHeight());
             out[6] = res->getResultConfidence();
+        } else if (type == BatchConditionType::NUMBER) {
+            const auto format = static_cast<NumberFormat>(payload);
+            const auto* res = detectNumber(roi, threshold, format);
+            isDetected = res->isDetected();
+            out[0] = static_cast<double>(BatchResultStatus::EVALUATED);
+            out[1] = isDetected ? 1.0 : 0.0;
+            out[2] = static_cast<double>(res->getResultAreaCenterX());
+            out[3] = static_cast<double>(res->getResultAreaCenterY());
+            out[4] = static_cast<double>(res->getResultAreaWidth());
+            out[5] = static_cast<double>(res->getResultAreaHeight());
+            // Match jni_detection_result.cpp: normalize OCR 0..100 score to 0..1.
+            out[6] = res->getResultConfidence() / 100.0;
+            out[7] = res->getRecognizedNumber();
+        } else if (type == BatchConditionType::TEXT) {
+            if (payload < 0 || static_cast<size_t>(payload) >= textQueryTable.size()) {
+                out[0] = static_cast<double>(BatchResultStatus::CACHE_MISS);
+                return i + 1;
+            }
+            const auto& entry = textQueryTable[static_cast<size_t>(payload)];
+            const auto* res = textMatcher->matchText(
+                    *screenImage, entry.conditionText, entry.recognitionModelId, roi, threshold);
+            isDetected = res->isDetected();
+            out[0] = static_cast<double>(BatchResultStatus::EVALUATED);
+            out[1] = isDetected ? 1.0 : 0.0;
+            out[2] = static_cast<double>(res->getResultAreaCenterX());
+            out[3] = static_cast<double>(res->getResultAreaCenterY());
+            out[4] = static_cast<double>(res->getResultAreaWidth());
+            out[5] = static_cast<double>(res->getResultAreaHeight());
+            // Match jni_detection_result.cpp: normalize OCR 0..100 score to 0..1.
+            out[6] = res->getResultConfidence() / 100.0;
+            out[7] = res->getRecognizedNumber();
         } else {
             return i;
         }
 
+        if ((flags & FLAG_STOP_AFTER_EVAL) != 0) return i + 1;
         const bool fulfilled = (isDetected == shouldBeDetected);
         if (op == 1 && fulfilled) return i + 1;   // OR short-circuit
         if (op == 0 && !fulfilled) return i + 1;  // AND short-circuit

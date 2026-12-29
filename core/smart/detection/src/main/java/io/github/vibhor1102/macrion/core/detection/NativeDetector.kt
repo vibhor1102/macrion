@@ -304,6 +304,16 @@ class NativeDetector private constructor() : ImageDetector {
         clearTemplateKeysNative()
     }
 
+    override fun registerTextQuery(conditionText: String, recognitionModelId: String): Int {
+        if (isClosed) return -1
+        return registerTextQueryNative(conditionText, recognitionModelId)
+    }
+
+    override fun clearTextQueries() {
+        if (isClosed) return
+        clearTextQueryHandlesNative()
+    }
+
     override fun evaluateConditionsBatch(
         op: Int,
         descriptors: IntArray,
@@ -333,6 +343,13 @@ class NativeDetector private constructor() : ImageDetector {
     ): Int
 
     private external fun clearTemplateKeysNative()
+
+    private external fun registerTextQueryNative(
+        conditionText: String,
+        recognitionModelId: String,
+    ): Int
+
+    private external fun clearTextQueryHandlesNative()
 
     private external fun evaluateConditionsBatchNative(
         op: Int,

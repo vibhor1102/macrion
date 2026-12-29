@@ -110,20 +110,86 @@ internal class ScenarioProcessor(
 
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
         processingState.onProcessingStopped()
     }
 
     fun onCaptureGeometryChanged() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
         processingState.clearScreenConditionResults()
+    }
+
+    /** Outcome of a strictly synchronous, non-suspending borrowed-Image evaluation pass. */
+    sealed interface BorrowedFrameEvaluation {
+        data object NoMatch : BorrowedFrameEvaluation
+        data object NeedsFallback : BorrowedFrameEvaluation
+        data class Matched(
+            val event: ScreenEvent,
+            val results: ConditionsResults,
+            val detectedAtNs: Long?,
+        ) : BorrowedFrameEvaluation
+    }
+
+    /**
+     * Synchronously evaluates enabled screen events using batched native calls against an
+     * already-bound zero-copy Image plane. NEVER dispatches actions or suspends.
+     *
+     * Stops immediately on the first fulfilled event (so actions run strictly after Image.close())
+     * or returns [BorrowedFrameEvaluation.NeedsFallback] if a cold template requires bitmap loading.
+     */
+    fun evaluateBorrowedScreenEvents(frameGeneration: Long): BorrowedFrameEvaluation {
+        if (!processingState.areAllTriggerEventsDisabled()) {
+            return BorrowedFrameEvaluation.NeedsFallback
+        }
+        if (processingState.areAllEventsDisabled() || processingState.areAllScreenEventsDisabled()) {
+            return BorrowedFrameEvaluation.NoMatch
+        }
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        for (screenEvent in processingState.getScreenEvents()) {
+            if (canDispatchGesture?.invoke() == false) return BorrowedFrameEvaluation.NoMatch
+            if (!processingState.isEventEnabled(screenEvent.id)) continue
+            if (screenEvent.conditions.isEmpty()) continue
+            if (processingState.isCooldownRunning(screenEvent)) continue
+
+            val results = conditionsVerifier.verifyScreenConditionsBatchedSync(
+                operator = screenEvent.conditionOperator,
+                conditions = screenEvent.conditions,
+            ) ?: return BorrowedFrameEvaluation.NeedsFallback
+
+            if (results.fulfilled == true) {
+                return BorrowedFrameEvaluation.Matched(
+                    event = screenEvent,
+                    results = results,
+                    detectedAtNs = getReportSessionTimestampNs(),
+                )
+            }
+        }
+        return BorrowedFrameEvaluation.NoMatch
+    }
+
+    /**
+     * Executes the matched event's actions AFTER the borrowed Image has been closed.
+     */
+    suspend fun completeBorrowedFrameMatch(match: BorrowedFrameEvaluation.Matched) {
+        val conditionResults = progressListener?.let { match.results.getAllScreenConditionsResults() }.orEmpty()
+        val executed = executeEventActions(match.event, match.results, conditionResults, match.detectedAtNs)
+        if (executed) {
+            processingState.startCooldownIfNeeded(match.event)
+            val conditionIds = match.event.conditions.map { it.id }
+            processingState.invalidateConditionResults(conditionIds)
+            conditionsVerifier.invalidateScreenResults(conditionIds)
+        }
+        actionExecutor.onScenarioLoopFinished()
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */

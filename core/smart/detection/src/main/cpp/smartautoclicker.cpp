@@ -518,6 +518,29 @@ extern "C" {
         detector->clearTemplateKeyHandles();
     }
 
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_registerTextQueryNative(
+            JNIEnv *env,
+            jobject self,
+            jstring conditionText,
+            jstring recognitionModelId
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !conditionText || !recognitionModelId) return -1;
+        const ScopedUtfChars nativeText(env, conditionText);
+        const ScopedUtfChars nativeModelId(env, recognitionModelId);
+        if (!nativeText.get() || !nativeModelId.get()) return -1;
+        return detector->registerTextQuery(std::string(nativeText.get()), std::string(nativeModelId.get()));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTextQueryHandlesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearTextQueryHandles();
+    }
+
     JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_evaluateConditionsBatchNative(
             JNIEnv *env,
             jobject self,

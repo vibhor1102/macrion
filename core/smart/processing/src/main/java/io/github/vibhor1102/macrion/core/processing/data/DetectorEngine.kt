@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.bitmaps.estimateDecodedConditionBitmapBytes
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.FrameBorrowOutcome
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
@@ -136,6 +137,8 @@ class DetectorEngine @Inject constructor(
 
     /** Scenario currently processed. Null if not detecting. */
     private var executionLimiterIntervalNs: Long? = null
+    /** Opt-in zero-copy borrowed Image plane + batched JNI pipeline (default false). */
+    internal var experimentalZeroCopyBatchedEnabled: Boolean = false
     /** Report timing receiver for the current detection session, or null when report generation is disabled. */
     private var activeDebugReportTimingListener: DebugReportTimingListener? = null
     private var debugSessionStarted = false
@@ -592,6 +595,9 @@ class DetectorEngine @Inject constructor(
         val limiterInterval = executionLimiterIntervalNs
         val minimumLoopDurationNs = limiterInterval ?: DEFAULT_MIN_PROCESSING_DURATION_NS
         val frameGeometryRevision = appliedGeometryRevision
+        // Monotonic negative IDs never collide with ImageReaderProxy's non-negative frameGeneration,
+        // ensuring same-frame cache reuse within one borrowed frame and zero stale reuse across frames.
+        var borrowedFrameSeq = 0L
         while (currentCoroutineContext().isActive && geometryRevision.get() == frameGeometryRevision) {
             if (debugSessionStarted) {
                 debuggingListener.awaitNextFrameCapacity()
@@ -599,6 +605,69 @@ class DetectorEngine @Inject constructor(
             }
             if (!isReadyToProcessFrame()) {
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
+                continue
+            }
+            val processor = scenarioProcessor
+            val detector = imageDetector
+            if (experimentalZeroCopyBatchedEnabled && processor != null && detector != null && !debugSessionStarted) {
+                val borrowedGen = -(++borrowedFrameSeq)
+                var borrowOutcome: FrameBorrowOutcome<ScenarioProcessor.BorrowedFrameEvaluation>? = null
+                val evalDurationNs = measureNanoTime {
+                    borrowOutcome = displayRecorder.withBorrowedFrame { buffer, offset, width, height, rowStride, pixelStride ->
+                        if (!detector.setScreenBuffer(buffer, offset, width, height, rowStride, pixelStride, appComponentsProvider.originalAppId)) {
+                            return@withBorrowedFrame null
+                        }
+                        try {
+                            processor.evaluateBorrowedScreenEvents(borrowedGen)
+                        } finally {
+                            detector.clearScreenImage()
+                        }
+                    }
+                }
+                when (val outcome = borrowOutcome) {
+                    is FrameBorrowOutcome.Borrowed -> {
+                        when (val eval = outcome.value) {
+                            is ScenarioProcessor.BorrowedFrameEvaluation.Matched -> {
+                                // Image is already closed before any suspending action runs.
+                                processor.completeBorrowedFrameMatch(eval)
+                            }
+                            is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback -> {
+                                displayRecorder.acquireLatestFrame()?.let { fallbackFrame ->
+                                    if (isReadyToProcessFrame()) {
+                                        processor.process(fallbackFrame.bitmap, fallbackFrame.generation)
+                                    }
+                                }
+                            }
+                            is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> Unit
+                        }
+                        activeDebugReportTimingListener?.onDetectionLoopProcessed(evalDurationNs)
+                        val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, evalDurationNs)
+                        if (waitMs > 0) {
+                            delayProcessingLoop(
+                                delayMs = waitMs,
+                                timingListener = activeDebugReportTimingListener,
+                                isExecutionLimiterEnabled = limiterInterval != null,
+                            )
+                        }
+                    }
+                    is FrameBorrowOutcome.Fallback -> {
+                        if (isReadyToProcessFrame()) {
+                            val processingDurationNs = measureNanoTime {
+                                processor.process(outcome.frame.bitmap, outcome.frame.generation)
+                            }
+                            activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
+                            val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
+                            if (waitMs > 0) {
+                                delayProcessingLoop(
+                                    delayMs = waitMs,
+                                    timingListener = activeDebugReportTimingListener,
+                                    isExecutionLimiterEnabled = limiterInterval != null,
+                                )
+                            }
+                        }
+                    }
+                    is FrameBorrowOutcome.NoFrame, null -> delay(NO_IMAGE_DELAY_MS.milliseconds)
+                }
                 continue
             }
             displayRecorder.acquireLatestFrame()?.let { screenFrame ->

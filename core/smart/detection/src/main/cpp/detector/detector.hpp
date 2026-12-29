@@ -42,10 +42,14 @@ namespace smartautoclicker {
     enum class BatchConditionType : int {
         IMAGE = 0,
         COLOR = 1,
+        NUMBER = 2,
+        TEXT = 3,
     };
 
     enum BatchConditionFlags : int {
         FLAG_SHOULD_BE_DETECTED = 1 << 0,
+        // Stops batch immediately after evaluating this slot so Kotlin can apply dynamic counter comparisons.
+        FLAG_STOP_AFTER_EVAL = 1 << 1,
     };
 
     enum class BatchResultStatus : int {
@@ -60,6 +64,11 @@ namespace smartautoclicker {
         int expectedHeight = 0;
     };
 
+    struct TextQueryEntry {
+        std::string conditionText;
+        std::string recognitionModelId;
+    };
+
     class Detector {
 
     private:
@@ -68,6 +77,8 @@ namespace smartautoclicker {
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
         std::vector<TemplateKeyEntry> templateKeyTable;
         std::unordered_map<std::string, int> templateKeyToHandle;
+        std::vector<TextQueryEntry> textQueryTable;
+        std::unordered_map<std::string, int> textQueryToHandle;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -84,6 +95,9 @@ namespace smartautoclicker {
 
         int registerTemplateKey(const std::string& cacheKey, int expectedWidth, int expectedHeight);
         void clearTemplateKeyHandles();
+
+        int registerTextQuery(const std::string& conditionText, const std::string& recognitionModelId);
+        void clearTextQueryHandles();
 
         /**
          * Evaluates a flat primitive batch of IMAGE (prepared cache hit) and COLOR conditions

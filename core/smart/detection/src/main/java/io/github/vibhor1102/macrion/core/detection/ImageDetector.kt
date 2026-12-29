@@ -72,9 +72,17 @@ interface ImageDetector : AutoCloseable {
     /** Clear registered batch template key handles. */
     fun clearTemplateKeys() {}
 
+    /** Register a text query once and receive a compact integer handle for batch calls. */
+    fun registerTextQuery(conditionText: String, recognitionModelId: String): Int = -1
+
+    /** Clear registered batch text query handles. */
+    fun clearTextQueries() {}
+
     /**
-     * Evaluate a flat primitive batch of IMAGE (cached) and COLOR conditions in one JNI call.
-     * Returns the number of slots inspected (including short-circuit or CACHE_MISS stop).
+     * Evaluate a flat primitive batch of IMAGE (cached), COLOR, NUMBER, and TEXT (registered)
+     * conditions in one JNI call.
+     * Returns the number of slots inspected (including short-circuit, FLAG_STOP_AFTER_EVAL,
+     * or CACHE_MISS stop).
      */
     fun evaluateConditionsBatch(op: Int, descriptors: IntArray, count: Int, outResults: DoubleArray): Int = 0
 
