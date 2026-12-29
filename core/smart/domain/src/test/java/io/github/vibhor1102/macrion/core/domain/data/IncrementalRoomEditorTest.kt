@@ -502,6 +502,34 @@ class IncrementalRoomEditorTest {
             )
             assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
             assertTrue(db.actionDao().getEventsToggles(toggleAction.id.databaseId).isEmpty())
+
+            // Also verify legacy hidden rows already persisted under toggleAll=true are removed on save.
+            val otherContent = checkNotNull(ds.getScenarioContent(otherId))
+            val otherDbEventId = otherContent.screenEvents.first().id.databaseId
+            val refreshed = checkNotNull(ds.getScenarioContent(id))
+            val e1Refreshed = refreshed.screenEvents.first()
+            val toggleAllAction = e1Refreshed.actions[1] as ToggleEvent
+            db.actionDao().addEventToggles(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity(
+                        id = 0L,
+                        actionId = toggleAllAction.id.databaseId,
+                        toggleEventId = otherDbEventId,
+                        type = io.github.vibhor1102.macrion.core.database.entity.EventToggleType.ENABLE,
+                    ),
+                ),
+            )
+            val withLegacyHidden = checkNotNull(ds.getScenarioContent(id))
+            val e1Legacy = withLegacyHidden.screenEvents.first()
+            val editedAction = (e1Legacy.actions[1] as ToggleEvent).copy(name = "Toggle All Edited")
+            val cleanupDelta = ScenarioDeltaBuilder.build(
+                withLegacyHidden,
+                withLegacyHidden.scenario,
+                listOf(e1Legacy.copy(actions = listOf(e1Legacy.actions[0], editedAction, e1Legacy.actions[2])), withLegacyHidden.screenEvents[1]),
+                withLegacyHidden.counters,
+            )
+            assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(cleanupDelta) {})
+            assertTrue(db.actionDao().getEventsToggles(toggleAllAction.id.databaseId).isEmpty())
         } finally {
             db.close()
         }
