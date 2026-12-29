@@ -274,4 +274,36 @@ class BulkScenarioSqliteInserterBenchmarkTest {
             db.close()
         }
     }
+
+    @Test
+    fun schemaDriftGuard_everyHandwrittenColumnListMatchesPragmaTableInfo() = runTest {
+        val db = newDb(AtomicInteger(0))
+        try {
+            val sqlite = db.openHelper.readableDatabase
+            val expectedByTable = listOf(
+                Triple("event_table", BulkScenarioSqliteInserter.EVENT_COLUMNS, true),
+                Triple("condition_table", BulkScenarioSqliteInserter.CONDITION_COLUMNS, true),
+                Triple("action_table", BulkScenarioSqliteInserter.ACTION_COLUMNS, true),
+                Triple("counters_table", BulkScenarioSqliteInserter.COUNTER_COLUMNS, false),
+            )
+            for ((table, handwritten, hasAutoId) in expectedByTable) {
+                val actualCols = mutableSetOf<String>()
+                sqlite.query("PRAGMA table_info(`$table`)").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(1)
+                        if (hasAutoId && name == "id") continue
+                        actualCols += name
+                    }
+                }
+                assertEquals(
+                    "Schema drift detected on $table! Update BulkScenarioSqliteInserter column list.",
+                    actualCols,
+                    handwritten.toSet(),
+                )
+                assertEquals("Duplicate column in handwritten list for $table", handwritten.size, handwritten.toSet().size)
+            }
+        } finally {
+            db.close()
+        }
+    }
 }

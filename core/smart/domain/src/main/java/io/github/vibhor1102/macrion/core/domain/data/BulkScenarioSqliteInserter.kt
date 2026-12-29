@@ -180,12 +180,39 @@ internal object BulkScenarioSqliteInserter {
         scenarioDbId
     }
 
+    internal val EVENT_COLUMNS = listOf(
+        "scenario_id", "name", "operator", "priority", "enabled_on_start",
+        "type", "keep_detecting", "detecetion_cooldown_ms", "folder_name",
+    )
+
+    internal val CONDITION_COLUMNS = listOf(
+        "eventId", "name", "type", "priority", "shouldBeDetected", "computeRate",
+        "path", "area_left", "area_top", "area_right", "area_bottom", "threshold",
+        "detection_type", "detection_area_left", "detection_area_top", "detection_area_right", "detection_area_bottom",
+        "broadcast_action", "counter_name", "counter_comparison_operation", "counter_operation_value_type",
+        "counter_value", "counter_value_counter_name", "timer_value_ms", "timer_restart_when_reached",
+        "color_rgba", "number_counter_comparison_operation", "number_counter_operation_value_type",
+        "number_counter_value", "number_counter_value_counter_name", "number_format_type",
+        "text_to_detect", "text_alphabet",
+    )
+
+    internal val ACTION_COLUMNS = listOf(
+        "eventId", "priority", "name", "type", "clickPositionType", "x", "y", "clickOnConditionId",
+        "pressDuration", "clickOffsetX", "clickOffsetY", "fromX", "fromY", "toX", "toY",
+        "swipeDuration", "swipe_path", "pauseDuration", "isAdvanced", "isBroadcast",
+        "intent_action", "component_name", "flags", "toggle_all", "toggle_all_type",
+        "counter_name", "counter_operation", "counter_operation_value_type", "counter_operation_value",
+        "counter_operation_counter_name", "notification_message_text", "notification_importance",
+        "system_action_type", "text_value", "text_validate_input", "external_action_name",
+        "sound_uri", "sound_title", "screenshot_folder_uri", "screenshot_folder_name",
+        "wait_before_ms", "wait_after_ms", "position_counters", "from_counters", "to_counters",
+        "counter_operation_condition_id", "counter_operation_condition_position_type",
+    )
+
+    internal val COUNTER_COLUMNS = listOf("counterName", "scenarioId", "startingValue")
+
     private fun insertEventsReturningIds(db: SupportSQLiteDatabase, rows: List<EventEntity>): List<Long> {
-        val cols = listOf(
-            "scenario_id", "name", "operator", "priority", "enabled_on_start",
-            "type", "keep_detecting", "detecetion_cooldown_ms", "folder_name",
-        )
-        return multiRowInsertReturningIds(db, EVENT_TABLE, cols, rows) { e ->
+        return multiRowInsertReturningIds(db, EVENT_TABLE, EVENT_COLUMNS, rows) { e ->
             arrayOf(
                 e.scenarioId, e.name, e.conditionOperator, e.priority, if (e.enabledOnStart) 1 else 0,
                 e.type.name, e.keepDetecting?.let { if (it) 1 else 0 }, e.detectionCooldownMs, e.folderName,
@@ -194,17 +221,7 @@ internal object BulkScenarioSqliteInserter {
     }
 
     private fun insertConditionsReturningIds(db: SupportSQLiteDatabase, rows: List<ConditionEntity>): List<Long> {
-        val cols = listOf(
-            "eventId", "name", "type", "priority", "shouldBeDetected", "computeRate",
-            "path", "area_left", "area_top", "area_right", "area_bottom", "threshold",
-            "detection_type", "detection_area_left", "detection_area_top", "detection_area_right", "detection_area_bottom",
-            "broadcast_action", "counter_name", "counter_comparison_operation", "counter_operation_value_type",
-            "counter_value", "counter_value_counter_name", "timer_value_ms", "timer_restart_when_reached",
-            "color_rgba", "number_counter_comparison_operation", "number_counter_operation_value_type",
-            "number_counter_value", "number_counter_value_counter_name", "number_format_type",
-            "text_to_detect", "text_alphabet",
-        )
-        return multiRowInsertReturningIds(db, CONDITION_TABLE, cols, rows) { c ->
+        return multiRowInsertReturningIds(db, CONDITION_TABLE, CONDITION_COLUMNS, rows) { c ->
             arrayOf(
                 c.eventId, c.name, c.type.name, c.priority, c.shouldBeDetected?.let { if (it) 1 else 0 }, c.computeRate,
                 c.path, c.areaLeft, c.areaTop, c.areaRight, c.areaBottom, c.threshold,
@@ -219,19 +236,7 @@ internal object BulkScenarioSqliteInserter {
     }
 
     private fun insertActionsReturningIds(db: SupportSQLiteDatabase, rows: List<ActionEntity>): List<Long> {
-        val cols = listOf(
-            "eventId", "priority", "name", "type", "clickPositionType", "x", "y", "clickOnConditionId",
-            "pressDuration", "clickOffsetX", "clickOffsetY", "fromX", "fromY", "toX", "toY",
-            "swipeDuration", "swipe_path", "pauseDuration", "isAdvanced", "isBroadcast",
-            "intent_action", "component_name", "flags", "toggle_all", "toggle_all_type",
-            "counter_name", "counter_operation", "counter_operation_value_type", "counter_operation_value",
-            "counter_operation_counter_name", "notification_message_text", "notification_importance",
-            "system_action_type", "text_value", "text_validate_input", "external_action_name",
-            "sound_uri", "sound_title", "screenshot_folder_uri", "screenshot_folder_name",
-            "wait_before_ms", "wait_after_ms", "position_counters", "from_counters", "to_counters",
-            "counter_operation_condition_id", "counter_operation_condition_position_type",
-        )
-        return multiRowInsertReturningIds(db, ACTION_TABLE, cols, rows) { a ->
+        return multiRowInsertReturningIds(db, ACTION_TABLE, ACTION_COLUMNS, rows) { a ->
             arrayOf(
                 a.eventId, a.priority, a.name, a.type.name, a.clickPositionType?.name, a.x, a.y, a.clickOnConditionId,
                 a.pressDuration, a.clickOffsetX, a.clickOffsetY, a.fromX, a.fromY, a.toX, a.toY,
@@ -249,7 +254,7 @@ internal object BulkScenarioSqliteInserter {
     }
 
     private fun insertCountersMultiRow(db: SupportSQLiteDatabase, rows: List<CountersEntity>) {
-        val cols = listOf("counterName", "scenarioId", "startingValue")
+        val cols = COUNTER_COLUMNS
         val colList = cols.joinToString(",") { "`$it`" }
         val rowPlaceholder = "(${cols.joinToString(",") { "?" }})"
         val batchSize = (MAX_BIND_PARAMS / cols.size).coerceAtLeast(1)
