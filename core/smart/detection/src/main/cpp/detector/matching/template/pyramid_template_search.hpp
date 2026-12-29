@@ -252,7 +252,8 @@ inline PyramidMatchResult matchAnchorAndPyramidInRoi(
         int threshold,
         int topK = 16,
         double coarseMargin = 0.25,
-        int anchorRadius = 8
+        int anchorRadius = 8,
+        const cv::Mat* precomputedScreenGray4x = nullptr
 ) {
     PyramidMatchResult out;
     const int tw = tplGray1x.cols;
@@ -325,12 +326,17 @@ inline PyramidMatchResult matchAnchorAndPyramidInRoi(
         cv::Scalar mean4x, stddev4x;
         cv::meanStdDev(tplGray4x, mean4x, stddev4x);
         if (stddev4x[0] > 1.0) {
-            cv::Mat screenGray4x;
-            cv::resize(
-                    screenGrayCrop,
-                    screenGray4x,
-                    cv::Size(std::max(1, screenGrayCrop.cols / 4), std::max(1, screenGrayCrop.rows / 4)),
-                    0.0, 0.0, cv::INTER_AREA);
+            cv::Mat localGray4x;
+            const cv::Mat* screenGray4xPtr = precomputedScreenGray4x;
+            if (screenGray4xPtr == nullptr || screenGray4xPtr->empty()) {
+                cv::resize(
+                        screenGrayCrop,
+                        localGray4x,
+                        cv::Size(std::max(1, screenGrayCrop.cols / 4), std::max(1, screenGrayCrop.rows / 4)),
+                        0.0, 0.0, cv::INTER_AREA);
+                screenGray4xPtr = &localGray4x;
+            }
+            const cv::Mat& screenGray4x = *screenGray4xPtr;
             if (tplGray4x.cols <= screenGray4x.cols && tplGray4x.rows <= screenGray4x.rows) {
                 cv::Mat coarse;
                 cv::matchTemplate(screenGray4x, tplGray4x, coarse, cv::TM_CCOEFF_NORMED);

@@ -106,6 +106,11 @@ void TemplateMatcher::matchTemplate(
                     ? condition.getPreparedHsvMean()
                     : condition.getHsvMean();
             const std::array<double, 3> targetHsv = {color.val[0], color.val[1], color.val[2]};
+            // Reuse the lazy shared full-screen 4x pyramid when searching the entire screen.
+            const cv::Rect screenRoi = screenImage.getRoi();
+            const cv::Mat* sharedGray4x = (detectionArea == screenRoi)
+                    ? &screenImage.getGray4x()
+                    : nullptr;
             const exp::PyramidMatchResult pyr = exp::matchAnchorAndPyramidInRoi(
                     screenCroppedColorMat,
                     screenCroppedGrayMat,
@@ -113,7 +118,11 @@ void TemplateMatcher::matchTemplate(
                     targetHsv,
                     detectionArea,
                     anchor,
-                    effectiveThreshold);
+                    effectiveThreshold,
+                    16,
+                    0.25,
+                    8,
+                    sharedGray4x);
             if (pyr.found) {
                 currentMatchingResult.updateResults(
                         cv::Rect(detectionArea.x + pyr.x, detectionArea.y + pyr.y,
