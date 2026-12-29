@@ -9,7 +9,10 @@ package io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
 import javax.inject.Inject
 
-/** Fixed-size, allocation-free-on-record aggregate condition profiler. */
+/**
+ * Fixed-size, allocation-free-on-record aggregate condition profiler backed by an
+ * open-addressed primitive hash table for O(1) lookups.
+ */
 internal class ConditionProfileRecorder @Inject constructor() {
 
     private var conditionIds = LongArray(0)
@@ -19,20 +22,66 @@ internal class ConditionProfileRecorder @Inject constructor() {
     private var minDurationsNs = LongArray(0)
     private var maxDurationsNs = LongArray(0)
 
+    // Open-addressed hash table mapping conditionId -> dense array index (-1 = empty slot).
+    private var slotKeys = LongArray(0)
+    private var slotIndices = IntArray(0)
+    private var slotMask = -1
+
     fun start(conditionIds: LongArray) {
-        this.conditionIds = conditionIds.distinct().sorted().toLongArray()
-        checkCounts = LongArray(this.conditionIds.size)
-        fulfilledCounts = LongArray(this.conditionIds.size)
-        totalDurationsNs = LongArray(this.conditionIds.size)
-        minDurationsNs = LongArray(this.conditionIds.size) { Long.MAX_VALUE }
-        maxDurationsNs = LongArray(this.conditionIds.size)
+        val uniqueSorted = conditionIds.distinct().sorted().toLongArray()
+        this.conditionIds = uniqueSorted
+        val size = uniqueSorted.size
+        checkCounts = LongArray(size)
+        fulfilledCounts = LongArray(size)
+        totalDurationsNs = LongArray(size)
+        minDurationsNs = LongArray(size) { Long.MAX_VALUE }
+        maxDurationsNs = LongArray(size)
+
+        if (size == 0) {
+            slotKeys = LongArray(0)
+            slotIndices = IntArray(0)
+            slotMask = -1
+            return
+        }
+
+        // Power-of-two capacity with load factor <= 0.5 for short probe chains.
+        var capacity = 4
+        val minCapacity = size * 2
+        while (capacity < minCapacity) capacity = capacity shl 1
+
+        val keys = LongArray(capacity)
+        val indices = IntArray(capacity) { -1 }
+        val mask = capacity - 1
+        for (i in 0 until size) {
+            val id = uniqueSorted[i]
+            var slot = hash(id) and mask
+            while (indices[slot] != -1) {
+                slot = (slot + 1) and mask
+            }
+            keys[slot] = id
+            indices[slot] = i
+        }
+        slotKeys = keys
+        slotIndices = indices
+        slotMask = mask
     }
 
     fun record(conditionId: Long, durationNs: Long, fulfilled: Boolean) {
-        val index = conditionIds.binarySearch(conditionId)
+        val mask = slotMask
+        if (mask < 0) return
+
+        val keys = slotKeys
+        val indices = slotIndices
+        var slot = hash(conditionId) and mask
+        var index = indices[slot]
+        while (index != -1 && keys[slot] != conditionId) {
+            slot = (slot + 1) and mask
+            index = indices[slot]
+        }
         if (index < 0) return
-        checkCounts[index] += 1
-        if (fulfilled) fulfilledCounts[index] += 1
+
+        checkCounts[index] += 1L
+        if (fulfilled) fulfilledCounts[index] += 1L
         totalDurationsNs[index] += durationNs
         if (durationNs < minDurationsNs[index]) minDurationsNs[index] = durationNs
         if (durationNs > maxDurationsNs[index]) maxDurationsNs[index] = durationNs
@@ -61,5 +110,13 @@ internal class ConditionProfileRecorder @Inject constructor() {
         totalDurationsNs = LongArray(0)
         minDurationsNs = LongArray(0)
         maxDurationsNs = LongArray(0)
+        slotKeys = LongArray(0)
+        slotIndices = IntArray(0)
+        slotMask = -1
+    }
+
+    private fun hash(value: Long): Int {
+        val mixed = (value xor (value ushr 32)) * -0x61c8864680b583ebL
+        return (mixed xor (mixed ushr 32)).toInt()
     }
 }

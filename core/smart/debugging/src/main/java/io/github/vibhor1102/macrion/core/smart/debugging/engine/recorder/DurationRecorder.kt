@@ -18,16 +18,19 @@ package io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder
 
 internal class DurationRecorder {
 
-    private var startedAtMs: Long? = null
+    private var startedAtMs: Long = 0L
+    private var isStarted: Boolean = false
 
     fun start(timestampMs: Long) {
         startedAtMs = timestampMs
+        isStarted = true
     }
 
     /** Elapsed time between the supplied processing timestamps, or zero after [reset]. */
-    fun durationMs(timestampMs: Long): Long = startedAtMs?.let { timestampMs - it } ?: 0L
+    fun durationMs(timestampMs: Long): Long = if (isStarted) timestampMs - startedAtMs else 0L
 
     fun reset() {
-        startedAtMs = null
+        startedAtMs = 0L
+        isStarted = false
     }
 }
