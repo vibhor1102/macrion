@@ -34,6 +34,13 @@ void TemplateMatcher::reset() {
     currentMatchingResult.reset();
 }
 
+void TemplateMatcher::setOhpcSearchMode(ohpc_exp::OhpcSearchMode mode) {
+    ohpcMode = mode;
+    if (mode == ohpc_exp::OhpcSearchMode::Disabled) {
+        ohpcIntegrals.reset();
+    }
+}
+
 TemplateMatchingResult *TemplateMatcher::getMatchingResults() {
     return &currentMatchingResult;
 }
@@ -67,6 +74,47 @@ void TemplateMatcher::matchTemplate(
         const cv::Rect& detectionArea,
         int threshold
 ) {
+    const int effectiveThreshold = std::max(threshold, 1);
+    bool flatTemplate;
+    if (condition.hasPreparedMetadata()) {
+        flatTemplate = condition.isPreparedFlat();
+    } else {
+        const cv::Mat& conditionGray = condition.getGrayMat();
+        cv::Scalar mean, deviation;
+        cv::meanStdDev(conditionGray, mean, deviation);
+        flatTemplate = deviation[0] == 0.0;
+    }
+
+    // Opt-in Adaptive Orthogonal Haar Projection Cascade (default-off).
+    if (ohpcMode != ohpc_exp::OhpcSearchMode::Disabled && !flatTemplate) {
+        const ohpc_exp::PreparedOhpcTemplate* ohpcTpl = condition.getOhpcTemplate();
+        if (ohpcTpl && ohpcTpl->usable &&
+            ohpcIntegrals.ensureForRoi(screenImage.getFrameId(), screenImage.getColorMat(), detectionArea)) {
+            const double minimumConfidence = (100.0 - effectiveThreshold) / 100.0;
+            const ohpc_exp::OhpcResult ohpc = ohpc_exp::searchTemplateOhpc(
+                    ohpcIntegrals, *ohpcTpl, detectionArea, minimumConfidence, ohpcMode);
+            if (ohpc.outcome == ohpc_exp::OhpcOutcome::Detected) {
+                const cv::Rect matchArea(ohpc.bestX, ohpc.bestY, ohpcTpl->w, ohpcTpl->h);
+                cv::Mat roiRgb;
+                cv::Mat roiHsv;
+                cv::cvtColor(screenImage.cropColor(matchArea), roiRgb, cv::COLOR_RGBA2RGB);
+                cv::cvtColor(roiRgb, roiHsv, cv::COLOR_RGB2HSV);
+                const auto mean = cv::mean(roiHsv);
+                const auto conditionHsv = condition.hasPreparedMetadata()
+                        ? condition.getPreparedHsvMean()
+                        : condition.getHsvMean();
+                if (getColorDiff({mean[0], mean[1], mean[2]}, conditionHsv) <= effectiveThreshold) {
+                    currentMatchingResult.updateResults(matchArea, ohpc.bestScore);
+                    currentMatchingResult.markResultAsDetected();
+                    return;
+                }
+                // Global-max correlation candidate failed HSV tolerance: fall back to baseline
+                // so exact lower-ranked HSV-valid tie-breaking is preserved.
+            } else if (ohpc.outcome == ohpc_exp::OhpcOutcome::Miss) {
+                return;
+            }
+        }
+    }
 
     // Crop the gray screen image to get only the detection area
     cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
@@ -81,15 +129,6 @@ void TemplateMatcher::matchTemplate(
             std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
             std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
             CV_32F);
-
-    bool flatTemplate;
-    if (condition.hasPreparedMetadata()) {
-        flatTemplate = condition.isPreparedFlat();
-    } else {
-        cv::Scalar mean, deviation;
-        cv::meanStdDev(conditionGray, mean, deviation);
-        flatTemplate = deviation[0] == 0.0;
-    }
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
@@ -114,7 +153,7 @@ void TemplateMatcher::matchTemplate(
 
     // Parse result Mat to check for matching
     try {
-        parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+        parseMatchingResult(screenImage, condition, detectionArea, effectiveThreshold, flatTemplate, newResultsMat);
     } catch (const std::exception& e) {
         LOGE("TemplateMatcher", "Exception caught in parseMatchingResult: %s", e.what());
         throw;

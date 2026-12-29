@@ -131,6 +131,15 @@ interface ImageDetector : AutoCloseable {
     fun clearPreparedTemplates() {}
 
     /**
+     * Configure the experimental Adaptive Orthogonal Haar Projection Cascade (OHPC) mode.
+     * Defaults to 0 (Disabled). 1 = ExactParity, 2 = FastRuntime.
+     */
+    fun setOhpcSearchMode(mode: Int) {}
+
+    /** Returns the active experimental OHPC search mode (0 = Disabled). */
+    fun getOhpcSearchMode(): Int = 0
+
+    /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
      */

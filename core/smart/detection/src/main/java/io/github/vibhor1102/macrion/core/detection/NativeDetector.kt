@@ -95,6 +95,16 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setOhpcSearchMode(mode: Int) {
+        if (isClosed) return
+        setOhpcSearchModeNative(mode)
+    }
+
+    override fun getOhpcSearchMode(): Int {
+        if (isClosed) return 0
+        return getOhpcSearchModeNative()
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -395,6 +405,10 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setOhpcSearchModeNative(mode: Int)
+
+    private external fun getOhpcSearchModeNative(): Int
 
     private external fun detectPreparedImageNative(
         cacheKey: String,
