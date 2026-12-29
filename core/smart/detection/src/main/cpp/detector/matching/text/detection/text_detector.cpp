@@ -52,7 +52,9 @@ bool TextDetector::init(const std::string& modelPath) {
 
 void TextDetector::setRuntimeConfig(const OcrRuntimeConfig& config) {
     runtimeConfig = config;
-    if (ncnnDetector) {
+    // Never mutate ncnn::Net load-time options (num_threads, use_packing_layout) after load_model():
+    // changing packing/thread counts post-load causes weight layout mismatch / crash in ncnn-20260113.
+    if (ncnnDetector && !isInitialized) {
         ncnnDetector->opt.num_threads = config.ncnnTuning ? 2 : 4;
         ncnnDetector->opt.use_packing_layout = config.ncnnTuning;
         ncnnDetector->opt.lightmode = config.ncnnTuning;

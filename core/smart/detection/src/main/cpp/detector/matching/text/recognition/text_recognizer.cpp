@@ -196,8 +196,9 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
         std::vector<PaddleCtcWindowTokens> windowResults;
         windowResults.reserve(windows.size());
 
-        // Use direct-plane fused preprocessing only when opted in; otherwise preserve OpenCV resize verbatim.
-        if (!runtimeConfig.directPlanePreprocess) {
+        // Use direct-plane fused preprocessing only when opted in for single-window crops;
+        // multi-window crops slice from stripBuffer, so populate it whenever windows.size() > 1.
+        if (!runtimeConfig.directPlanePreprocess || windows.size() > 1) {
             const int interpolation = (naturalWidth < crop.cols || PADDLE_CTC_INPUT_HEIGHT < crop.rows)
                     ? cv::INTER_AREA
                     : cv::INTER_LINEAR;
@@ -266,7 +267,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
                 for (const auto& t : tokens) cSum += t.confidence;
                 const float avgConf = cSum / static_cast<float>(tokens.size());
                 if (avgConf < 0.85f) {
-                    if (runtimeConfig.directPlanePreprocess) {
+                    if (runtimeConfig.directPlanePreprocess && windows.size() == 1) {
                         chwBuffer.ensureSize(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT);
                         ocrFillChwRect(chwBuffer, window.width, 0, PADDLE_CTC_INPUT_WIDTH - window.width,
                                        PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);

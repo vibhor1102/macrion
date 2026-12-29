@@ -62,7 +62,7 @@ data class V2RuntimeConfig(
                     OcrRuntimeFlags.DIRECT_PLANE_PREPROCESS or
                     OcrRuntimeFlags.FAST_POSTPROC or
                     OcrRuntimeFlags.DBNET_ATLAS or
-                    OcrRuntimeFlags.SVTR_PACK or
+                    OcrRuntimeFlags.SVTR_DYNAMIC_WIDTH or
                     OcrRuntimeFlags.ADAPTIVE_HUD_GLYPH_BANK
         }
 }
