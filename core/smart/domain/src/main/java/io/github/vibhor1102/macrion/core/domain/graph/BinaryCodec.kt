@@ -175,6 +175,12 @@ internal class CsgReader(
     private val startOffset: Int = 0,
     private val endOffset: Int = buf.size,
 ) {
+    init {
+        if (startOffset < 0 || endOffset < startOffset || endOffset > buf.size) {
+            throw CsgCorruptException("Invalid CSG byte range [$startOffset, $endOffset)")
+        }
+    }
+
     var position: Int = startOffset
         private set
 
@@ -188,7 +194,7 @@ internal class CsgReader(
     }
 
     private fun requireBytes(count: Int) {
-        if (count < 0 || position + count > endOffset) {
+        if (count < 0 || count > remaining) {
             throw CsgCorruptException("Unexpected EOF: need $count bytes at $position (end=$endOffset)")
         }
     }
@@ -244,6 +250,7 @@ internal class CsgReader(
         var shift = 0
         while (shift < 35) {
             val b = readByte()
+            if (shift == 28 && b > 0x0F) throw CsgCorruptException("VarInt overflow")
             result = result or ((b and 0x7F) shl shift)
             if ((b and 0x80) == 0) return result
             shift += 7
@@ -261,6 +268,7 @@ internal class CsgReader(
         var shift = 0
         while (shift < 70) {
             val b = readByte()
+            if (shift == 63 && b > 1) throw CsgCorruptException("VarLong overflow")
             result = result or ((b.toLong() and 0x7FL) shl shift)
             if ((b and 0x80) == 0) return result
             shift += 7
@@ -306,7 +314,7 @@ internal class CsgReader(
 
     fun readIntArray(): IntArray {
         val len = readVarInt()
-        if (len < 0 || len > 10_000_000) throw CsgCorruptException("Unreasonable IntArray length: $len")
+        if (len !in 0..remaining) throw CsgCorruptException("Invalid IntArray length: $len")
         val out = IntArray(len)
         for (i in 0 until len) out[i] = readSignedVarInt()
         return out
@@ -314,7 +322,7 @@ internal class CsgReader(
 
     fun readLongArray(): LongArray {
         val len = readVarInt()
-        if (len < 0 || len > 10_000_000) throw CsgCorruptException("Unreasonable LongArray length: $len")
+        if (len !in 0..remaining) throw CsgCorruptException("Invalid LongArray length: $len")
         val out = LongArray(len)
         for (i in 0 until len) out[i] = readSignedVarLong()
         return out

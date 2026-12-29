@@ -1,30 +1,28 @@
-# Compiled Scenario Graph Store (`CSG-v1`) — Experimental Architecture
+# Compiled Scenario Graph Store
 
-Opt-in, zero-production-default storage and in-memory graph prototype exploring a clean break from Klick'r's inherited 9-table sparse relational schema.
+This is a standalone experiment for a versioned binary graph, compact edits, and runtime projections. Macrion continues to open, edit, run, and back up scenarios through its existing Room and bitmap paths. The gateway and runtime descriptor have no app wiring at this commit.
 
-## How This Differs From Prior Drafts (#115–118, #123/#124)
+## Storage and recovery
 
-- **#115 / #117**: Batch/multi-row SQL writes over the existing 9 sparse tables.
-- **#116 / #124**: Streaming JSON/ZIP backup import/export and CAS backup containers.
-- **#118**: SQL projection query over the existing normalized tables for home overviews.
-- **#123**: Bitmap decode deduplication cache.
-- **This PR (`CSG-v1`)**: Replaces the persistence and in-memory representation itself with a compact versioned binary compiled graph, Structure-of-Arrays (SoA) dense primitive columns, CSR adjacency lists, interned string pool, immutable structural-sharing snapshots, lazy materialization, append-only CRC32-protected delta logs, and a 3-table sidecar SQLite store (`csg_scenario`, `csg_delta`, `csg_asset_ref`).
+- CSG1 is the serialized graph format. Sidecar schema 2 stores small scenario heads separately from graph blobs. A transaction reads the head, base, and journal together. Opening an editor initially reads only its summary. The first graph read decodes the whole compiled snapshot, then materializes the requested event.
+- A save checks the scenario incarnation and logical revision, validates the serialized batch, and commits it as one row. The batch checksum covers its scenario, incarnation, base version, and sequence as well as all operations. Compaction folds only complete batches. Recovery restores the intact prefix, repairs summaries and image counts in the same transaction, and invalidates old editor revisions. Recovery of damaged storage can discard whole acknowledged batches.
+- Sidecar schema 1 did not record batch boundaries or Room origin. The migration folds readable, contiguous old journals into bases. A damaged journal aborts migration and leaves the old database available. The migration cannot infer the origin or repair semantic damage already accepted by schema 1.
+- File-backed SQLite uses FULL synchronization by default. API 28 and later configure WAL and sync at open. Older APIs use the rollback journal with one writable connection. Reads use a read-only transaction where supported and a non-exclusive transaction on older APIs. The NORMAL option can lose an acknowledged transaction after a system or power failure.
+- Image counts are scoped to CSG references. Room imports copy image originals into the sidecar namespace before publishing the graph. Export as new publishes independent Room-compatible filenames and allocates fresh Room IDs for every child. CSG copy and rollback never unlink originals. This experiment has no file sweeper. Interrupted publication can leave unreferenced image copies.
+- In-place exports check a fingerprint of the full Room graph and usage inside the Room transaction. They retain existing child IDs, protect cross-scenario references, and verify the persisted result. Room and CSG commit separately. If the process dies before the sidecar records a successful in-place export, retrying the same snapshot recognizes the existing Room result. A later conflicting edit requires resolving the divergence or exporting as a new scenario.
+- The native and Klick’r backup readers and writers are unchanged. This experiment does not add a CSG backup container. New Room exports use the baseline image filenames so resulting Room scenarios can follow the existing backup workflow.
 
-## Key Components
+## Matched verification benchmarks
 
-| File | Responsibility |
-|---|---|
-| `BinaryCodec.kt` | Zero-reflection little-endian binary reader/writer, varint/zigzag, CRC32, bounds-checked error reporting (`CsgCorruptException`). |
-| `CompiledScenarioGraph.kt` | `StringPool`, `ScenarioSummaryHeader`, SoA + CSR compiled tables (`CompiledEvents`, `CompiledConditions`, `CompiledActions`, extras/toggles/split items/counters/folders), `RuntimeGraphIndex`, `CompiledScenarioSnapshot`, `LazyScenarioHandle`. |
-| `ClickDatabaseBridge.kt` | 100% lossless bidirectional compiler/materializer between Room's `ClickDatabase` (`CompleteScenario`) and `CompiledScenarioSnapshot`, plus lazy per-event/condition/action materialization. |
-| `ScenarioDelta.kt` | Compact binary delta frames (`CSD1`) with CRC32, structural-sharing patch application, cascade delete (`RemoveEvent` -> toggles + `SET NULL` condition refs), safe reorder, and usage tracking. |
-| `CompiledScenarioStore.kt` | Opt-in 3-table WAL SQLite sidecar store with single-row delta commits, automatic compaction, batched content-addressed asset ref counting, `reconcileAssetRefs`, `healthCheck`, `synchronousMode` (`NORMAL`/`FULL`), `ReentrantReadWriteLock`, schema downgrade guard, and transparent SQL/byte metrics. |
-| `CompiledRuntimePlan.kt` | Direct compiled runtime execution view built straight from SoA + CSR arrays with zero full `Event`/`Condition`/`Action` object-tree reconstruction; exposes `ReactiveGraphDescriptor` matching #120/#130's dense slot, inverted index, and reachability bitset contract. |
-| `CompiledScenarioBackend.kt` | Opt-in alternative backend gateway (`ROOM_DEFAULT` vs `CSG_OPT_IN`) wiring overview, lazy `EditorGraphSession` delta commits, and direct `CompiledRuntimePlan` start-scenario paths with an explicit isolated import/export/rollback boundary and **zero dual-writes**. |
+`CompiledScenarioBenchmarkTest` times the same distinct renames through the baseline Room editor save, a targeted Room compare-and-update transaction, and the CSG editor session. It verifies matching persisted graphs and effective writer sync settings, rotates execution order, and includes CSG compactions. The targeted Room measurement is the practical comparison for a targeted storage edit. The baseline editor measurement includes the work its actual save path performs.
 
-## Extended Benchmarks: Portfolio, Compaction, WAL Sync & #117 Comparison
+`CompiledScenarioPortfolioBenchmarkTest` stores the same complete entities in Room and CSG with open databases and verifies the persisted graphs. Whole-app startup, user-visible preview timelines, filesystem backup, and power-loss durability are outside these timings.
 
-Measured via `CompiledScenarioPortfolioBenchmarkTest`:
+One focused local Robolectric run on a 120-event fixture measured 36 saves at 8,539.89 ms through the baseline Room editor, 29.37 ms through targeted Room updates, and 57.10 ms through CSG including three compactions. The graph insertion comparison measured 135.86 ms for Room and 5.25 ms for CSG. These are host measurements of the specified operations.
+
+## Historical portfolio microbenchmarks (original draft)
+
+These numbers predate the durability and parity fixes. The 100-edit Room times extrapolated 20 saves. The #117 row used a local partial bulk-insert helper. The runtime and overview rows timed different outputs, and the FULL label did not verify the writer connection.
 
 | Benchmark | Baseline (ms) | CSG-v1 (ms) | Speedup | Notes |
 |---|---:|---:|---:|---|
@@ -36,9 +34,9 @@ Measured via `CompiledScenarioPortfolioBenchmarkTest`:
 | Import 250 ev: Room std vs CSG putSnapshot | 140.90 | 7.61 | **18.5×** | Single BLOB write |
 | Import 250 ev: #117 multi-row vs CSG putSnapshot | 20.18 | 7.61 | **2.7×** | 1 BLOB vs multi-row SQL |
 
-## Matched Real Room/SQLite (WAL) vs CSG-v1 Benchmark
+## Historical operation microbenchmarks (original draft)
 
-Measured via `CompiledScenarioBenchmarkTest` on identical synthetic scenarios (Small: 5 ev / 10 cond / 15 act; Large: 120 ev / 360 cond / 480 act; Pathological: 250 ev / 1,000 cond / 1,000 act) using real on-disk WAL SQLite databases (`ClickDatabase` vs `CompiledScenarioStore`).
+The original tests used on-disk SQLite and synthetic scenarios. Several rows timed different work. The edit row repeated the same final name, and CSG could defer replay and validation. The lazy row compared one materialized event with a full Room load. Statement and byte counts were recorded at the application layer. Use these rows for historical context only.
 
 | Profile | Operation | Room (ms) | CSG-v1 (ms) | Speedup | Notes |
 |---|---|---:|---:|---:|---|
@@ -66,12 +64,3 @@ Measured via `CompiledScenarioBenchmarkTest` on identical synthetic scenarios (S
 | Pathological | Copy scenario | 249.32 | 6.30 | **39.6×** | 35 SQL vs 9-table clone |
 | Pathological | Delete + orphan check | 20.13 | 2.32 | **8.7×** | 37 SQL, O(1) ref counts |
 | Pathological | On-disk DB size | 408 KiB | 164 KiB | **2.5× smaller** | raw CSG1 blob: 133 KiB |
-
-## Safety, Compatibility & Phased Migration Strategy
-
-No existing `ClickDatabase` (v35) schema, DAO, backup format, or production default is modified.
-
-1. **Phase 1 — Shadow Read/Write Verification (opt-in)**: Dual-write compiled snapshots into `CompiledScenarioStore` alongside Room behind a debug/settings flag; run periodic CRC and `CompleteScenario` equality audits.
-2. **Phase 2 — Read Acceleration**: Serve home-screen overviews from `summary_blob` and run startup from `CompiledScenarioSnapshot` + `RuntimeGraphIndex` with automatic fallback to Room on any `CsgCorruptException`.
-3. **Phase 3 — Incremental Delta Editing**: Wire editor field edits directly to `ScenarioDelta` frames; compact automatically when delta count or size crosses threshold.
-4. **Phase 4 — Export & Backup Convergence**: Use `CSG1` blobs inside future backup formats while preserving lossless `exportToClickDatabase` and legacy Klick'r v1 import compatibility.

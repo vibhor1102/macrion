@@ -59,6 +59,23 @@ class StringPool internal constructor(
 
     fun toBuilder(): StringPoolBuilder = StringPoolBuilder.from(this)
 
+    /** Update a single name without reconstructing the entire string interner. IDs remain stable. */
+    internal fun withInterned(value: String): Pair<StringPool, Int> {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        for (id in 0 until size) {
+            val start = offsets[id]
+            if (offsets[id + 1] - start != bytes.size) continue
+            var offset = 0
+            while (offset < bytes.size && utf8Bytes[start + offset] == bytes[offset]) offset++
+            if (offset == bytes.size) return this to id
+        }
+        val newBytes = utf8Bytes.copyOf(utf8Bytes.size + bytes.size)
+        bytes.copyInto(newBytes, utf8Bytes.size)
+        val newOffsets = offsets.copyOf(offsets.size + 1)
+        newOffsets[newOffsets.lastIndex] = newBytes.size
+        return StringPool(newBytes, newOffsets) to size
+    }
+
     internal fun writeTo(writer: CsgWriter) {
         writer.writeVarInt(size)
         writer.writeVarInt(utf8Bytes.size)
@@ -82,7 +99,7 @@ class StringPool internal constructor(
         internal fun readFrom(reader: CsgReader): StringPool {
             val count = reader.readVarInt()
             val totalBytes = reader.readVarInt()
-            if (count < 0 || totalBytes < 0 || count > 5_000_000 || totalBytes > 100_000_000) {
+            if (totalBytes !in 0..reader.remaining || count !in 0..(reader.remaining - totalBytes)) {
                 throw CsgCorruptException("Invalid StringPool header: count=$count bytes=$totalBytes")
             }
             val offsets = IntArray(count + 1)
@@ -90,7 +107,7 @@ class StringPool internal constructor(
             for (i in 0 until count) {
                 offsets[i] = cursor
                 val len = reader.readVarInt()
-                if (len < 0 || cursor + len > totalBytes) {
+                if (len !in 0..(totalBytes - cursor)) {
                     throw CsgCorruptException("Invalid StringPool entry length: $len at $i")
                 }
                 cursor += len
@@ -1122,13 +1139,13 @@ data class CsgHeaderInfo(
 )
 
 /**
- * Lazy handle over a CSG-v1 byte blob. Reads ONLY the 40-byte header + summary metadata on open;
- * the full compiled snapshot is decoded only when actually accessed.
+ * The summary and materialized graph always describe the same logical revision. If the graph
+ * has not been read yet and that revision is gone, the supplier reports a conflict.
  */
-class LazyScenarioHandle(
+class LazyScenarioHandle internal constructor(
     val summary: ScenarioSummaryHeader,
-    private val blobSupplier: () -> ByteArray,
-    private val deltaSupplier: () -> List<DeltaFrame> = { emptyList() },
+    val revision: ScenarioRevision,
+    private val snapshotSupplier: () -> CompiledScenarioSnapshot,
 ) {
     @Volatile
     private var materialized: CompiledScenarioSnapshot? = null
@@ -1139,13 +1156,7 @@ class LazyScenarioHandle(
         materialized?.let { return it }
         synchronized(this) {
             materialized?.let { return it }
-            var snap = CompiledScenarioSnapshot.decode(blobSupplier())
-            val deltas = deltaSupplier()
-            if (deltas.isNotEmpty()) {
-                snap = applyDeltas(snap, deltas)
-            }
-            materialized = snap
-            return snap
+            return snapshotSupplier().also { materialized = it }
         }
     }
 }

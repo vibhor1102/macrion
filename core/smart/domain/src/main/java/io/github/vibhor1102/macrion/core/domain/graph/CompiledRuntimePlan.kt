@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.core.domain.graph
 import io.github.vibhor1102.macrion.core.database.entity.ActionType
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 import io.github.vibhor1102.macrion.core.database.entity.CounterOperationValueType
+import io.github.vibhor1102.macrion.core.database.entity.EventToggleType
 import io.github.vibhor1102.macrion.core.database.entity.EventType
 
 /**
@@ -53,6 +54,8 @@ data class ReactiveGraphDescriptor(
 class CompiledRuntimePlan private constructor(
     val snapshot: CompiledScenarioSnapshot,
     val reactive: ReactiveGraphDescriptor,
+    private val conditionEvaluationOrder: IntArray,
+    private val actionExecutionOrder: IntArray,
 ) {
     val scenarioId: Long get() = snapshot.scenarioId
     val version: Long get() = snapshot.version
@@ -97,14 +100,16 @@ class CompiledRuntimePlan private constructor(
         return snapshot.events.actionStart[e] until snapshot.events.actionStart[e + 1]
     }
 
-    /** Lazy fallback: materialize only a single condition when a legacy detector requires the entity. */
-    fun conditionEntityAt(condIndex: Int) = ClickDatabaseBridge.materializeCondition(snapshot, condIndex)
+    /** The child ranges address priority-ordered slots, independently of Room relation order. */
+    fun conditionEntityAt(conditionSlot: Int) =
+        ClickDatabaseBridge.materializeCondition(snapshot, conditionEvaluationOrder[conditionSlot])
 
     /** Lazy fallback: materialize only a single action when a legacy executor requires the entity. */
-    fun actionEntityAt(actionIndex: Int) = ClickDatabaseBridge.materializeAction(snapshot, actionIndex)
+    fun actionEntityAt(actionSlot: Int) = ClickDatabaseBridge.materializeAction(snapshot, actionExecutionOrder[actionSlot])
 
-    /** Dense reverse toggle lookup: returns dense event indices toggled by [actionIndex]. */
-    fun toggleTargetEventIndices(actionIndex: Int): IntArray {
+    /** Dense event indices targeted by an action at the given priority-ordered slot. */
+    fun toggleTargetEventIndices(actionSlot: Int): IntArray {
+        val actionIndex = actionExecutionOrder[actionSlot]
         val start = snapshot.actions.toggleStart[actionIndex]
         val end = snapshot.actions.toggleStart[actionIndex + 1]
         if (end <= start) return IntArray(0)
@@ -279,6 +284,8 @@ class CompiledRuntimePlan private constructor(
                     val pr = actions.payloadReader(a)
                     val toggleAll = pr.readNullableBoolean() == true
                     if (toggleAll) {
+                        val allType = pr.readNullableEnum(EVENT_TOGGLE_TYPES)
+                        if (allType == null || allType == EventToggleType.DISABLE) continue
                         for (ts in 0 until triggerCount) {
                             if (!getBit(reachableTriggerBits, ts)) {
                                 setBit(reachableTriggerBits, ts)
@@ -293,6 +300,7 @@ class CompiledRuntimePlan private constructor(
                         }
                     } else {
                         for (t in actions.toggleStart[a] until actions.toggleStart[a + 1]) {
+                            if (toggles.type(t) == EventToggleType.DISABLE) continue
                             val targetEvIdx = toggles.targetEventIndices[t]
                             if (targetEvIdx !in 0 until events.size) continue
                             val ts = eventIdxToTriggerSlot[targetEvIdx]
@@ -336,7 +344,24 @@ class CompiledRuntimePlan private constructor(
                 reachableTriggerBits = reachableTriggerBits,
                 reachableScreenBits = reachableScreenBits,
             )
-            return CompiledRuntimePlan(snapshot, descriptor)
+            return CompiledRuntimePlan(
+                snapshot, descriptor,
+                priorityOrder(events.conditionStart, conditions.priorities),
+                priorityOrder(events.actionStart, actions.priorities),
+            )
+        }
+
+        private fun priorityOrder(offsets: IntArray, priorities: IntArray): IntArray {
+            val indices = IntArray(priorities.size) { it }
+            for (event in 0 until offsets.lastIndex) {
+                val start = offsets[event]
+                val end = offsets[event + 1]
+                if ((start + 1 until end).any { priorities[it - 1] > priorities[it] }) {
+                    val ordered = (start until end).sortedBy { priorities[it] }
+                    ordered.forEachIndexed { index, child -> indices[start + index] = child }
+                }
+            }
+            return indices
         }
 
         private fun createBitset(size: Int): LongArray = LongArray((size + 63) ushr 6)

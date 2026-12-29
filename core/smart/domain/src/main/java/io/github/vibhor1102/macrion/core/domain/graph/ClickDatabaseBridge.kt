@@ -624,42 +624,35 @@ object ClickDatabaseBridge {
         return CompleteActionEntity(actionEntity, extras, toggles, splits)
     }
 
-    /** Export a CSG-v1 snapshot back into Room's `ClickDatabase` inside a single transaction. */
-    suspend fun exportToClickDatabase(
+    /** Insert-only bridge used by fixtures. Production-facing exports go through the backend. */
+    internal suspend fun exportToClickDatabase(
         database: ClickDatabase,
         snapshot: CompiledScenarioSnapshot,
         assignNewScenarioId: Boolean = false,
+    ): Long = insertIntoRoom(database, materializeCompleteScenario(snapshot), snapshot.roomUsage(), assignNewScenarioId)
+
+    internal suspend fun insertIntoRoom(
+        database: ClickDatabase,
+        complete: CompleteScenario,
+        stats: ScenarioStatsEntity? = null,
+        assignNewScenarioId: Boolean,
     ): Long = database.withTransaction {
-        val complete = materializeCompleteScenario(snapshot)
+        complete.requireLocalChildIds()
         val scenarioDao = database.scenarioDao()
         val eventDao = database.eventDao()
         val condDao = database.conditionDao()
         val actionDao = database.actionDao()
         val countersDao = database.countersDao()
 
-        val targetScenarioId = if (assignNewScenarioId) {
-            scenarioDao.add(complete.scenario.copy(id = 0L))
-        } else {
-            val existing = scenarioDao.getScenario(complete.scenario.id)
-            if (existing != null) {
-                scenarioDao.update(complete.scenario)
-                // Clear existing children atomically via FK CASCADE on events, then re-insert
-                val oldEvents = eventDao.getEvents(complete.scenario.id)
-                if (oldEvents.isNotEmpty()) eventDao.deleteEvents(oldEvents)
-                for (c in countersDao.getScenarioCounters(complete.scenario.id)) {
-                    countersDao.deleteCounter(c.name, complete.scenario.id)
-                }
-                complete.scenario.id
-            } else {
-                scenarioDao.add(complete.scenario)
-            }
-        }
+        val targetScenarioId = scenarioDao.add(if (assignNewScenarioId) complete.scenario.copy(id = 0L) else complete.scenario)
+        check(targetScenarioId > 0) { "Room scenario ID already exists: ${complete.scenario.id}" }
 
         // Insert events
         val eventEntities = complete.events.map {
             it.event.copy(id = if (assignNewScenarioId) 0L else it.event.id, scenarioId = targetScenarioId)
         }
         val insertedEventIds = if (eventEntities.isEmpty()) emptyList() else eventDao.addEvents(eventEntities)
+        checkInserted("events", eventEntities.size, insertedEventIds)
         val eventIdMap = HashMap<Long, Long>(eventEntities.size * 2)
         for (i in complete.events.indices) {
             eventIdMap[complete.events[i].event.id] = insertedEventIds[i]
@@ -676,6 +669,7 @@ object ClickDatabaseBridge {
             }
         }
         val insertedCondIds = if (allConds.isEmpty()) emptyList() else condDao.addConditions(allConds)
+        checkInserted("conditions", allConds.size, insertedCondIds)
         val condIdMap = HashMap<Long, Long>(allConds.size * 2)
         for (i in condOldIds.indices) {
             condIdMap[condOldIds[i]] = insertedCondIds[i]
@@ -693,13 +687,14 @@ object ClickDatabaseBridge {
                     a.copy(
                         id = if (assignNewScenarioId) 0L else a.id,
                         eventId = newEvId,
-                        clickOnConditionId = a.clickOnConditionId?.let { condIdMap[it] ?: it },
-                        counterOperationConditionId = a.counterOperationConditionId?.let { condIdMap[it] ?: it },
+                        clickOnConditionId = a.clickOnConditionId?.let(condIdMap::getValue),
+                        counterOperationConditionId = a.counterOperationConditionId?.let(condIdMap::getValue),
                     )
                 )
             }
         }
         val insertedActionIds = if (allActions.isEmpty()) emptyList() else actionDao.addActions(allActions)
+        checkInserted("actions", allActions.size, insertedActionIds)
 
         val allExtras = ArrayList<IntentExtraEntity>()
         val allToggles = ArrayList<EventToggleEntity>()
@@ -715,7 +710,7 @@ object ClickDatabaseBridge {
                     tg.copy(
                         id = if (assignNewScenarioId) 0L else tg.id,
                         actionId = newActId,
-                        toggleEventId = eventIdMap[tg.toggleEventId] ?: tg.toggleEventId,
+                        toggleEventId = eventIdMap.getValue(tg.toggleEventId),
                     )
                 )
             }
@@ -724,31 +719,31 @@ object ClickDatabaseBridge {
                     sp.copy(
                         id = if (assignNewScenarioId) 0L else sp.id,
                         actionId = newActId,
-                        clickOnConditionId = sp.clickOnConditionId?.let { condIdMap[it] ?: it },
+                        clickOnConditionId = sp.clickOnConditionId?.let(condIdMap::getValue),
                     )
                 )
             }
         }
-        if (allExtras.isNotEmpty()) actionDao.addIntentExtras(allExtras)
-        if (allToggles.isNotEmpty()) actionDao.addEventToggles(allToggles)
-        if (allSplits.isNotEmpty()) actionDao.addSplitActionItems(allSplits)
+        if (allExtras.isNotEmpty()) checkInserted("intent extras", allExtras.size, actionDao.addIntentExtras(allExtras))
+        if (allToggles.isNotEmpty()) checkInserted("event toggles", allToggles.size, actionDao.addEventToggles(allToggles))
+        if (allSplits.isNotEmpty()) checkInserted("split items", allSplits.size, actionDao.addSplitActionItems(allSplits))
 
         for (c in complete.counters) {
             countersDao.upsertCounter(c.copy(scenarioId = targetScenarioId))
         }
 
-        if (snapshot.startCount > 0L || snapshot.lastStartTimestampMs > 0L) {
-            scenarioDao.addScenarioStats(
-                ScenarioStatsEntity(
-                    id = 0L,
-                    scenarioId = targetScenarioId,
-                    lastStartTimestampMs = snapshot.lastStartTimestampMs,
-                    startCount = snapshot.startCount,
-                )
-            )
+        if (stats != null) {
+            val usage = stats.copy(id = 0L, scenarioId = targetScenarioId)
+            scenarioDao.addScenarioStats(usage)
+            val stored = scenarioDao.getScenarioStats(targetScenarioId).single()
+            check(stored.lastStartTimestampMs == usage.lastStartTimestampMs && stored.startCount == usage.startCount)
         }
 
         targetScenarioId
+    }
+
+    private fun checkInserted(table: String, count: Int, ids: List<Long>) {
+        check(ids.size == count && ids.all { it > 0 }) { "Could not insert every Room $table row" }
     }
 
     internal const val NO_DB_ID_SENTINEL: Long = Long.MIN_VALUE

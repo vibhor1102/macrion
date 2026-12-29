@@ -203,6 +203,7 @@ sealed class ScenarioDelta {
                     val rand = r.readBoolean()
                     val keep = r.readBoolean()
                     val fc = r.readVarInt()
+                    if (fc !in 0..(r.remaining / 2)) throw CsgCorruptException("Invalid delta folder count: $fc")
                     val folders = ArrayList<ScenarioFolderEntity>(fc)
                     for (i in 0 until fc) folders.add(ScenarioFolderEntity(r.readUtf8(), r.readSignedVarInt()))
                     UpdateScenarioMeta(name, q, rate, rand, keep, folders)
@@ -368,9 +369,9 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
         is ScenarioDelta.UpdateActionName -> {
             val idx = snapshot.actions.findByDbId(delta.actionDbId)
             if (idx == NO_INDEX) return snapshot
-            val sb = snapshot.strings.toBuilder()
             val newNameIds = snapshot.actions.nameIds.copyOf()
-            newNameIds[idx] = sb.intern(delta.newName)
+            val (strings, nameId) = snapshot.strings.withInterned(delta.newName)
+            newNameIds[idx] = nameId
             val newActions = CompiledActions(
                 dbIds = snapshot.actions.dbIds,
                 eventIndices = snapshot.actions.eventIndices,
@@ -397,7 +398,7 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
                 keepScreenOn = snapshot.keepScreenOn,
                 lastStartTimestampMs = snapshot.lastStartTimestampMs,
                 startCount = snapshot.startCount,
-                strings = sb.build(),
+                strings = strings,
                 folders = snapshot.folders,
                 counters = snapshot.counters,
                 events = snapshot.events,
@@ -406,16 +407,16 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
                 intentExtras = snapshot.intentExtras,
                 eventToggles = snapshot.eventToggles,
                 splitItems = snapshot.splitItems,
-                cachedRuntimeIndex = null,
+                cachedRuntimeIndex = snapshot.runtimeIndex,
             )
         }
 
         is ScenarioDelta.UpdateConditionName -> {
             val idx = snapshot.conditions.findByDbId(delta.conditionDbId)
             if (idx == NO_INDEX) return snapshot
-            val sb = snapshot.strings.toBuilder()
             val newNameIds = snapshot.conditions.nameIds.copyOf()
-            newNameIds[idx] = sb.intern(delta.newName)
+            val (strings, nameId) = snapshot.strings.withInterned(delta.newName)
+            newNameIds[idx] = nameId
             val newConds = CompiledConditions(
                 dbIds = snapshot.conditions.dbIds,
                 eventIndices = snapshot.conditions.eventIndices,
@@ -438,7 +439,7 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
                 keepScreenOn = snapshot.keepScreenOn,
                 lastStartTimestampMs = snapshot.lastStartTimestampMs,
                 startCount = snapshot.startCount,
-                strings = sb.build(),
+                strings = strings,
                 folders = snapshot.folders,
                 counters = snapshot.counters,
                 events = snapshot.events,
@@ -447,7 +448,7 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
                 intentExtras = snapshot.intentExtras,
                 eventToggles = snapshot.eventToggles,
                 splitItems = snapshot.splitItems,
-                cachedRuntimeIndex = null,
+                cachedRuntimeIndex = snapshot.runtimeIndex,
             )
         }
 
@@ -607,10 +608,18 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
             val removedEvent = complete.events.firstOrNull { it.event.id == delta.eventDbId } ?: return snapshot
             val removedCondIds = removedEvent.conditions.mapTo(HashSet()) { it.id }
             // Mirror Room's FK CASCADE on event_toggles + SET NULL on action condition refs
+            val screenOrder = complete.events.filter { it.event.type == EventType.IMAGE_EVENT }.sortedBy { it.event.priority }
+            val removedScreenIndex = screenOrder.indexOfFirst { it.event.id == delta.eventDbId }
+            val newPriorities = if (removedScreenIndex < 0) emptyMap() else screenOrder.filter { it != removedEvent }
+                .mapIndexed { index, event -> event.event.id to index }.toMap()
+            val folders = if (removedScreenIndex < 0) complete.scenario.folders else complete.scenario.folders.map { folder ->
+                folder.copy(eventIndex = folder.eventIndex - if (folder.eventIndex > removedScreenIndex) 1 else 0)
+            }
             val remaining = complete.events
                 .filter { it.event.id != delta.eventDbId }
                 .map { ce ->
                     ce.copy(
+                        event = newPriorities[ce.event.id]?.let { ce.event.copy(priority = it) } ?: ce.event,
                         actions = ce.actions.map { ca ->
                             ca.copy(
                                 action = ca.action.copy(
@@ -626,7 +635,7 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
                     )
                 }
             ClickDatabaseBridge.compileFromCompleteScenario(
-                complete.copy(events = remaining),
+                complete.copy(scenario = complete.scenario.copy(folders = folders), events = remaining),
                 version = snapshot.version + 1,
             ).withMetadata(
                 newLastStartMs = snapshot.lastStartTimestampMs,
@@ -683,7 +692,7 @@ fun applyDelta(snapshot: CompiledScenarioSnapshot, delta: ScenarioDelta): Compil
         }
 
         is ScenarioDelta.RecordUsage -> snapshot.withMetadata(
-            newLastStartMs = delta.lastStartTimestampMs,
+            newLastStartMs = maxOf(snapshot.lastStartTimestampMs, delta.lastStartTimestampMs),
             newStartCount = snapshot.startCount + delta.startCountDelta,
             nextVersion = snapshot.version + 1,
         )

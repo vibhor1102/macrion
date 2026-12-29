@@ -350,7 +350,7 @@ class CompiledScenarioGraphTest {
     }
 
     @Test
-    fun contentAddressedAssetRefCountsSurviveCopyAndReturnOrphansOnFinalDelete() {
+    fun sidecarAssetRefCountsSurviveCopyAndDeletion() {
         CompiledScenarioStore(context(), databaseName = null).use { store ->
             val snap = ClickDatabaseBridge.compileFromCompleteScenario(buildRichScenario(1L))
             store.putSnapshot(snap)
@@ -359,12 +359,10 @@ class CompiledScenarioGraphTest {
             store.copyScenario(sourceScenarioId = 1L, newScenarioId = 2L, newName = "Copy")
             assertEquals(2, store.getAssetRefCount("assets/shared_btn.png"))
 
-            val orphanedAfterFirst = store.deleteScenario(1L)
-            assertTrue("Shared asset must not be orphaned while copy exists", orphanedAfterFirst.isEmpty())
+            assertTrue(store.deleteScenario(1L))
             assertEquals(1, store.getAssetRefCount("assets/shared_btn.png"))
 
-            val orphanedAfterLast = store.deleteScenario(2L)
-            assertEquals(listOf("assets/shared_btn.png"), orphanedAfterLast)
+            assertTrue(store.deleteScenario(2L))
             assertEquals(0, store.getAssetRefCount("assets/shared_btn.png"))
         }
     }
@@ -373,8 +371,8 @@ class CompiledScenarioGraphTest {
     fun corruptDeltaFrameIsRejectedAndRecoveredWithoutLosingValidState() {
         CompiledScenarioStore(context(), databaseName = null).use { store ->
             store.putSnapshot(ClickDatabaseBridge.compileFromCompleteScenario(buildRichScenario(1L)))
-            store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Valid Edit 1"))
-            store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Valid Edit 2"))
+            val first = store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Valid Edit 1"), store.openLazy(1L)!!.revision)
+            store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Valid Edit 2"), first.revision)
 
             // Inject a torn/corrupt frame at seq 3
             val badPayload = byteArrayOf(0x01, 0x02, 0x03, 0x04)
@@ -389,9 +387,9 @@ class CompiledScenarioGraphTest {
 
             val report = store.recoverScenario(1L)
             assertTrue(report.baseSnapshotValid)
-            assertEquals(3, report.totalDeltasScanned)
-            assertEquals(2, report.validDeltasRetained)
-            assertEquals(1, report.corruptDeltasDropped)
+            assertEquals(3, report.batchesScanned)
+            assertEquals(2, report.validBatchesRetained)
+            assertEquals(1L, report.discardedOrMissingBatches)
 
             val recovered = requireNotNull(store.loadSnapshot(1L))
             assertEquals("Valid Edit 2", ClickDatabaseBridge.materializeAction(recovered, 0).action.name)
@@ -402,11 +400,13 @@ class CompiledScenarioGraphTest {
     fun automaticCompactionFoldsDeltasWhenThresholdReached() {
         CompiledScenarioStore(context(), databaseName = null, compactionDeltaThreshold = 4).use { store ->
             store.putSnapshot(ClickDatabaseBridge.compileFromCompleteScenario(buildRichScenario(1L)))
+            var revision = store.openLazy(1L)!!.revision
             repeat(3) { i ->
-                val res = store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Name $i"))
+                val res = store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Name $i"), revision)
+                revision = res.revision
                 assertFalse(res.compacted)
             }
-            val fourth = store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Final"))
+            val fourth = store.appendDelta(1L, ScenarioDelta.UpdateActionName(200L, "Final"), revision)
             assertTrue(fourth.compacted)
             assertEquals(0, store.pendingDeltaCount(1L))
             val loaded = requireNotNull(store.loadSnapshot(1L))
@@ -428,6 +428,22 @@ class CompiledScenarioGraphTest {
     }
 
     @Test
+    fun baseSnapshotCanSpanSeveralCursorChunks() {
+        val original = buildRichScenario()
+        val complete = original.copy(events = original.events.map { event ->
+            event.copy(actions = event.actions.map { action ->
+                action.copy(action = action.action.copy(name = "${action.action.id}-" + "x".repeat(96 * 1024)))
+            })
+        })
+        val snapshot = ClickDatabaseBridge.compileFromCompleteScenario(complete)
+        assertTrue(snapshot.encode().size > 1024 * 1024)
+        CompiledScenarioStore(context(), databaseName = null).use { store ->
+            store.putSnapshot(snapshot)
+            assertEquals(complete, ClickDatabaseBridge.materializeCompleteScenario(store.loadSnapshot(1L)!!))
+        }
+    }
+
+    @Test
     fun runtimeGraphIndexBuildsDenseEvaluationAndReverseDependencyLists() {
         val snap = ClickDatabaseBridge.compileFromCompleteScenario(buildRichScenario())
         val idx = snap.runtimeIndex
@@ -441,4 +457,10 @@ class CompiledScenarioGraphTest {
         assertEquals(listOf(0, 5), condRefs.toList())
         assertNotNull(idx.uniqueImagePathIds)
     }
+}
+
+internal inline fun <T> ClickDatabase.useRoom(block: (ClickDatabase) -> T): T = try {
+    block(this)
+} finally {
+    close()
 }
