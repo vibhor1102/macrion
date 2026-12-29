@@ -22,7 +22,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include "detection_image.hpp"
+#include "../matching/template/shared_textured_engine.hpp"
 
 namespace smartautoclicker {
 
@@ -42,6 +44,7 @@ namespace smartautoclicker {
         int width = 0;
         int height = 0;
         size_t byteSize = 0;
+        std::shared_ptr<const shared_exp::PreparedTemplate> sharedTemplate;
     };
 
     class ConditionImage : public DetectionImage {
@@ -52,7 +55,8 @@ namespace smartautoclicker {
         [[nodiscard]] static PreparedConditionData prepareFromMat(
                 const cv::Mat& input,
                 int targetWidth,
-                int targetHeight);
+                int targetHeight,
+                bool buildSharedTemplate = false);
 
         void loadPrepared(const PreparedConditionData& prepared);
 
@@ -61,6 +65,9 @@ namespace smartautoclicker {
         [[nodiscard]] bool isPreparedUniformRgba() const { return preparedUniformRgba; }
         [[nodiscard]] std::array<uint8_t, 4> getPreparedConstantRgba() const { return preparedConstantRgba; }
         [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
+        [[nodiscard]] const std::shared_ptr<const shared_exp::PreparedTemplate>& getSharedTemplate() const {
+            return preparedSharedTemplate;
+        }
         [[nodiscard]] cv::Rect getEffectiveRoi() const;
 
     private:
@@ -70,6 +77,7 @@ namespace smartautoclicker {
         bool preparedUniformRgba = false;
         std::array<uint8_t, 4> preparedConstantRgba{};
         cv::Scalar preparedHsvMean;
+        std::shared_ptr<const shared_exp::PreparedTemplate> preparedSharedTemplate;
     };
 }
 

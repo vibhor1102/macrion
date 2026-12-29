@@ -39,6 +39,7 @@ void ScreenImage::invalidateDerivedCaches() {
     grayValid = false;
     hsvValid = false;
     gray4xValid = false;
+    sharedTexturedContext.invalidate();
 }
 
 bool ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
@@ -103,6 +104,12 @@ cv::Mat ScreenImage::cropHsv(const cv::Rect &roi) const {
     const cv::Mat& hsv = getHsvMat();
     if (hsv.empty()) return {};
     return cropMat(hsv, roi);
+}
+
+shared_exp::SharedFrameContext& ScreenImage::getSharedTexturedContext() const {
+    const cv::Mat& gray = getGrayMat();
+    sharedTexturedContext.beginFrame(frameId, colorMat, gray);
+    return sharedTexturedContext;
 }
 
 cv::Mat ScreenImage::cropMat(const cv::Mat& mat, const cv::Rect& roi) {

@@ -115,6 +115,21 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setSharedTexturedMode(mode: Int) {
+        if (isClosed) return
+        setSharedTexturedModeNative(mode)
+    }
+
+    override fun getSharedTexturedMode(): Int {
+        if (isClosed) return 0
+        return getSharedTexturedModeNative()
+    }
+
+    override fun getLastSharedTexturedPathUsed(): Int {
+        if (isClosed) return 0
+        return getLastSharedTexturedPathUsedNative()
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -515,6 +530,12 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setSharedTexturedModeNative(mode: Int)
+
+    private external fun getSharedTexturedModeNative(): Int
+
+    private external fun getLastSharedTexturedPathUsedNative(): Int
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

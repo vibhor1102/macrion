@@ -40,6 +40,7 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
             lastScreenHeight = roi.height;
             lastMatchAnchors.clear();
             haloCaches.clear();
+            queryCaches.clear();
             borrowedTileHashes.clear();
         }
     }
@@ -140,6 +141,7 @@ bool Detector::setScreenBuffer(
         lastScreenHeight = height;
         lastMatchAnchors.clear();
         haloCaches.clear();
+        queryCaches.clear();
         borrowedTileHashes.clear();
     }
     if (experimentalHaloCacheEnabled) {
@@ -291,7 +293,9 @@ int Detector::evaluateConditionsBatch(
             templateMatcher->reset();
             conditionImage->loadPrepared(*cached);
             if (TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
-                if (experimentalHaloCacheEnabled && hasActiveTileGrid &&
+                const bool useSharedTextured =
+                        templateMatcher->getSharedTexturedMode() != shared_exp::TexturedSearchMode::Disabled;
+                if (!useSharedTextured && experimentalHaloCacheEnabled && hasActiveTileGrid &&
                         activeTileGrid.width == screenImage->getRoi().width &&
                         activeTileGrid.height == screenImage->getRoi().height) {
                     const auto hsvScalar = conditionImage->hasPreparedMetadata()
@@ -322,7 +326,17 @@ int Detector::evaluateConditionsBatch(
                         lastMatchAnchors[entry.key].valid = false;
                     }
                 } else {
-                    templateMatcher->matchTemplate(*screenImage, *conditionImage, roi, threshold, &lastMatchAnchors[entry.key]);
+                    shared_exp::QueryCacheState* qCache =
+                            (templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::FastPyramid4Tier)
+                            ? &queryCaches[entry.key]
+                            : nullptr;
+                    templateMatcher->matchTemplate(
+                            *screenImage,
+                            *conditionImage,
+                            roi,
+                            threshold,
+                            &lastMatchAnchors[entry.key],
+                            qCache);
                 }
             }
             const auto* res = templateMatcher->getMatchingResults();
@@ -393,12 +407,36 @@ void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
     preparedTemplates.setMaxBytes(maxBytes);
     lastMatchAnchors.clear();
     haloCaches.clear();
+    queryCaches.clear();
 }
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
     lastMatchAnchors.clear();
     haloCaches.clear();
+    queryCaches.clear();
+}
+
+void Detector::setSharedTexturedMode(int mode) {
+    shared_exp::TexturedSearchMode parsed = shared_exp::TexturedSearchMode::Disabled;
+    if (mode == static_cast<int>(shared_exp::TexturedSearchMode::ExactIntegral)) {
+        parsed = shared_exp::TexturedSearchMode::ExactIntegral;
+    } else if (mode == static_cast<int>(shared_exp::TexturedSearchMode::FastPyramid4Tier)) {
+        parsed = shared_exp::TexturedSearchMode::FastPyramid4Tier;
+    }
+    if (templateMatcher->getSharedTexturedMode() != parsed) {
+        templateMatcher->setSharedTexturedMode(parsed);
+        // Drop cached query states and rebuild shared template handles lazily on next prepare.
+        queryCaches.clear();
+    }
+}
+
+int Detector::getSharedTexturedMode() const {
+    return static_cast<int>(templateMatcher->getSharedTexturedMode());
+}
+
+int Detector::getLastSharedTexturedPathUsed() const {
+    return templateMatcher->getLastSharedPathUsed();
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -428,9 +466,14 @@ TemplateMatchingResult* Detector::detectPreparedImage(
         return templateMatcher->getMatchingResults();
     }
 
+    shared_exp::QueryCacheState* qCache =
+            (templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::FastPyramid4Tier)
+            ? &queryCaches[cacheKey]
+            : nullptr;
     if (experimentalHaloCacheEnabled && hasActiveTileGrid &&
             activeTileGrid.width == screenImage->getRoi().width &&
-            activeTileGrid.height == screenImage->getRoi().height) {
+            activeTileGrid.height == screenImage->getRoi().height &&
+            templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::Disabled) {
         const auto hsvScalar = conditionImage->hasPreparedMetadata()
                 ? conditionImage->getPreparedHsvMean()
                 : conditionImage->getHsvMean();
@@ -466,7 +509,8 @@ TemplateMatchingResult* Detector::detectPreparedImage(
             *conditionImage,
             roi,
             threshold,
-            &lastMatchAnchors[cacheKey]);
+            &lastMatchAnchors[cacheKey],
+            qCache);
 
     return templateMatcher->getMatchingResults();
 }
@@ -484,10 +528,13 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         return templateMatcher->getMatchingResults();
     }
 
+    const bool buildShared =
+            (templateMatcher->getSharedTexturedMode() != shared_exp::TexturedSearchMode::Disabled);
     PreparedConditionData prepared = ConditionImage::prepareFromMat(
             *conditionMat,
             targetConditionWidth,
-            targetConditionHeight);
+            targetConditionHeight,
+            buildShared);
     if (prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
     }
@@ -500,9 +547,15 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         return templateMatcher->getMatchingResults();
     }
 
+    shared_exp::QueryCacheState* qCache = nullptr;
+    if (templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::FastPyramid4Tier) {
+        qCache = &queryCaches[cacheKey];
+        qCache->invalidate();
+    }
     if (experimentalHaloCacheEnabled && hasActiveTileGrid &&
             activeTileGrid.width == screenImage->getRoi().width &&
-            activeTileGrid.height == screenImage->getRoi().height) {
+            activeTileGrid.height == screenImage->getRoi().height &&
+            templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::Disabled) {
         const auto hsvScalar = conditionImage->hasPreparedMetadata()
                 ? conditionImage->getPreparedHsvMean()
                 : conditionImage->getHsvMean();
@@ -538,7 +591,8 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
             *conditionImage,
             roi,
             threshold,
-            &lastMatchAnchors[cacheKey]);
+            &lastMatchAnchors[cacheKey],
+            qCache);
 
     return templateMatcher->getMatchingResults();
 }
@@ -568,7 +622,8 @@ TemplateMatchingResult* Detector::detectImage(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            nullptr);
 
     return templateMatcher->getMatchingResults();
 }

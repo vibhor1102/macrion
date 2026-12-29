@@ -21,6 +21,7 @@
 #include <opencv2/imgproc/imgproc.hpp>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -86,6 +87,7 @@ namespace smartautoclicker {
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
         std::unordered_map<std::string, exp::LastMatchAnchor> lastMatchAnchors;
         std::unordered_map<std::string, exp::SpatialHaloCache> haloCaches;
+        std::unordered_map<std::string, shared_exp::QueryCacheState> queryCaches;
         macrion::display::exp::TileVersionGrid activeTileGrid;
         std::vector<uint64_t> borrowedTileHashes;
         uint64_t activeTileGridGen = 0;
@@ -152,6 +154,9 @@ namespace smartautoclicker {
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
+        void setSharedTexturedMode(int mode);
+        [[nodiscard]] int getSharedTexturedMode() const;
+        [[nodiscard]] int getLastSharedTexturedPathUsed() const;
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
 
