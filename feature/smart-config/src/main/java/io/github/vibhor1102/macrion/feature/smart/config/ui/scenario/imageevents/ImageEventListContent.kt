@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
@@ -49,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -141,12 +141,15 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 mutableStateOf(accessibilityManager?.isTouchExplorationEnabled == true)
             }
 
-            DisposableEffect(accessibilityManager) {
+            LifecycleStartEffect(accessibilityManager) {
+                touchExplorationEnabled = accessibilityManager?.isTouchExplorationEnabled == true
                 val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
                     touchExplorationEnabled = enabled
                 }
                 accessibilityManager?.addTouchExplorationStateChangeListener(listener)
-                onDispose { accessibilityManager?.removeTouchExplorationStateChangeListener(listener) }
+                onStopOrDispose {
+                    accessibilityManager?.removeTouchExplorationStateChangeListener(listener)
+                }
             }
 
             val reorder by rememberUpdatedState(remember(draft, collapsedFolders) {
@@ -204,7 +207,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 itemsToDisplay.filterIsInstance<ScenarioListItem.FolderHeader>().map { it.name }
             }
 
-            DisposableEffect(Unit) {
+            LifecycleStartEffect(Unit) {
                 dialogController.topBarBinding.extraAction = {
                     IconButton(onClick = { folderDialog = FolderDialog.Create }) {
                         Icon(
@@ -213,7 +216,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                         )
                     }
                 }
-                onDispose {
+                onStopOrDispose {
                     dialogController.topBarBinding.extraAction = null
                 }
             }
@@ -334,8 +337,11 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             }
 
             folderDialog?.let { dialog ->
-                DisposableEffect(Unit) {
-                    onDispose { activeModal = null }
+                LifecycleStartEffect(Unit) {
+                    onStopOrDispose {
+                        activeModal = null
+                        folderDialog = null
+                    }
                 }
                 SideEffect {
                     activeModal = {

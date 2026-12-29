@@ -30,6 +30,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 
 import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.addCallback
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.annotation.CallSuper
@@ -58,6 +60,22 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
 
     /** Tells if the dialog is visible. */
     private var isShown = false
+
+    /** Effective Android theme resource used for this dialog's window/host segment. */
+    internal val effectiveDialogTheme: Int
+        get() = theme ?: io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
+
+    /**
+     * Whether this dialog can be hosted inside a shared [OverlayDialogHost] window when
+     * [OverlayHostOptimizations.sharedDialogWindowEnabled] is enabled.
+     *
+     * Subclasses that mutate `dialog` or `dialog.window` directly inside [onDialogCreated]
+     * should override this to return `false` so they receive an isolated OS window.
+     */
+    protected open val supportsSharedDialogHost: Boolean = true
+
+    internal val canUseSharedDialogHost: Boolean
+        get() = supportsSharedDialogHost
 
     /** Shared persistent window host when opted in via [OverlayHostOptimizations.sharedDialogWindowEnabled]. */
     internal var hostedDialogHost: OverlayDialogHost? = null
@@ -89,7 +107,7 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
     final override fun onCreate() {
         inputMethodManager = context.getSystemService(InputMethodManager::class.java)
 
-        val dialogTheme = theme ?: io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
+        val dialogTheme = effectiveDialogTheme
         val view = onCreateView()
         val component = javaClass.name
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -135,8 +153,19 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
 
         val activeHost = hostedDialogHost?.takeIf { !it.isDestroyed }
         if (activeHost != null) {
+            // Give each hosted dialog its own OnBackPressedDispatcherOwner so Compose
+            // BackHandlers inside lower dialogs (hideCurrent = false) cannot intercept
+            // Back presses intended for the visible top dialog.
+            val entryBackDispatcher = OnBackPressedDispatcher { this@OverlayDialog.back() }
+            val entryBackOwner = object : OnBackPressedDispatcherOwner {
+                override val lifecycle = this@OverlayDialog.lifecycle
+                override val onBackPressedDispatcher = entryBackDispatcher
+            }
+            view.setViewTreeOnBackPressedDispatcherOwner(entryBackOwner)
+            wrapper.setViewTreeOnBackPressedDispatcherOwner(entryBackOwner)
+
             // Attach into the shared persistent host window (no new ComponentDialog or OS window).
-            activeHost.attachEntry(this, wrapper)
+            activeHost.attachEntry(this, wrapper, entryBackDispatcher)
             dialog = activeHost.dialog
         } else {
             hostedDialogHost = null

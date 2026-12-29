@@ -521,12 +521,15 @@ class OverlayManager @Inject internal constructor(
         newOverlay: Overlay,
     ): OverlayDialogHost? {
         if (!OverlayHostOptimizations.sharedDialogWindowEnabled || newOverlay !is OverlayDialog) return null
+        if (!newOverlay.canUseSharedDialogHost) return null
 
-        val existingHost = (currentOverlay as? OverlayDialog)?.hostedDialogHost?.takeIf { !it.isDestroyed }
+        val targetTheme = newOverlay.effectiveDialogTheme
+        val existingHost = (currentOverlay as? OverlayDialog)?.hostedDialogHost?.takeIf {
+            !it.isDestroyed && it.dialogTheme == targetTheme
+        }
         if (existingHost != null) return existingHost
 
-        val dialogTheme = io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
-        return dialogHostFactory(context, dialogTheme)
+        return dialogHostFactory(context, targetTheme)
     }
 
     private fun finishNavigateTo(context: Context) {

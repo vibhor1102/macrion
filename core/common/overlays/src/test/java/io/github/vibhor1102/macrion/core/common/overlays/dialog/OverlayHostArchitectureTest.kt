@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentDialog
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -314,6 +315,149 @@ class OverlayHostArchitectureTest {
     }
 
     @Test
+    fun flagOffActiveModalSetterPreservesOriginalPreStartBehavior() {
+        OverlayHostOptimizations.retainNavBarTabCompositionsEnabled = false
+        val controller = TestNavBarDialog(trackingContext)
+        val container = CountingFrameLayout(trackingContext)
+        val tab = CountingTabContent(baseContext, emptyList(), {}, {}, {})
+        tab.create(controller, container, 0)
+
+        // Tab is only CREATED (not STARTED). Flag-off must preserve original direct write behavior.
+        val modal: @androidx.compose.runtime.Composable () -> Unit = {}
+        tab.activeModal = modal
+        assertSame(modal, controller.activeModal)
+
+        tab.destroy()
+    }
+
+    @Test
+    fun sharedDialogHostSplitsSegmentsWhenDialogThemeDiffers() {
+        OverlayHostOptimizations.sharedDialogWindowEnabled = true
+        val appTheme = io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
+        val customTheme = android.R.style.Theme_Material_Light_Dialog
+        val displayEntryPoint = Mockito.mock(io.github.vibhor1102.macrion.core.display.di.DisplayEntryPoint::class.java)
+        Mockito.`when`(displayEntryPoint.displayMetrics()).thenReturn(displayConfigManager)
+
+        Mockito.mockStatic(dagger.hilt.EntryPoints::class.java).use { mockedEntryPoints ->
+            mockedEntryPoints.`when`<Any> {
+                dagger.hilt.EntryPoints.get(
+                    Mockito.any(),
+                    Mockito.eq(io.github.vibhor1102.macrion.core.display.di.DisplayEntryPoint::class.java),
+                )
+            }.thenReturn(displayEntryPoint)
+
+            val d1 = TestOverlayDialog("App1", overlayManager, customTheme = appTheme)
+            val d2 = TestOverlayDialog("App2", overlayManager, customTheme = appTheme)
+            val d3 = TestOverlayDialog("Custom1", overlayManager, customTheme = customTheme)
+            val d4 = TestOverlayDialog("Custom2", overlayManager, customTheme = customTheme)
+
+            overlayManager.navigateTo(trackingContext, d1, hideCurrent = true)
+            overlayManager.navigateTo(trackingContext, d2, hideCurrent = true)
+            overlayManager.navigateTo(trackingContext, d3, hideCurrent = true)
+            overlayManager.navigateTo(trackingContext, d4, hideCurrent = true)
+
+            assertEquals("Matching theme segments should share hosts (2 distinct themes = 2 hosts)", 2, hostCreations)
+            assertSame(d1.hostedDialogHost, d2.hostedDialogHost)
+            assertSame(d3.hostedDialogHost, d4.hostedDialogHost)
+            assertTrue(d1.hostedDialogHost !== d3.hostedDialogHost)
+            assertEquals(appTheme, d1.hostedDialogHost!!.dialogTheme)
+            assertEquals(customTheme, d3.hostedDialogHost!!.dialogTheme)
+
+            overlayManager.closeAll(trackingContext)
+            assertEquals(2, hostDismissCalls)
+        }
+    }
+
+    @Test
+    fun sharedDialogHostRespectsSupportsSharedDialogHostOptOut() {
+        OverlayHostOptimizations.sharedDialogWindowEnabled = true
+        val sharedParent = TestOverlayDialog("SharedParent", overlayManager)
+        val isolatedChild = object : OverlayDialog() {
+            override val supportsSharedDialogHost: Boolean = false
+            val dialogInstanceForTesting: android.app.Dialog? get() = dialog
+            override fun onCreateView(): ViewGroup = FrameLayout(context)
+        }
+
+        overlayManager.navigateTo(trackingContext, sharedParent, hideCurrent = true)
+        overlayManager.navigateTo(trackingContext, isolatedChild, hideCurrent = true)
+
+        assertEquals(1, hostCreations)
+        assertNotNull(sharedParent.hostedDialogHost)
+        assertEquals(null, isolatedChild.hostedDialogHost)
+        assertTrue(sharedParent.hostedDialogHost!!.dialog !== isolatedChild.dialogInstanceForTesting)
+
+        overlayManager.closeAll(trackingContext)
+        assertEquals(1, hostDismissCalls)
+    }
+
+    @Test
+    fun sharedDialogHostIsolatesBackHandlerAcrossSimultaneouslyVisibleDialogs() {
+        OverlayHostOptimizations.sharedDialogWindowEnabled = true
+        val lower = TestOverlayDialog("Lower", overlayManager)
+        val upper = TestOverlayDialog("Upper", overlayManager)
+
+        overlayManager.navigateTo(trackingContext, lower, hideCurrent = false)
+        overlayManager.navigateTo(trackingContext, upper, hideCurrent = false)
+
+        val host = lower.hostedDialogHost!!
+        assertSame(host, upper.hostedDialogHost)
+
+        // Register a BackHandler on lower dialog's OWN dispatcher while lower is still STARTED.
+        var lowerHandled = 0
+        val lowerDispatcher = lower.rootViewForTesting!!.findViewTreeOnBackPressedDispatcherOwner()
+            ?.onBackPressedDispatcher
+        assertNotNull(lowerDispatcher)
+        lowerDispatcher!!.addCallback(lower, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                lowerHandled++
+            }
+        })
+
+        // Pressing Back on the shared host MUST route to upper (visible top), NOT lower's BackHandler.
+        host.dialog.onBackPressedDispatcher.onBackPressed()
+        assertEquals("Lower dialog's BackHandler must NOT intercept Back meant for upper dialog", 0, lowerHandled)
+        assertEquals(Lifecycle.State.DESTROYED, upper.lifecycle.currentState)
+        assertEquals(Lifecycle.State.RESUMED, lower.lifecycle.currentState)
+
+        // Now that lower IS the visible top, pressing Back routes to lower's own BackHandler.
+        host.dialog.onBackPressedDispatcher.onBackPressed()
+        assertEquals(1, lowerHandled)
+
+        overlayManager.closeAll(trackingContext)
+        assertEquals(1, hostDismissCalls)
+    }
+
+    @Test
+    fun sharedDialogHostSupportsHideAllAndRestoreVisibility() {
+        OverlayHostOptimizations.sharedDialogWindowEnabled = true
+        val d1 = TestOverlayDialog("H1", overlayManager)
+        val d2 = TestOverlayDialog("H2", overlayManager)
+        val d3 = TestOverlayDialog("H3", overlayManager)
+
+        overlayManager.navigateTo(trackingContext, d1, hideCurrent = true)
+        overlayManager.navigateTo(trackingContext, d2, hideCurrent = true)
+        overlayManager.navigateTo(trackingContext, d3, hideCurrent = true)
+
+        val host = d1.hostedDialogHost!!
+        assertTrue(host.isShown)
+        assertEquals(Lifecycle.State.RESUMED, d3.lifecycle.currentState)
+
+        overlayManager.hideAll()
+        assertFalse("Host window must hide when stack is hidden", host.isShown)
+        assertEquals(1, hostHideCalls)
+        assertEquals(Lifecycle.State.CREATED, d3.lifecycle.currentState)
+
+        overlayManager.restoreVisibility()
+        assertTrue("Host window must re-show on restoreVisibility", host.isShown)
+        assertEquals(2, hostShowAttempts)
+        assertEquals(Lifecycle.State.RESUMED, d3.lifecycle.currentState)
+        assertEquals(Lifecycle.State.CREATED, d1.lifecycle.currentState)
+
+        overlayManager.closeAll(trackingContext)
+        assertEquals(1, hostDismissCalls)
+    }
+
+    @Test
     fun measureDialogStackWindowAndAllocationSavings() {
         val dialogCount = 10
 
@@ -534,11 +678,15 @@ class OverlayHostArchitectureTest {
     private class TestOverlayDialog(
         val label: String,
         private val testOverlayManager: OverlayManager? = null,
-    ) : OverlayDialog() {
+        customTheme: Int? = null,
+    ) : OverlayDialog(customTheme) {
+        var rootViewForTesting: ViewGroup? = null
+            private set
+
         val dialogInstanceForTesting: android.app.Dialog?
             get() = dialog
 
-        override fun onCreateView(): ViewGroup = FrameLayout(context)
+        override fun onCreateView(): ViewGroup = FrameLayout(context).also { rootViewForTesting = it }
 
         override fun back() {
             if (testOverlayManager != null) {

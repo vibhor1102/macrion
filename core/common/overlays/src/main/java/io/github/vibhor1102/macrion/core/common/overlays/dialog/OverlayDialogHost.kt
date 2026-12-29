@@ -9,6 +9,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.addCallback
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.annotation.StyleRes
@@ -53,7 +54,7 @@ object OverlayHostOptimizations {
  */
 internal class OverlayDialogHost(
     context: Context,
-    @StyleRes dialogTheme: Int,
+    @StyleRes val dialogTheme: Int,
     private val createDialog: (Context, Int) -> ComponentDialog = { ctx, theme -> ComponentDialog(ctx, theme) },
     private val showOverlay: (Dialog) -> Boolean = { it.tryShowAsOverlay() },
 ) {
@@ -72,7 +73,7 @@ internal class OverlayDialogHost(
 
     val dialog: ComponentDialog = createDialog(context, dialogTheme).apply hostDialog@ {
         onBackPressedDispatcher.addCallback(this) {
-            topVisibleEntry()?.owner?.back()
+            dispatchBackToTopVisible()
         }
 
         setContentView(rootContainer)
@@ -140,16 +141,23 @@ internal class OverlayDialogHost(
     /**
      * Attaches (or replaces, during rotation rebuild) [owner]'s view inside the shared host.
      * Newly attached entries start `GONE` until [showEntry] makes them visible.
+     *
+     * Each entry supplies its own [entryBackDispatcher] so Compose `BackHandler`s in a
+     * lower dialog (`hideCurrent = false`) can never intercept Back presses meant for
+     * the actual visible top dialog.
      */
-    fun attachEntry(owner: OverlayDialog, contentView: View) {
+    fun attachEntry(
+        owner: OverlayDialog,
+        contentView: View,
+        entryBackDispatcher: OnBackPressedDispatcher? = null,
+    ) {
         check(!isDestroyed) { "Cannot attach overlay to a destroyed OverlayDialogHost" }
-
-        contentView.setViewTreeOnBackPressedDispatcherOwner(dialog)
 
         val existingIndex = entries.indexOfFirst { it.owner === owner }
         if (existingIndex >= 0) {
             val existing = entries[existingIndex]
             existing.rebuilding = false
+            existing.backDispatcher = entryBackDispatcher
             if (existing.contentView !== contentView) {
                 rootContainer.removeView(existing.contentView)
                 contentView.visibility = if (existing.visible) View.VISIBLE else View.GONE
@@ -160,7 +168,14 @@ internal class OverlayDialogHost(
         } else {
             contentView.visibility = View.GONE
             rootContainer.addView(contentView, entryLayoutParams())
-            entries.add(HostEntry(owner = owner, contentView = contentView, visible = false))
+            entries.add(
+                HostEntry(
+                    owner = owner,
+                    contentView = contentView,
+                    visible = false,
+                    backDispatcher = entryBackDispatcher,
+                ),
+            )
         }
 
         syncTopDecorOwners()
@@ -290,8 +305,18 @@ internal class OverlayDialogHost(
         dialog.dismiss()
     }
 
+    private fun dispatchBackToTopVisible() {
+        val top = topVisibleEntry() ?: return
+        val dispatcher = top.backDispatcher
+        if (dispatcher != null) {
+            dispatcher.onBackPressed()
+        } else {
+            top.owner.back()
+        }
+    }
+
     private fun topVisibleEntry(): HostEntry? =
-        entries.lastOrNull { it.visible && !it.rebuilding }
+        entries.lastOrNull { it.visible && !it.rebuilding && it.contentView.visibility == View.VISIBLE }
 
     private fun topActiveEntry(): HostEntry? =
         topVisibleEntry() ?: entries.lastOrNull()
@@ -316,5 +341,6 @@ internal class OverlayDialogHost(
         var contentView: View,
         var visible: Boolean,
         var rebuilding: Boolean = false,
+        var backDispatcher: OnBackPressedDispatcher? = null,
     )
 }

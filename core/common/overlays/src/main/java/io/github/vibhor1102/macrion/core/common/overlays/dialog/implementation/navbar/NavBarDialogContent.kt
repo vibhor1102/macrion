@@ -88,7 +88,10 @@ abstract class NavBarDialogContent(
     var activeModal: (@Composable () -> Unit)?
         get() = dialogController.activeModal
         set(value) {
-            if (value == null || lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            if (!retainCompositionOnStop ||
+                value == null ||
+                lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
                 dialogController.activeModal = value
             }
         }
