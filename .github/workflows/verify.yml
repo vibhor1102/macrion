@@ -75,7 +75,7 @@ jobs:
       shell: bash
       run: |
         read -ra task_args <<< "$TASKS"
-        ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
+        ./gradlew --no-daemon --max-workers=4 --parallel --build-cache --continue \
           "${task_args[@]}"
       env:
         TASKS: ${{ matrix.tasks }}
@@ -200,7 +200,7 @@ jobs:
       id: gradle_lint
       shell: bash
       run: |
-        ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
+        ./gradlew --no-daemon --max-workers=4 --parallel --build-cache --continue \
           lintFDroidDebug
       env:
         JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true

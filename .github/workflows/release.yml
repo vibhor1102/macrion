@@ -78,6 +78,9 @@ jobs:
           :smartautoclicker:assembleFDroidRelease
         cp smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk \
           "$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
+        build_config=smartautoclicker/build/generated/source/buildConfig/fDroid/release/io/github/vibhor1102/macrion/BuildConfig.java
+        test -f "$build_config"
+        sha256sum "$build_config" | awk '{print $1}' > "$RUNNER_TEMP/buildconfig-armv7.sha256"
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 
@@ -86,6 +89,15 @@ jobs:
       with:
         name: fdroid-armv7-unsigned-apk-${{ github.sha }}-${{ github.run_id }}
         path: ${{ runner.temp }}/fdroid-armv7-unsigned.apk
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Upload ARMv7 BuildConfig SHA-256
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: fdroid-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/buildconfig-armv7.sha256
         retention-days: 1
         overwrite: true
         if-no-files-found: error
@@ -175,21 +187,38 @@ jobs:
           >/dev/null
 
     - name: Build with Gradle
+      env:
+        VERIFY_FDROID_REBUILD: ${{ inputs.verify_fdroid_rebuild }}
+        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
       run: |
         build_config=smartautoclicker/build/generated/source/buildConfig/fDroid/release/io/github/vibhor1102/macrion/BuildConfig.java
-        # F-Droid builds one ABI at a time. Generate its BuildConfig without assembling another APK.
-        ./gradlew --no-daemon --max-workers=4 -PmacrionAbi=armeabi-v7a \
-          :smartautoclicker:generateFDroidReleaseBuildConfig
-        cp "$build_config" "$RUNNER_TEMP/BuildConfig-armv7.java"
+        if [ "$VERIFY_FDROID_REBUILD" != "true" ]; then
+          # When fdroid-rebuild is skipped, verify ARMv7 BuildConfig parity locally before signing.
+          ./gradlew --no-daemon --max-workers=4 -PmacrionAbi=armeabi-v7a \
+            :smartautoclicker:generateFDroidReleaseBuildConfig
+          cp "$build_config" "$RUNNER_TEMP/BuildConfig-armv7.java"
+        fi
 
         ./gradlew --no-daemon --no-build-cache --max-workers=4 \
           -PsigningStorePassword="${{ secrets.SIGNING_STORE_PASSWORD }}" \
           -PsigningKeyAlias="${{ secrets.SIGNING_KEY_ALIAS }}" \
           -PsigningKeyPassword="${{ secrets.SIGNING_KEY_PASSWORD }}" \
           :smartautoclicker:assembleFDroidRelease
-        diff -u "$RUNNER_TEMP/BuildConfig-armv7.java" "$build_config"
-      env:
-        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+        test -f "$build_config"
+        sha256sum "$build_config" | awk '{print $1}' > "$RUNNER_TEMP/buildconfig-release.sha256"
+        if [ "$VERIFY_FDROID_REBUILD" != "true" ]; then
+          diff -u "$RUNNER_TEMP/BuildConfig-armv7.java" "$build_config"
+        fi
+
+    - name: Upload release BuildConfig SHA-256
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: release-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/buildconfig-release.sha256
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
 
     - name: Package compiler diagnostics
       env:
@@ -307,6 +336,30 @@ jobs:
       with:
         name: fdroid-armv7-unsigned-apk-${{ github.sha }}-${{ github.run_id }}
         path: ${{ runner.temp }}/fdroid-rebuild
+
+    - name: Download ARMv7 BuildConfig SHA-256
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: fdroid-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/buildconfig-armv7
+
+    - name: Download release BuildConfig SHA-256
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/buildconfig-release
+
+    - name: Verify BuildConfig SHA-256 parity between ARMv7 and release builds
+      if: ${{ inputs.verify_fdroid_rebuild }}
+      shell: bash
+      run: |
+        armv7_hash="$RUNNER_TEMP/buildconfig-armv7/buildconfig-armv7.sha256"
+        release_hash="$RUNNER_TEMP/buildconfig-release/buildconfig-release.sha256"
+        test -s "$armv7_hash"
+        test -s "$release_hash"
+        diff -u "$armv7_hash" "$release_hash"
 
     - name: Verify the ARMv7 rebuild against the release APK
       if: ${{ inputs.verify_fdroid_rebuild }}

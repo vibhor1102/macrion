@@ -55,6 +55,8 @@ class ReleaseWorkflowGateTest(unittest.TestCase):
     def test_all_four_artifacts_use_same_run_names_with_overwrite_and_matching_downloads(self):
         expected_names = (
             "fdroid-armv7-unsigned-apk-${{ github.sha }}-${{ github.run_id }}",
+            "fdroid-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}",
+            "release-buildconfig-sha256-${{ github.sha }}-${{ github.run_id }}",
             "compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}",
             "release-apks-${{ github.sha }}-${{ github.run_id }}",
             "release-notes-${{ github.sha }}-${{ github.run_id }}",
@@ -64,8 +66,19 @@ class ReleaseWorkflowGateTest(unittest.TestCase):
         for name in expected_names:
             self.assertIn(f"name: {name}", self.text)
             self.assertIn(f"name: {name}", publish_block)
-        # All 4 uploads in fdroid-rebuild/build use overwrite: true for safe reruns
-        self.assertEqual(self.text.count("overwrite: true"), 4)
+        # All 6 uploads in fdroid-rebuild/build use overwrite: true for safe reruns
+        self.assertEqual(self.text.count("overwrite: true"), 6)
+
+    def test_buildconfig_hash_parity_runs_before_apk_comparison_and_publish(self):
+        publish_block = self._job_block("publish", None)
+        bc_verify_idx = publish_block.index("Verify BuildConfig SHA-256 parity between ARMv7 and release builds")
+        apk_verify_idx = publish_block.index("Verify the ARMv7 rebuild against the release APK")
+        release_idx = publish_block.index("Publish release with APKs")
+        self.assertLess(bc_verify_idx, apk_verify_idx)
+        self.assertLess(apk_verify_idx, release_idx)
+        build_block = self._job_block("build", "publish")
+        self.assertIn('if [ "$VERIFY_FDROID_REBUILD" != "true" ]; then', build_block)
+        self.assertIn(":smartautoclicker:generateFDroidReleaseBuildConfig", build_block)
 
     def test_publish_job_orders_download_verify_diagnostics_release_discussion(self):
         block = self._job_block("publish", None)
