@@ -90,8 +90,10 @@ class V2Interpreter(
 
     // Preallocated wave gather buffers (unique canonical query slots per tier)
     private val queryStamp = IntArray(program.queryCount)
-    private val queryFreshFrameEpoch = LongArray(program.queryCount)
-    private val queryFailedFrameEpoch = LongArray(program.queryCount)
+    // Per-frame booleans cleared at the start of evaluateFrame() so every Long epoch (including 0L
+    // and Long.MIN_VALUE) is valid with zero sentinel collision.
+    private val queryFreshThisFrame = BooleanArray(program.queryCount)
+    private val queryFailedThisFrame = BooleanArray(program.queryCount)
     private var stampGen = 1
     private val colorBatch = IntArray(program.queryCount)
     private val imageBatch = IntArray(program.queryCount)
@@ -128,8 +130,8 @@ class V2Interpreter(
             }
         }
         program.invalidateAllQueries()
-        Arrays.fill(queryFreshFrameEpoch, 0L)
-        Arrays.fill(queryFailedFrameEpoch, 0L)
+        Arrays.fill(queryFreshThisFrame, false)
+        Arrays.fill(queryFailedThisFrame, false)
         lastFrameEpoch = 0L
         telemetry.reset()
     }
@@ -189,6 +191,8 @@ class V2Interpreter(
         val recordTiming = config.instrumentationEnabled
         val tFrameStart = if (recordTiming) System.nanoTime() else 0L
         telemetry.framesTotal++
+        Arrays.fill(queryFreshThisFrame, false)
+        Arrays.fill(queryFailedThisFrame, false)
 
         // 1. Reactive trigger wave (bounded self-repeat)
         val tTrigStart = if (recordTiming) System.nanoTime() else 0L
@@ -244,7 +248,7 @@ class V2Interpreter(
             // queries that were skipped during the initial waves (without retrying failed slots).
             evaluateMissingEventQueriesOnDemand(s, frameEpoch, dirtyTiles, backend)
             eventState[s] = 0
-            resolveEventWithCurrentSlots(s, maxTierAvailable = 3, frameEpoch = frameEpoch)
+            resolveEventWithCurrentSlots(s, maxTierAvailable = 3)
             if (eventState[s].toInt() != 1) continue
             telemetry.screenEventsEvaluated++
             lastScreenFireMs[s] = nowMs
@@ -317,14 +321,14 @@ class V2Interpreter(
                         prevEpoch,
                     )
                 ) {
-                    queryFreshFrameEpoch[q] = frameEpoch
+                    queryFreshThisFrame[q] = true
                     telemetry.querySlotsDirtySkipped++
                     continue
                 }
 
                 // Already computed in this same frame epoch (CSE)
                 if (config.enableCrossFrameCse && !program.queryInvalidated[q] && prevEpoch == frameEpoch) {
-                    queryFreshFrameEpoch[q] = frameEpoch
+                    queryFreshThisFrame[q] = true
                     telemetry.querySlotsCseReused++
                     continue
                 }
@@ -340,7 +344,7 @@ class V2Interpreter(
         // Resolve any screen events whose outcome is now completely determined
         for (s in 0 until program.screenEventCount) {
             if (eventState[s].toInt() != 0) continue
-            resolveEventWithCurrentSlots(s, maxTierAvailable = tier, frameEpoch = frameEpoch)
+            resolveEventWithCurrentSlots(s, maxTierAvailable = tier)
         }
     }
 
@@ -374,9 +378,11 @@ class V2Interpreter(
             val q = batchBuf[i]
             if (!program.queryInvalidated[q]) {
                 program.queryResultEpoch[q] = frameEpoch
-                queryFreshFrameEpoch[q] = frameEpoch
+                queryFreshThisFrame[q] = true
+                queryFailedThisFrame[q] = false
             } else {
-                queryFailedFrameEpoch[q] = frameEpoch
+                queryFreshThisFrame[q] = false
+                queryFailedThisFrame[q] = true
             }
             telemetry.querySlotsExecuted++
         }
@@ -403,8 +409,8 @@ class V2Interpreter(
                 if (q < 0 || program.queryCostTier[q].toInt() != tier) continue
                 if (queryStamp[q] == stamp) continue
                 queryStamp[q] = stamp
-                if (!program.queryInvalidated[q] && queryFreshFrameEpoch[q] == frameEpoch) continue
-                if (queryFailedFrameEpoch[q] == frameEpoch) continue
+                if (!program.queryInvalidated[q] && queryFreshThisFrame[q]) continue
+                if (queryFailedThisFrame[q]) continue
                 val prevEpoch = program.queryResultEpoch[q]
                 if (config.enableDirtyTileSkip &&
                     !program.queryInvalidated[q] &&
@@ -419,7 +425,7 @@ class V2Interpreter(
                         prevEpoch,
                     )
                 ) {
-                    queryFreshFrameEpoch[q] = frameEpoch
+                    queryFreshThisFrame[q] = true
                     telemetry.querySlotsDirtySkipped++
                     continue
                 }
@@ -431,7 +437,7 @@ class V2Interpreter(
         }
     }
 
-    private fun resolveEventWithCurrentSlots(s: Int, maxTierAvailable: Int, frameEpoch: Long) {
+    private fun resolveEventWithCurrentSlots(s: Int, maxTierAvailable: Int) {
         val op = program.screenEventOperator[s]
         val isAnd = op == V2BytecodeProgram.OP_AND
         val cStart = program.screenCondStart[s]
@@ -452,7 +458,7 @@ class V2Interpreter(
             val q = program.condQuerySlot[ci]
             if (q < 0) continue
             val qTier = program.queryCostTier[q].toInt()
-            if (qTier > maxTierAvailable || program.queryInvalidated[q] || queryFreshFrameEpoch[q] != frameEpoch) {
+            if (qTier > maxTierAvailable || program.queryInvalidated[q] || !queryFreshThisFrame[q]) {
                 hasUndecided = true
                 val orig = program.condOrigIndex[ci]
                 if (orig < minUndecidedOrigIdx) minUndecidedOrigIdx = orig
