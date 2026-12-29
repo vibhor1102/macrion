@@ -83,6 +83,26 @@ class NativeDetector private constructor() : ImageDetector {
         setScreenImage(screenBitmap, metadata)
     }
 
+    override fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {
+        if (isClosed) return
+        setScreenTileGridNative(frameGen, epoch, width, height, gridW, gridH, frameMaxVersion, rowMaxVersion, tileVersion)
+    }
+
+    override fun clearScreenTileGrid() {
+        if (isClosed) return
+        clearScreenTileGridNative()
+    }
+
     override fun supportsPreparedTemplateCache(): Boolean = true
 
     override fun setTemplateCacheMaxBytes(maxBytes: Long) {
@@ -272,6 +292,92 @@ class NativeDetector private constructor() : ImageDetector {
         releaseScreenImage(screenBitmap)
     }
 
+    override fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean {
+        if (isClosed || !buffer.isDirect) return false
+        val bound = setScreenBufferNative(buffer, offset, width, height, rowStride, pixelStride, metadata)
+        if (bound) {
+            screenDimensions.set(width, height)
+        }
+        return bound
+    }
+
+    override fun clearScreenImage() {
+        if (isClosed) return
+        clearScreenImageNative()
+    }
+
+    override fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int {
+        if (isClosed) return -1
+        return registerTemplateKeyNative(cacheKey, expectedWidth, expectedHeight)
+    }
+
+    override fun clearTemplateKeys() {
+        if (isClosed) return
+        clearTemplateKeysNative()
+    }
+
+    override fun registerTextQuery(conditionText: String, recognitionModelId: String): Int {
+        if (isClosed) return -1
+        return registerTextQueryNative(conditionText, recognitionModelId)
+    }
+
+    override fun clearTextQueries() {
+        if (isClosed) return
+        clearTextQueryHandlesNative()
+    }
+
+    override fun evaluateConditionsBatch(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int {
+        if (isClosed || count <= 0) return 0
+        return evaluateConditionsBatchNative(op, descriptors, count, outResults)
+    }
+
+    private external fun setScreenBufferNative(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metricsTag: String,
+    ): Boolean
+
+    private external fun clearScreenImageNative()
+
+    private external fun registerTemplateKeyNative(
+        cacheKey: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+    ): Int
+
+    private external fun clearTemplateKeysNative()
+
+    private external fun registerTextQueryNative(
+        conditionText: String,
+        recognitionModelId: String,
+    ): Int
+
+    private external fun clearTextQueryHandlesNative()
+
+    private external fun evaluateConditionsBatchNative(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int
+
     /**
      * Creates the detector. Must be called before any other methods.
      * Call [close] to release resources once the detection process is finished.
@@ -391,6 +497,20 @@ class NativeDetector private constructor() : ImageDetector {
 
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
+
+    private external fun setScreenTileGridNative(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    )
+
+    private external fun clearScreenTileGridNative()
 
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 

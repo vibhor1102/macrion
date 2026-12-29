@@ -17,6 +17,7 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include "condition_image.hpp"
+#include "../matching/template/flat_sqdiff_search.hpp"
 
 using namespace smartautoclicker;
 
@@ -73,9 +74,17 @@ PreparedConditionData ConditionImage::prepareFromMat(
     cv::cvtColor(rgbMat, hsvMat, cv::COLOR_RGB2HSV);
     out.hsvMean = cv::mean(hsvMat);
 
-    // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
+    // Only flat templates need the 4-channel color Mat for TM_SQDIFF fallback (iso-luminance).
     if (out.flatTemplate) {
-        out.colorMat = std::move(ownedColor);
+        out.uniformRgba = isUniformRgba(
+                ownedColor.data,
+                ownedColor.step,
+                ownedColor.cols,
+                ownedColor.rows,
+                out.constantRgba);
+        if (!out.uniformRgba) {
+            out.colorMat = std::move(ownedColor);
+        }
     }
 
     out.width = targetWidth;
@@ -93,6 +102,8 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     hsvValid = false;
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
+    preparedUniformRgba = prepared.uniformRgba;
+    preparedConstantRgba = prepared.constantRgba;
     preparedHsvMean = prepared.hsvMean;
 }
 

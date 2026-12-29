@@ -23,7 +23,9 @@
 #include <limits>
 
 #include "text_matching_result.hpp"
+#include "fuzzy_substring.hpp"
 #include "ocr_number_parser.hpp"
+#include "ocr_roi_skip.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
 #include "../../images/screen_image.hpp"
@@ -43,12 +45,8 @@ namespace smartautoclicker {
         /** Handles the conversion of image crops to text. */
         std::unique_ptr<TextRecognizer> textRecognizer;
 
-        /** Buffer for Levenshtein distance calculations (previous row). */
-        std::vector<int> comparisonPrevRow;
-        /** Buffer for Levenshtein distance calculations (current row). */
-        std::vector<int> comparisonCurrRow;
-        /** Buffer for Levenshtein distance calculations (two rows back). */
-        std::vector<int> comparisonPrevPrevRow;
+        /** Reusable scratch buffers for exact multi-window fuzzy substring matching. */
+        FuzzySubstringScratch fuzzyScratch;
 
         /** Stores the result of the most recent match operation. */
         TextMatchingResult currentMatchingResult;
@@ -66,6 +64,10 @@ namespace smartautoclicker {
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
 
+        /** Cross-frame 3-tier exact pixel-hash LRU cache (32 entries) surviving unrelated screen motion. */
+        static constexpr size_t kMaxCrossFrameOcrEntries = 32;
+        ocr_opt::BoundedLruCache<uint64_t, std::vector<TextRecognizerResult>> crossFrameOcrCache{kMaxCrossFrameOcrEntries};
+
         /**
          * Runs the text detection and recognition on a specific area of the screen.
          * @param screenImage The source screen capture.
@@ -80,33 +82,12 @@ namespace smartautoclicker {
                 const std::string& recognitionModelId);
 
         /**
-         * Calculates the similarity between two strings.
-         * @param recognized The text recognized by the OCR.
-         * @param target The expected text.
-         * @param minSimilarity The threshold to consider a match successful.
-         *
-         * @return A value between 0.0 (no match) and 1.0 (perfect match).
-         */
-        float similarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
-
-        /**
          * Finds the best substring match within the recognized text.
          * Useful when the target text is part of a larger detected block.
-         * @param recognized The text recognized by the OCR.
-         * @param target The text to search for.
-         * @param minSimilarity The threshold for a valid match.
          *
          * @return The highest similarity score found.
          */
         float bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
-
-        /**
-         * Normalizes a character for comparison (e.g., case folding).
-         * @param c The character to normalize.
-         *
-         * @return The normalized character.
-         */
-        static char normalizeChar(char c);
 
     public:
         /** Resets the matcher state for a new search. */

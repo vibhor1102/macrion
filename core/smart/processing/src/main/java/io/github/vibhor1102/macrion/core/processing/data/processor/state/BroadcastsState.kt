@@ -30,6 +30,7 @@ interface IBroadcastsState {
 
 internal class BroadcastsState(
     triggerEvents: List<TriggerEvent>,
+    private val onBroadcastReceived: (() -> Unit)? = null,
 ): IBroadcastsState {
 
     private val monitoredActions: Set<String> = buildSet {
@@ -55,6 +56,7 @@ internal class BroadcastsState(
             val action = intent?.action ?: return
             if (action !in monitoredActions) return
             synchronized(pendingLock) { pendingActions.add(action) }
+            onBroadcastReceived?.invoke()
         }
     }
 
@@ -72,6 +74,9 @@ internal class BroadcastsState(
 
     override fun isBroadcastReceived(condition: TriggerCondition.OnBroadcastReceived): Boolean =
         condition.intentAction in actionsForIteration
+
+    /** Actions snapshotted for the current iteration (empty when no broadcasts arrived). */
+    fun getSnapshotActions(): Set<String> = actionsForIteration
 
     /** All triggers in one iteration see the same broadcasts. New arrivals are held for the next iteration. */
     fun snapshotPendingActions() {

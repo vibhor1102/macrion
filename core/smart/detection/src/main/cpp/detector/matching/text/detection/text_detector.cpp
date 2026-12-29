@@ -28,6 +28,9 @@
 using namespace smartautoclicker;
 
 bool TextDetector::init(const std::string& modelPath) {
+    ncnnDetector->opt.num_threads = 2;
+    ncnnDetector->opt.use_packing_layout = true;
+    ncnnDetector->opt.lightmode = true;
 
     std::string paramPath = modelPath + "/det.ncnn.param";
     std::string binPath = modelPath + "/det.ncnn.bin";
@@ -139,6 +142,7 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
 
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
+    extractor.set_light_mode(true);
     if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
         throw std::runtime_error("OCR text detection inference failed");
     }
