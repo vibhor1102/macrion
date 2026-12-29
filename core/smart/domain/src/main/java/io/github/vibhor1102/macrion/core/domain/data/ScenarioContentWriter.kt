@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.core.base.interfaces.EntityWithId
 import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ActionType
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
@@ -284,9 +285,9 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             }
         }
 
-        // 8. Counters.
+        // 8. Counters (reserve 1 bind parameter for scenarioId).
         if (delta.removedCounterNames.isNotEmpty()) {
-            delta.removedCounterNames.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            delta.removedCounterNames.chunked(SQLITE_MAX_BIND_PARAMETERS - 1).forEach { batch ->
                 countersDao.deleteCounters(scenarioDbId, batch)
             }
         }
@@ -447,6 +448,7 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         val allChangedActions = mutableListOf<ActionEntity>()
         val allRemovedActions = mutableListOf<ActionEntity>()
         val existingSurvivingActions = mutableListOf<Pair<Long, Action>>()
+        val existingActionTypesById = HashMap<Long, ActionType>()
 
         for (event in events) {
             val eventDbId = scenarioUpdateState.getEventDbId(event.id)
@@ -461,7 +463,10 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             allAddedActions.addAll(update.toBeAdded)
             for ((item, entity) in update.toBeUpdated) {
                 existingSurvivingActions.add(entity.id to item)
-                if (currentById[entity.id] != entity) allChangedActions.add(entity)
+                currentById[entity.id]?.let { existing ->
+                    existingActionTypesById[entity.id] = existing.type
+                    if (existing != entity) allChangedActions.add(entity)
+                }
             }
             allRemovedActions.addAll(update.toBeRemoved)
         }
@@ -481,12 +486,13 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         if (allChangedActions.isNotEmpty()) actionDao.updateActions(allChangedActions)
         if (allRemovedActions.isNotEmpty()) actionDao.deleteActions(allRemovedActions)
 
-        updateActionsChildrenBulk(addedSurvivingActions, existingSurvivingActions)
+        updateActionsChildrenBulk(addedSurvivingActions, existingSurvivingActions, existingActionTypesById)
     }
 
     private suspend fun updateActionsChildrenBulk(
         addedActions: List<Pair<Long, Action>>,
         existingActions: List<Pair<Long, Action>>,
+        existingActionTypesById: Map<Long, ActionType>,
     ) {
         val actionDao = database.actionDao()
 
@@ -506,9 +512,16 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             collectNewActionChildren(actionDbId, action, addedExtras, addedToggles, addedSplitItems)
         }
 
-        val existingIntentIds = existingActions.mapNotNull { (id, a) -> if (a is Intent) id else null }
-        val existingToggleIds = existingActions.mapNotNull { (id, a) -> if (a is ToggleEvent) id else null }
-        val existingSplitIds = existingActions.mapNotNull { (id, a) -> if (a is SplitAction) id else null }
+        // Include BOTH previous DB type and new action subclass so replaced actions drop old child rows.
+        val existingIntentIds = existingActions.mapNotNull { (id, a) ->
+            if (a is Intent || existingActionTypesById[id] == ActionType.INTENT) id else null
+        }
+        val existingToggleIds = existingActions.mapNotNull { (id, a) ->
+            if (a is ToggleEvent || existingActionTypesById[id] == ActionType.TOGGLE_EVENT) id else null
+        }
+        val existingSplitIds = existingActions.mapNotNull { (id, a) ->
+            if (a is SplitAction || existingActionTypesById[id] == ActionType.SPLIT_ACTION) id else null
+        }
 
         val extrasByAction = if (existingIntentIds.isNotEmpty()) {
             actionDao.getIntentExtrasForActions(existingIntentIds).groupBy { it.actionId }
@@ -521,45 +534,53 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         } else emptyMap()
 
         for ((actionDbId, action) in existingActions) {
-            when (action) {
-                is Intent -> {
-                    val current = extrasByAction[actionDbId].orEmpty()
-                    val currentById = current.associateBy { it.id }
-                    val update = prepareDiff(current, action.extras.orEmpty()) { item ->
-                        item.toEntity().apply { actionId = actionDbId }
-                    }
-                    addedExtras.addAll(update.toBeAdded.map { it.second })
-                    changedExtras.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
-                    removedExtras.addAll(update.toBeRemoved)
+            // Intent extras
+            val currentExtras = extrasByAction[actionDbId].orEmpty()
+            if (action is Intent) {
+                val currentById = currentExtras.associateBy { it.id }
+                val update = prepareDiff(currentExtras, action.extras.orEmpty()) { item ->
+                    item.toEntity().apply { actionId = actionDbId }
                 }
-                is ToggleEvent -> {
-                    val current = togglesByAction[actionDbId].orEmpty()
-                    val currentById = current.associateBy { it.id }
-                    val update = prepareDiff(current, action.eventToggles) { item ->
-                        item.toEntity().apply {
-                            actionId = actionDbId
-                            toggleEventId = scenarioUpdateState.getEventDbId(item.targetEventId)
-                        }
+                addedExtras.addAll(update.toBeAdded.map { it.second })
+                changedExtras.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
+                removedExtras.addAll(update.toBeRemoved)
+            } else if (currentExtras.isNotEmpty()) {
+                removedExtras.addAll(currentExtras)
+            }
+
+            // Event toggles (ignore hidden individual toggles when toggleAll is enabled)
+            val currentToggles = togglesByAction[actionDbId].orEmpty()
+            if (action is ToggleEvent && !action.toggleAll) {
+                val currentById = currentToggles.associateBy { it.id }
+                val update = prepareDiff(currentToggles, action.eventToggles) { item ->
+                    item.toEntity().apply {
+                        actionId = actionDbId
+                        toggleEventId = scenarioUpdateState.getEventDbId(item.targetEventId)
                     }
-                    addedToggles.addAll(update.toBeAdded.map { it.second })
-                    changedToggles.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
-                    removedToggles.addAll(update.toBeRemoved)
                 }
-                is SplitAction -> {
-                    val current = splitsByAction[actionDbId].orEmpty()
-                    val currentById = current.associateBy { it.id }
-                    val indexById = HashMap<Identifier, Int>(action.subActions.size)
-                    action.subActions.forEachIndexed { idx, sub -> indexById[sub.id] = idx }
-                    val update = prepareDiff(current, action.subActions) { item ->
-                        item.toSplitItemEntity(actionDbId, indexById.getValue(item.id)).apply {
-                            clickOnConditionId = scenarioUpdateState.getClickOnConditionDatabaseId(item)
-                        }
+                addedToggles.addAll(update.toBeAdded.map { it.second })
+                changedToggles.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
+                removedToggles.addAll(update.toBeRemoved)
+            } else if (currentToggles.isNotEmpty()) {
+                removedToggles.addAll(currentToggles)
+            }
+
+            // Split action sub-items
+            val currentSplits = splitsByAction[actionDbId].orEmpty()
+            if (action is SplitAction) {
+                val currentById = currentSplits.associateBy { it.id }
+                val indexById = HashMap<Identifier, Int>(action.subActions.size)
+                action.subActions.forEachIndexed { idx, sub -> indexById[sub.id] = idx }
+                val update = prepareDiff(currentSplits, action.subActions) { item ->
+                    item.toSplitItemEntity(actionDbId, indexById.getValue(item.id)).apply {
+                        clickOnConditionId = scenarioUpdateState.getClickOnConditionDatabaseId(item)
                     }
-                    addedSplitItems.addAll(update.toBeAdded.map { it.second })
-                    changedSplitItems.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
-                    removedSplitItems.addAll(update.toBeRemoved)
                 }
-                else -> Unit
+                addedSplitItems.addAll(update.toBeAdded.map { it.second })
+                changedSplitItems.addAll(update.toBeUpdated.map { it.second }.filter { currentById[it.id] != it })
+                removedSplitItems.addAll(update.toBeRemoved)
+            } else if (currentSplits.isNotEmpty()) {
+                removedSplitItems.addAll(currentSplits)
             }
         }
 
@@ -591,7 +612,7 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         }
 
         if (currentByName.isNotEmpty()) {
-            currentByName.keys.toList().chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            currentByName.keys.toList().chunked(SQLITE_MAX_BIND_PARAMETERS - 1).forEach { batch ->
                 countersDao.deleteCounters(scenarioDbId, batch)
             }
         }
@@ -618,13 +639,15 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             is Intent -> action.extras.orEmpty().forEach {
                 addedExtras.add(it.toEntity().apply { actionId = actionDbId })
             }
-            is ToggleEvent -> action.eventToggles.forEach {
-                addedToggles.add(
-                    it.toEntity().apply {
-                        actionId = actionDbId
-                        toggleEventId = scenarioUpdateState.getEventDbId(it.targetEventId)
-                    },
-                )
+            is ToggleEvent -> if (!action.toggleAll) {
+                action.eventToggles.forEach {
+                    addedToggles.add(
+                        it.toEntity().apply {
+                            actionId = actionDbId
+                            toggleEventId = scenarioUpdateState.getEventDbId(it.targetEventId)
+                        },
+                    )
+                }
             }
             is SplitAction -> action.subActions.forEachIndexed { idx, item ->
                 addedSplitItems.add(

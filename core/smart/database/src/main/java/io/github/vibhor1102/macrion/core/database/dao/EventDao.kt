@@ -136,7 +136,7 @@ abstract class EventDao {
 
     @Transaction
     open suspend fun deleteEventsByIds(scenarioId: Long, eventIds: List<Long>): Int =
-        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS - 1).sumOf { batch ->
             deleteEventsByIdsBatch(scenarioId, batch)
         }
 

@@ -98,8 +98,7 @@ interface IRepository {
     suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean
 
     /** Apply a baseline-diffed [ScenarioSaveDelta] atomically against Room's `graph_revision` fence. */
-    suspend fun updateScenarioDelta(delta: ScenarioSaveDelta): ScenarioSaveResult =
-        ScenarioSaveResult.Error
+    suspend fun updateScenarioDelta(delta: ScenarioSaveDelta): ScenarioSaveResult
 
     /** Remove discarded captures that have no saved scenario reference. */
     suspend fun discardUnreferencedConditionImages(paths: List<String>)

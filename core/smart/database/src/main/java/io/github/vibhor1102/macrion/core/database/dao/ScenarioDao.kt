@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.database.SCENARIO_USAGE_TABLE
 
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioFoldersConverter
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
@@ -73,13 +74,42 @@ interface ScenarioDao {
     suspend fun add(scenarioEntity: ScenarioEntity): Long
 
     /**
-     * Update the selected scenario.
+     * Update editable fields of the selected scenario while advancing `graph_revision` so stale
+     * entities can never rewind the revision fence.
      *
      * @param scenarioEntity the scenario to be updated.
      * @return the number of updated rows.
      */
-    @Update
-    suspend fun update(scenarioEntity: ScenarioEntity): Int
+    suspend fun update(scenarioEntity: ScenarioEntity): Int = updateEditableColumns(
+        id = scenarioEntity.id,
+        name = scenarioEntity.name,
+        detectionQuality = scenarioEntity.detectionQuality,
+        computeRate = scenarioEntity.computeRate,
+        randomize = scenarioEntity.randomize,
+        keepScreenOn = scenarioEntity.keepScreenOn,
+        foldersJson = ScenarioFoldersConverter().encode(scenarioEntity.folders),
+    )
+
+    @Query(
+        "UPDATE scenario_table SET " +
+            "name = :name, " +
+            "detection_quality = :detectionQuality, " +
+            "compute_rate = :computeRate, " +
+            "randomize = :randomize, " +
+            "keep_screen_on = :keepScreenOn, " +
+            "folders = :foldersJson, " +
+            "graph_revision = graph_revision + 1 " +
+            "WHERE id = :id"
+    )
+    suspend fun updateEditableColumns(
+        id: Long,
+        name: String,
+        detectionQuality: Int,
+        computeRate: Double,
+        randomize: Boolean,
+        keepScreenOn: Boolean,
+        foldersJson: String,
+    ): Int
 
     @Query("SELECT graph_revision FROM scenario_table WHERE id = :scenarioId")
     suspend fun getGraphRevision(scenarioId: Long): Long?

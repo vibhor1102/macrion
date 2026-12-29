@@ -425,6 +425,83 @@ class IncrementalRoomEditorTest {
             assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
             assertTrue(db.actionDao().getIntentExtras(oldIntent.id.databaseId).isEmpty())
             assertEquals("Now Click", db.actionDao().getActions(e1.id.databaseId).first { it.id == oldIntent.id.databaseId }.name)
+
+            // Also verify full-graph write() fallback clears extras when replacing Intent -> Click.
+            val id2 = seedScenario(ds)
+            val content2 = checkNotNull(ds.getScenarioContent(id2))
+            val e1b = content2.screenEvents[0]
+            val oldIntent2 = e1b.actions[2] as Intent
+            assertEquals(1, oldIntent2.extras.orEmpty().size)
+            val replaced2 = Click(
+                id = oldIntent2.id,
+                eventId = e1b.id,
+                name = "Now Click Bulk",
+                priority = oldIntent2.priority,
+                positionType = Click.PositionType.USER_SELECTED,
+                position = android.graphics.Point(10, 20),
+                pressDuration = 50L,
+            )
+            assertTrue(
+                ds.updateScenario(
+                    content2.scenario,
+                    listOf(e1b.copy(actions = listOf(e1b.actions[0], e1b.actions[1], replaced2)), content2.screenEvents[1]),
+                    content2.counters,
+                ) {},
+            )
+            assertTrue(db.actionDao().getIntentExtras(oldIntent2.id.databaseId).isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun staleLegacyScenarioDaoUpdateCannotRewindGraphRevision() = runTest {
+        val db = openDb()
+        try {
+            val ds = ScenarioDataSource(db)
+            val id = seedScenario(ds)
+            val staleEntity = checkNotNull(ds.getCompleteScenario(id)).scenario
+            val rawCond = db.conditionDao().getConditions(checkNotNull(ds.getScenarioContent(id)).screenEvents.first().id.databaseId).first()
+            db.conditionDao().updateCondition(rawCond.copy(name = "Intervening"))
+            val afterIntervening = checkNotNull(db.scenarioDao().getGraphRevision(id))
+            assertTrue(afterIntervening > staleEntity.graphRevision)
+
+            // Legacy update with stale entity must advance, never rewind, graph_revision.
+            assertEquals(1, db.scenarioDao().update(staleEntity.copy(name = "Legacy Rename")))
+            val afterLegacy = checkNotNull(db.scenarioDao().getGraphRevision(id))
+            assertTrue("Expected $afterLegacy > $afterIntervening", afterLegacy > afterIntervening)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun toggleAllDropsHiddenIndividualToggles() = runTest {
+        val db = openDb()
+        try {
+            val ds = ScenarioDataSource(db)
+            val otherId = seedScenario(ds)
+            val otherEventId = checkNotNull(ds.getScenarioContent(otherId)).screenEvents.first().id
+
+            val id = seedScenario(ds)
+            val content = checkNotNull(ds.getScenarioContent(id))
+            val e1 = content.screenEvents.first()
+            val toggleAction = e1.actions[1] as ToggleEvent
+            val hiddenCrossScenario = toggleAction.copy(
+                toggleAll = true,
+                toggleAllType = ToggleEvent.ToggleType.DISABLE,
+                eventToggles = listOf(
+                    EventToggle(Identifier(tempId = 500L), toggleAction.id, otherEventId, ToggleEvent.ToggleType.ENABLE),
+                ),
+            )
+            val delta = ScenarioDeltaBuilder.build(
+                content,
+                content.scenario,
+                listOf(e1.copy(actions = listOf(e1.actions[0], hiddenCrossScenario, e1.actions[2])), content.screenEvents[1]),
+                content.counters,
+            )
+            assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
+            assertTrue(db.actionDao().getEventsToggles(toggleAction.id.databaseId).isEmpty())
         } finally {
             db.close()
         }

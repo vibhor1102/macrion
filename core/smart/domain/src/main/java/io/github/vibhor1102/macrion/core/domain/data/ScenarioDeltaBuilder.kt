@@ -257,9 +257,9 @@ object ScenarioDeltaBuilder {
             removedExtraIds.addAll(baseById.keys)
         }
 
-        // Event toggles
-        val baseToggles = (base as? ToggleEvent)?.eventToggles.orEmpty()
-        val newToggles = (edited as? ToggleEvent)?.eventToggles.orEmpty()
+        // Event toggles (ignore hidden individual toggles when toggleAll is enabled)
+        val baseToggles = (base as? ToggleEvent)?.takeIf { !it.toggleAll }?.eventToggles.orEmpty()
+        val newToggles = (edited as? ToggleEvent)?.takeIf { !it.toggleAll }?.eventToggles.orEmpty()
         val addedToggles = mutableListOf<EventToggle>()
         val updatedToggles = mutableListOf<EventToggle>()
         val removedToggleIds = mutableListOf<Long>()
