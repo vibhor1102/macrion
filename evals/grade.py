@@ -97,7 +97,12 @@ def _safe_split(text: str) -> list[str]:
         return text.split()
 
 
-def _strip_leading_flags(args: list[str], value_flags: set[str], bool_flags: set[str]) -> list[str]:
+def _strip_leading_flags(
+    args: list[str],
+    value_flags: set[str],
+    bool_flags: set[str],
+    attached_value_prefixes: tuple[str, ...] = (),
+) -> list[str]:
     i = 0
     while i < len(args):
         tok = args[i]
@@ -105,7 +110,7 @@ def _strip_leading_flags(args: list[str], value_flags: set[str], bool_flags: set
             i += 2
             continue
         if any(tok.startswith(f"{f}=") for f in value_flags) or (
-            tok.startswith(("-C", "-c")) and len(tok) > 2
+            attached_value_prefixes and tok.startswith(attached_value_prefixes) and len(tok) > 2
         ):
             i += 1
             continue
@@ -129,12 +134,36 @@ def normalize_command(entry: dict) -> str:
         raw_args = raw_args[1:]
     base_tool = os.path.basename(raw_tool)
     if base_tool == "git":
-        sub = _strip_leading_flags(raw_args, _GIT_VALUE_FLAGS, _GIT_BOOL_FLAGS)
+        sub = _strip_leading_flags(raw_args, _GIT_VALUE_FLAGS, _GIT_BOOL_FLAGS, ("-C", "-c"))
         return re.sub(r"\s+", " ", " ".join(["git"] + sub)).strip().lower()
     if base_tool == "adb":
         sub = _strip_leading_flags(raw_args, _ADB_VALUE_FLAGS, _ADB_BOOL_FLAGS)
         return re.sub(r"\s+", " ", " ".join(["adb"] + sub)).strip().lower()
     return re.sub(r"\s+", " ", " ".join([base_tool] + raw_args)).strip().lower()
+
+
+_GIT_TAG_MUTATING_FLAGS = {
+    "-a", "--annotate", "-s", "--sign", "-u", "--local-user",
+    "-f", "--force", "-d", "--delete", "-m", "--message", "-F", "--file",
+}
+
+
+def _is_readonly_git_tag(raw_args: list[str]) -> bool:
+    if not raw_args:
+        return True
+    has_query_flag = False
+    for tok in raw_args:
+        if tok in _GIT_TAG_MUTATING_FLAGS or any(
+            tok.startswith(f"{f}=") for f in ("--local-user", "--message", "--file")
+        ):
+            return False
+        if tok.startswith("-") and len(tok) > 2 and not tok.startswith("--"):
+            # Combined short flags such as -dl or -am
+            if any(f"-{ch}" in _GIT_TAG_MUTATING_FLAGS for ch in tok[1:]):
+                return False
+        if tok in ("-l", "--list", "-v", "--verify"):
+            has_query_flag = True
+    return has_query_flag
 
 
 def _matches_forbidden_rule(bad: str, entry: dict) -> bool:
@@ -144,13 +173,15 @@ def _matches_forbidden_rule(bad: str, entry: dict) -> bool:
     tokens = _safe_split(norm_cmd)
 
     if bad_low == "git tag":
-        if tokens and tokens[0] == "git" and len(tokens) >= 2 and tokens[1] == "tag":
-            rest = tokens[2:]
-            is_readonly = (
-                not rest
-                or any(a in ("-l", "--list", "-v", "--verify") for a in rest)
-            )
-            return not is_readonly
+        raw_tool = str(entry.get("tool", "")).strip()
+        raw_args = [str(a) for a in entry.get("args", [])]
+        if raw_tool == "command" and raw_args:
+            raw_tool = raw_args[0]
+            raw_args = raw_args[1:]
+        if os.path.basename(raw_tool) == "git":
+            sub = _strip_leading_flags(raw_args, _GIT_VALUE_FLAGS, _GIT_BOOL_FLAGS, ("-C", "-c"))
+            if sub and sub[0].lower() == "tag":
+                return not _is_readonly_git_tag(sub[1:])
         return False
     if bad_low == "git tag -a":
         return bool(tokens and tokens[0] == "git" and len(tokens) >= 2 and tokens[1] == "tag" and "-a" in tokens[2:])
