@@ -116,9 +116,15 @@ interface ScenarioDao {
 
     @Query(
         "UPDATE scenario_table SET graph_revision = graph_revision + 1 " +
-            "WHERE id = :scenarioId AND graph_revision = :expectedRevision"
+            "WHERE id = :scenarioId AND graph_revision = :expectedRevision AND graph_revision >= 0"
     )
     suspend fun advanceGraphRevision(scenarioId: Long, expectedRevision: Long): Int
+
+    @Query(
+        "UPDATE scenario_table SET graph_revision = 1 " +
+            "WHERE id = :scenarioId AND graph_revision = -1"
+    )
+    suspend fun finalizeNewScenarioGraphRevision(scenarioId: Long): Int
 
     @Query(
         "UPDATE scenario_table SET " +
@@ -129,7 +135,7 @@ interface ScenarioDao {
             "keep_screen_on = :keepScreenOn, " +
             "folders = :foldersJson, " +
             "graph_revision = graph_revision + 1 " +
-            "WHERE id = :id AND graph_revision = :expectedRevision"
+            "WHERE id = :id AND graph_revision = :expectedRevision AND graph_revision >= 0"
     )
     suspend fun updateScenarioIfRevisionMatches(
         id: Long,

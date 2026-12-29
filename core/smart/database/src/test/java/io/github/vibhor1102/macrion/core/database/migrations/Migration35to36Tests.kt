@@ -118,6 +118,64 @@ class Migration35to36Tests {
             found
         }
         assertTrue("Expected index_condition_table_path after migration 35->36", hasPathIndex)
+
+        // Sentinel row (graph_revision = -1) skips trigger bumps during bulk insert while
+        // existing scenarios (>= 0) continue advancing on every mutation.
+        val beforeExisting = readRevision(migrated, 1L)
+        migrated.insert(
+            SCENARIO_TABLE,
+            SQLiteDatabase.CONFLICT_ABORT,
+            ContentValues().apply {
+                put("id", 2L)
+                put("name", "Sentinel")
+                put("detection_quality", 1200)
+                put("graph_revision", -1L)
+            },
+        )
+        migrated.insert(
+            EVENT_TABLE,
+            SQLiteDatabase.CONFLICT_ABORT,
+            ContentValues().apply {
+                put("id", 20L)
+                put("scenario_id", 2L)
+                put("name", "E2")
+                put("operator", 1)
+                put("priority", 0)
+                put("enabled_on_start", 1)
+                put("type", "IMAGE_EVENT")
+            },
+        )
+        migrated.execSQL("UPDATE $SCENARIO_TABLE SET name = 'Sentinel Renamed' WHERE id = 2")
+        assertEquals(-1L, readRevision(migrated, 2L))
+        // Finalize sentinel -> 1, then verify ordinary trigger advances it.
+        migrated.execSQL("UPDATE $SCENARIO_TABLE SET graph_revision = 1 WHERE id = 2 AND graph_revision = -1")
+        assertEquals(1L, readRevision(migrated, 2L))
+        migrated.execSQL("UPDATE $EVENT_TABLE SET name = 'E2 Edited' WHERE id = 20")
+        assertEquals(2L, readRevision(migrated, 2L))
+
+        // Existing scenario remained untouched by sentinel writes.
+        assertEquals(beforeExisting, readRevision(migrated, 1L))
+
+        // Failed transaction rolls back sentinel row completely (never persists -1).
+        migrated.beginTransaction()
+        try {
+            migrated.insert(
+                SCENARIO_TABLE,
+                SQLiteDatabase.CONFLICT_ABORT,
+                ContentValues().apply {
+                    put("id", 3L)
+                    put("name", "RolledBack")
+                    put("detection_quality", 1200)
+                    put("graph_revision", -1L)
+                },
+            )
+        } finally {
+            migrated.endTransaction()
+        }
+        migrated.query("SELECT COUNT(*) FROM $SCENARIO_TABLE WHERE graph_revision < 0").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
         migrated.close()
     }
 }

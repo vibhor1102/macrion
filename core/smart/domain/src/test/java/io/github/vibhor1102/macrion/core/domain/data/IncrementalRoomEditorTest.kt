@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -673,6 +674,229 @@ class IncrementalRoomEditorTest {
             )
         } finally {
             useBulkEntityCopy = prevBulk
+            db.close()
+        }
+    }
+
+    @Test
+    fun bulkEntityCopyRemapsCounterConditionSplitActionAndIntentExtrasAndFinalizesRevision() = runTest {
+        val db = openDb()
+        val prevBulk = useBulkEntityCopy
+        try {
+            val ds = ScenarioDataSource(db)
+            val id = seedScenario(ds)
+            val orig = checkNotNull(ds.getCompleteScenario(id))
+            val e1 = orig.events.sortedBy { it.event.priority }.first()
+            val c1Id = e1.conditions.first().id
+
+            // Add Intent + IntentExtra
+            val intentId = db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 10,
+                        name = "Launch Intent",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.INTENT,
+                        isAdvanced = false,
+                        isBroadcast = true,
+                        intentAction = "io.macrion.TEST",
+                        flags = 0,
+                    ),
+                ),
+            ).single()
+            db.actionDao().addIntentExtras(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.IntentExtraEntity(
+                        id = 0L,
+                        actionId = intentId,
+                        type = io.github.vibhor1102.macrion.core.database.entity.IntentExtraType.STRING,
+                        key = "k1",
+                        value = "v1",
+                    ),
+                ),
+            )
+
+            // Add ChangeCounter referencing condition c1Id
+            db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 11,
+                        name = "Set Counter From Cond",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.CHANGE_COUNTER,
+                        counterName = "c1",
+                        counterOperation = io.github.vibhor1102.macrion.core.database.entity.ChangeCounterOperationType.SET,
+                        counterOperationValueType = io.github.vibhor1102.macrion.core.database.entity.CounterOperationValueType.CONDITION,
+                        counterOperationConditionId = c1Id,
+                        counterOperationConditionPositionType = io.github.vibhor1102.macrion.core.database.entity.CounterOperationConditionPositionType.CONDITION_CENTER_X,
+                    ),
+                ),
+            )
+
+            // Add SplitAction with 2 valid sub-actions (one referencing c1Id)
+            val splitId = db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 12,
+                        name = "Combo Split",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.SPLIT_ACTION,
+                    ),
+                ),
+            ).single()
+            db.actionDao().addSplitActionItems(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.SplitActionItemEntity(
+                        id = 0L,
+                        actionId = splitId,
+                        priority = 0,
+                        name = "Sub Click 0",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.CLICK,
+                        clickPositionType = io.github.vibhor1102.macrion.core.database.entity.ClickPositionType.ON_DETECTED_CONDITION,
+                        clickOnConditionId = c1Id,
+                        duration = 50L,
+                    ),
+                    io.github.vibhor1102.macrion.core.database.entity.SplitActionItemEntity(
+                        id = 0L,
+                        actionId = splitId,
+                        priority = 1,
+                        name = "Sub Click 1",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.CLICK,
+                        clickPositionType = io.github.vibhor1102.macrion.core.database.entity.ClickPositionType.USER_SELECTED,
+                        fromX = 10,
+                        fromY = 20,
+                        duration = 40L,
+                    ),
+                ),
+            )
+
+            useBulkEntityCopy = true
+            val copyId = checkNotNull(ds.copyScenario(id, "Full Topology Copy"))
+            val copy = checkNotNull(ds.getCompleteScenario(copyId))
+            assertEquals(1L, copy.scenario.graphRevision)
+
+            val copyCondIds = copy.events.flatMap { ev -> ev.conditions.map { it.id } }.toSet()
+            val copyActions = copy.events.flatMap { it.actions }
+            val copiedIntent = checkNotNull(copyActions.find { it.action.name == "Launch Intent" })
+            assertEquals(1, copiedIntent.intentExtras.size)
+            assertEquals("k1", copiedIntent.intentExtras.single().key)
+            assertEquals("v1", copiedIntent.intentExtras.single().value)
+            assertTrue(copiedIntent.intentExtras.single().actionId == copiedIntent.action.id)
+
+            val copiedCounter = checkNotNull(copyActions.find { it.action.name == "Set Counter From Cond" })
+            val copiedCounterCondId = checkNotNull(copiedCounter.action.counterOperationConditionId)
+            assertTrue("counterOperationConditionId must remap into copy", copiedCounterCondId in copyCondIds)
+            assertTrue("counterOperationConditionId must not point at original", copiedCounterCondId != c1Id)
+
+            val copiedSplit = checkNotNull(copyActions.find { it.action.name == "Combo Split" })
+            val items = copiedSplit.splitItems.sortedBy { it.priority }
+            assertEquals(listOf("Sub Click 0", "Sub Click 1"), items.map { it.name })
+            val copiedSplitCondId = checkNotNull(items[0].clickOnConditionId)
+            assertTrue("split item clickOnConditionId must remap into copy", copiedSplitCondId in copyCondIds)
+            assertTrue("split item clickOnConditionId must not point at original", copiedSplitCondId != c1Id)
+
+            // Image ownership: deleting the original leaves the copy's shared image path referenced.
+            val origImagePaths = orig.events.flatMap { ev -> ev.conditions.mapNotNull { it.path } }
+            assertTrue(origImagePaths.isNotEmpty())
+            val removedPaths = mutableListOf<String>()
+            ds.deleteScenario(Identifier(databaseId = id)) { removedPaths.addAll(it) }
+            assertEquals(origImagePaths.toSet(), ds.getReferencedImagePaths(origImagePaths))
+        } finally {
+            useBulkEntityCopy = prevBulk
+            db.close()
+        }
+    }
+
+    @Test
+    fun bulkEntityCopyRejectsIncompleteActionAndRollsBackDanglingCondition() = runTest {
+        val db = openDb()
+        val prevBulk = useBulkEntityCopy
+        try {
+            val ds = ScenarioDataSource(db)
+            val id = seedScenario(ds)
+            val orig = checkNotNull(ds.getCompleteScenario(id))
+            val e1 = orig.events.sortedBy { it.event.priority }.first()
+
+            // Insert an incomplete Intent action (missing intentAction and flags)
+            val badIntentId = db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 50,
+                        name = "Broken Intent",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.INTENT,
+                    ),
+                ),
+            ).single()
+
+            useBulkEntityCopy = true
+            val rejected = ds.copyScenario(id, "Should Fail")
+            assertNull(rejected)
+
+            // Clean up broken intent, add dangling counterOperationConditionId, verify rollback leaves no orphan/sentinel.
+            db.actionDao().deleteActionsByIds(listOf(badIntentId))
+            db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 51,
+                        name = "Dangling Counter",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.CHANGE_COUNTER,
+                        counterName = "c1",
+                        counterOperation = io.github.vibhor1102.macrion.core.database.entity.ChangeCounterOperationType.SET,
+                        counterOperationValueType = io.github.vibhor1102.macrion.core.database.entity.CounterOperationValueType.CONDITION,
+                        counterOperationConditionId = 999999L,
+                        counterOperationConditionPositionType = io.github.vibhor1102.macrion.core.database.entity.CounterOperationConditionPositionType.CONDITION_CENTER_X,
+                    ),
+                ),
+            )
+            assertNull(ds.copyScenario(id, "Should Rollback"))
+            db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM scenario_table").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(1, c.getInt(0))
+            }
+            db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM scenario_table WHERE graph_revision < 0").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+        } finally {
+            useBulkEntityCopy = prevBulk
+            db.close()
+        }
+    }
+
+    @Test
+    fun concurrentStaleDraftAfterCopyAndMutationReturnsConflict() = runTest {
+        val db = openDb()
+        val prevFlat = useFlatScenarioLoader
+        try {
+            val ds = ScenarioDataSource(db)
+            val id = seedScenario(ds)
+
+            // Verify flat loader ordering matches @Relation ordering.
+            useFlatScenarioLoader = false
+            val relContent = checkNotNull(ds.getScenarioContent(id))
+            useFlatScenarioLoader = true
+            val flatContent = checkNotNull(ds.getScenarioContent(id))
+            assertEquals(relContent, flatContent)
+
+            // Copy does NOT invalidate the open draft on the original scenario.
+            val copyId = checkNotNull(ds.copyScenario(id, "Copy"))
+            assertEquals(1L, db.scenarioDao().getGraphRevision(copyId))
+
+            // Concurrent edit on the original scenario invalidates the stale draft.
+            val staleDelta = ScenarioDeltaBuilder.build(
+                flatContent, flatContent.scenario.copy(name = "Stale Edit"), flatContent.screenEvents + flatContent.triggerEvents, flatContent.counters,
+            )
+            db.eventDao().updateEventPriority(id, flatContent.screenEvents.first().id.databaseId, 42)
+            assertEquals(ScenarioSaveResult.Conflict, ds.updateScenarioDelta(staleDelta) {})
+        } finally {
+            useFlatScenarioLoader = prevFlat
             db.close()
         }
     }
