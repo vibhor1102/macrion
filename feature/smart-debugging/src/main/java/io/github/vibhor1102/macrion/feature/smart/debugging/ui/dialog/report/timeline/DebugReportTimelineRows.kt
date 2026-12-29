@@ -17,24 +17,8 @@ package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ti
 
 import android.content.Context
 import androidx.annotation.DrawableRes
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.domain.model.action.Action
-import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
-import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
-import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
-import io.github.vibhor1102.macrion.core.domain.model.action.Intent
-import io.github.vibhor1102.macrion.core.domain.model.action.Notification
-import io.github.vibhor1102.macrion.core.domain.model.action.Pause
-import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
-import io.github.vibhor1102.macrion.core.domain.model.action.SetText
-import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
-import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
-import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
-import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ActionKind
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioTimelineMetadata
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
@@ -49,15 +33,72 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun DebugReportActivity.toTimelineUiState(
     context: Context,
-    screenEvents: List<ScreenEvent>,
-    triggerEvents: List<TriggerEvent>,
+    metadata: ScenarioTimelineMetadata,
     filters: List<DebugReportTimelineFilter>,
 ): DebugReportTimelineUiState {
     if (occurrences.isEmpty()) return DebugReportTimelineUiState.Empty
 
     val durationMs = occurrences.last().relativeTimestampMs
     val activeFilterCount = filters.getActiveCategoryCount(durationMs)
-    val items = toUiStateItems(context, screenEvents, triggerEvents, filters)
+    val screenEventNamesById = metadata.screenEvents.associateBy({ it.id }, { it.name })
+    val triggerEventNamesById = metadata.triggerEvents.associateBy({ it.id }, { it.name })
+    val actionItemsByEventId = HashMap<Long, List<DebugReportTimelineEventActionItem>>()
+
+    val items = occurrences.mapIndexedNotNull { index, occurrence ->
+        if (filters.shouldFilter(occurrence))
+            return@mapIndexedNotNull null
+
+        val eventName = when (occurrence) {
+            is DebugReportEventOccurrence.ScreenEvent -> screenEventNamesById[occurrence.eventId]
+            is DebugReportEventOccurrence.TriggerEvent -> triggerEventNamesById[occurrence.eventId]
+        } ?: return@mapIndexedNotNull null
+
+        val configuredActions = actionItemsByEventId.getOrPut(occurrence.eventId) {
+            metadata.actionKindsByEventId[occurrence.eventId]
+                .orEmpty()
+                .mapIndexed { actionIndex, kind ->
+                    DebugReportTimelineEventActionItem(
+                        id = actionIndex,
+                        iconRes = kind.getDebugIconRes(),
+                    )
+                }
+        }
+        val completedCount = occurrence.completedActionCountBeforeInterruption
+        val failures = occurrence.failedActionIndices.toSet()
+        val actions = if (failures.isEmpty()) {
+            completedCount?.let(configuredActions::take) ?: configuredActions
+        } else {
+            configuredActions.filterIndexed { actionIndex, _ ->
+                actionIndex !in failures &&
+                    (completedCount == null || actionIndex.toLong() < completedCount.toLong() + failures.size)
+            }
+        }
+        val durations = occurrence.getDurationsNs(occurrences.getOrNull(index - 1)?.actionsCompletedAtNs)
+
+        DebugReportTimelineEventOccurrenceItem(
+            selection = DebugReportOccurrenceSelection(
+                scenarioId = overview.scenarioId,
+                index = index,
+                occurrence = occurrence,
+                reportRevision = revision,
+            ),
+            eventName = eventName,
+            legacyTimeText = if (durations == null)
+                occurrence.relativeTimestampMs.formatDebugTimelineTimestamp()
+            else null,
+            detectingDurationValue = durations?.detectingDurationNs?.formatDebugTimelinePhaseDurationValue(),
+            actionsDurationValue = durations?.actionsDurationNs
+                ?.takeIf { configuredActions.isNotEmpty() }
+                ?.formatDebugTimelinePhaseDurationValue(),
+            occurrenceText = when {
+                completedCount != null -> context.getString(R.string.item_event_occurrence_interrupted, completedCount)
+                failures.isNotEmpty() -> context.getString(R.string.item_event_occurrence_failed_actions, failures.size)
+                else -> occurrence.getOccurrenceText(context)
+            },
+            conditionsText = occurrence.conditionsResults.getConditionFulfilledText(context, metadata.conditionNamesById),
+            actions = actions,
+        )
+    }
 
     return if (items.isEmpty()) {
         DebugReportTimelineUiState.FilteredEmpty(
@@ -83,71 +124,6 @@ private fun List<DebugReportTimelineFilter>.getActiveCategoryCount(durationMs: L
         }
     }
 
-private fun DebugReportActivity.toUiStateItems(
-    context: Context,
-    screenEvents: List<ScreenEvent>,
-    triggerEvents: List<TriggerEvent>,
-    filters: List<DebugReportTimelineFilter>,
-): List<DebugReportTimelineEventOccurrenceItem> {
-    val screenEventsById = screenEvents.associateBy { it.id.databaseId }
-    val triggerEventsById = triggerEvents.associateBy { it.id.databaseId }
-    val actionsByEvent = mutableMapOf<Identifier, List<DebugReportTimelineEventActionItem>>()
-
-    return occurrences.mapIndexedNotNull { index, occurrence ->
-        if (filters.shouldFilter(occurrence))
-            return@mapIndexedNotNull null
-
-        val event = when (occurrence) {
-            is DebugReportEventOccurrence.ScreenEvent -> screenEventsById[occurrence.eventId]
-            is DebugReportEventOccurrence.TriggerEvent -> triggerEventsById[occurrence.eventId]
-        } ?: return@mapIndexedNotNull null
-        val configuredActions = actionsByEvent.getOrPut(event.id) { event.actions.toUiStateItems() }
-        val completedCount = occurrence.completedActionCountBeforeInterruption
-        val failures = occurrence.failedActionIndices.toSet()
-        val actions = if (failures.isEmpty()) {
-            completedCount?.let(configuredActions::take) ?: configuredActions
-        } else {
-            configuredActions.filterIndexed { actionIndex, _ ->
-                actionIndex !in failures &&
-                    (completedCount == null || actionIndex.toLong() < completedCount.toLong() + failures.size)
-            }
-        }
-        val durations = occurrence.getDurationsNs(occurrences.getOrNull(index - 1)?.actionsCompletedAtNs)
-
-        DebugReportTimelineEventOccurrenceItem(
-            selection = DebugReportOccurrenceSelection(
-                scenarioId = overview.scenarioId,
-                index = index,
-                occurrence = occurrence,
-                reportRevision = revision,
-            ),
-            eventName = event.name,
-            legacyTimeText = if (durations == null)
-                occurrence.relativeTimestampMs.formatDebugTimelineTimestamp()
-            else null,
-            detectingDurationValue = durations?.detectingDurationNs?.formatDebugTimelinePhaseDurationValue(),
-            actionsDurationValue = durations?.actionsDurationNs
-                ?.takeIf { configuredActions.isNotEmpty() }
-                ?.formatDebugTimelinePhaseDurationValue(),
-            occurrenceText = when {
-                completedCount != null -> context.getString(R.string.item_event_occurrence_interrupted, completedCount)
-                failures.isNotEmpty() -> context.getString(R.string.item_event_occurrence_failed_actions, failures.size)
-                else -> occurrence.getOccurrenceText(context)
-            },
-            conditionsText = occurrence.conditionsResults.getConditionFulfilledText(context, event.conditions),
-            actions = actions,
-        )
-    }
-}
-
-private fun List<Action>.toUiStateItems(): List<DebugReportTimelineEventActionItem> =
-    mapIndexed { index, action ->
-        DebugReportTimelineEventActionItem(
-            id = index,
-            iconRes = action.getDebugIconRes(),
-        )
-    }
-
 private fun DebugReportEventOccurrence.getOccurrenceText(context: Context): String =
     when (this) {
         is DebugReportEventOccurrence.ScreenEvent ->
@@ -158,13 +134,13 @@ private fun DebugReportEventOccurrence.getOccurrenceText(context: Context): Stri
 
 private fun List<DebugReportConditionResult>.getConditionFulfilledText(
     context: Context,
-    conditions: List<Condition>,
+    conditionNamesById: Map<Long, String>,
 ): String =
     when (size) {
         0 -> ""
         1 -> context.getString(
             R.string.item_event_occurrence_one_condition_fulfilled,
-            conditions.firstOrNull { it.id.databaseId == first().conditionId }?.name ?: "",
+            conditionNamesById[first().conditionId] ?: "",
         )
         else -> context.resources.getQuantityString(
             R.plurals.item_event_occurrence_several_condition_processed,
@@ -174,19 +150,19 @@ private fun List<DebugReportConditionResult>.getConditionFulfilledText(
     }
 
 @DrawableRes
-private fun Action.getDebugIconRes(): Int =
+private fun ActionKind.getDebugIconRes(): Int =
     when (this) {
-        is Click -> UiR.drawable.ic_click
-        is Swipe -> UiR.drawable.ic_swipe
-        is Pause -> UiR.drawable.ic_wait
-        is Intent -> UiR.drawable.ic_intent
-        is ToggleEvent -> UiR.drawable.ic_toggle_event
-        is ChangeCounter -> UiR.drawable.ic_change_counter
-        is ExternalAction -> UiR.drawable.ic_external_action
-        is Notification -> UiR.drawable.ic_action_notification
-        is PlaySound -> UiR.drawable.ic_action_play_sound
-        is CaptureScreenshot -> UiR.drawable.ic_action_screenshot
-        is SetText -> UiR.drawable.ic_action_set_text
-        is SystemAction -> UiR.drawable.ic_action_system
-        is SplitAction -> io.github.vibhor1102.macrion.core.ui.R.drawable.ic_simultaneous_touch
+        ActionKind.CLICK -> UiR.drawable.ic_click
+        ActionKind.SWIPE -> UiR.drawable.ic_swipe
+        ActionKind.PAUSE -> UiR.drawable.ic_wait
+        ActionKind.INTENT -> UiR.drawable.ic_intent
+        ActionKind.TOGGLE_EVENT -> UiR.drawable.ic_toggle_event
+        ActionKind.CHANGE_COUNTER -> UiR.drawable.ic_change_counter
+        ActionKind.EXTERNAL_ACTION -> UiR.drawable.ic_external_action
+        ActionKind.NOTIFICATION -> UiR.drawable.ic_action_notification
+        ActionKind.PLAY_SOUND -> UiR.drawable.ic_action_play_sound
+        ActionKind.CAPTURE_SCREENSHOT -> UiR.drawable.ic_action_screenshot
+        ActionKind.TEXT -> UiR.drawable.ic_action_set_text
+        ActionKind.SYSTEM -> UiR.drawable.ic_action_system
+        ActionKind.SPLIT_ACTION -> io.github.vibhor1102.macrion.core.ui.R.drawable.ic_simultaneous_touch
     }

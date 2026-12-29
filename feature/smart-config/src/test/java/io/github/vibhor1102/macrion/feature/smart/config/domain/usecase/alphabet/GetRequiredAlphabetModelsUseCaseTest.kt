@@ -21,8 +21,6 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 
 import io.mockk.every
 import io.mockk.mockk
@@ -50,7 +48,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `no events emits empty list`() = runTest {
-        mockEvents(emptyList())
+        mockAlphabets(emptySet())
         mockAvailableModels(setOf(recognitionModel(OCRAlphabet.LATIN)))
 
         val result = useCase(SCENARIO_ID).first()
@@ -60,9 +58,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `events with no text conditions emits empty list`() = runTest {
-        val imageCondition = mockk<ScreenCondition.Image>(relaxed = true)
-        val colorCondition = mockk<ScreenCondition.Color>(relaxed = true)
-        mockEvents(listOf(screenEvent(conditions = listOf(imageCondition, colorCondition))))
+        mockAlphabets(emptySet())
         mockAvailableModels(setOf(recognitionModel(OCRAlphabet.LATIN)))
 
         val result = useCase(SCENARIO_ID).first()
@@ -72,8 +68,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `single text condition returns its matching model`() = runTest {
-        val textCondition = textCondition(OCRAlphabet.LATIN)
-        mockEvents(listOf(screenEvent(conditions = listOf(textCondition))))
+        mockAlphabets(setOf(OCRAlphabet.LATIN))
         val latinModel = recognitionModel(OCRAlphabet.LATIN)
         mockAvailableModels(setOf(latinModel, recognitionModel(OCRAlphabet.ARABIC)))
 
@@ -84,10 +79,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `text conditions across multiple events returns all matching models`() = runTest {
-        mockEvents(listOf(
-            screenEvent(conditions = listOf(textCondition(OCRAlphabet.LATIN))),
-            screenEvent(conditions = listOf(textCondition(OCRAlphabet.ARABIC))),
-        ))
+        mockAlphabets(setOf(OCRAlphabet.LATIN, OCRAlphabet.ARABIC))
         val latinModel = recognitionModel(OCRAlphabet.LATIN)
         val arabicModel = recognitionModel(OCRAlphabet.ARABIC)
         mockAvailableModels(setOf(latinModel, arabicModel, recognitionModel(OCRAlphabet.JAPANESE)))
@@ -100,10 +92,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `duplicate alphabets across events are deduplicated`() = runTest {
-        mockEvents(listOf(
-            screenEvent(conditions = listOf(textCondition(OCRAlphabet.LATIN))),
-            screenEvent(conditions = listOf(textCondition(OCRAlphabet.LATIN))),
-        ))
+        mockAlphabets(setOf(OCRAlphabet.LATIN))
         val latinModel = recognitionModel(OCRAlphabet.LATIN)
         mockAvailableModels(setOf(latinModel))
 
@@ -114,9 +103,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `duplicate alphabets within same event are deduplicated`() = runTest {
-        mockEvents(listOf(
-            screenEvent(conditions = listOf(textCondition(OCRAlphabet.LATIN), textCondition(OCRAlphabet.LATIN))),
-        ))
+        mockAlphabets(setOf(OCRAlphabet.LATIN))
         val latinModel = recognitionModel(OCRAlphabet.LATIN)
         mockAvailableModels(setOf(latinModel))
 
@@ -127,7 +114,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `text condition with no matching model in repository is skipped`() = runTest {
-        mockEvents(listOf(screenEvent(conditions = listOf(textCondition(OCRAlphabet.JAPANESE)))))
+        mockAlphabets(setOf(OCRAlphabet.JAPANESE))
         mockAvailableModels(setOf(recognitionModel(OCRAlphabet.LATIN)))
 
         val result = useCase(SCENARIO_ID).first()
@@ -137,7 +124,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `model state is preserved in result`() = runTest {
-        mockEvents(listOf(screenEvent(conditions = listOf(textCondition(OCRAlphabet.LATIN)))))
+        mockAlphabets(setOf(OCRAlphabet.LATIN))
         val downloadingModel = recognitionModel(OCRAlphabet.LATIN, OCRModelState.Downloading(50))
         mockAvailableModels(setOf(downloadingModel))
 
@@ -148,10 +135,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     @Test
     fun `mixed condition types only includes text alphabets`() = runTest {
-        val textCondition = textCondition(OCRAlphabet.ARABIC)
-        val imageCondition = mockk<ScreenCondition.Image>(relaxed = true)
-        val colorCondition = mockk<ScreenCondition.Color>(relaxed = true)
-        mockEvents(listOf(screenEvent(conditions = listOf(imageCondition, textCondition, colorCondition))))
+        mockAlphabets(setOf(OCRAlphabet.ARABIC))
         val arabicModel = recognitionModel(OCRAlphabet.ARABIC)
         mockAvailableModels(setOf(arabicModel, recognitionModel(OCRAlphabet.LATIN)))
 
@@ -162,19 +146,13 @@ class GetRequiredAlphabetModelsUseCaseTest {
 
     // region helpers
 
-    private fun mockEvents(events: List<ScreenEvent>) {
-        every { mockRepository.getScreenEventsFlow(SCENARIO_ID) } returns flowOf(events)
+    private fun mockAlphabets(alphabets: Set<OCRAlphabet>) {
+        every { mockRepository.observeScenarioOCRAlphabets(SCENARIO_ID) } returns flowOf(alphabets)
     }
 
     private fun mockAvailableModels(models: Set<OCRRecognitionModel>) {
         every { mockOcrModelsRepository.recognitionModels } returns flowOf(models)
     }
-
-    private fun screenEvent(conditions: List<ScreenCondition> = emptyList()): ScreenEvent =
-        mockk(relaxed = true) { every { this@mockk.conditions } returns conditions }
-
-    private fun textCondition(alphabet: OCRAlphabet): ScreenCondition.Text =
-        mockk(relaxed = true) { every { this@mockk.alphabet } returns alphabet }
 
     private fun recognitionModel(
         alphabet: OCRAlphabet,

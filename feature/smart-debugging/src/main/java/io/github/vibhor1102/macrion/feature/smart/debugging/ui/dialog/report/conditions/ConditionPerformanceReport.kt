@@ -15,8 +15,9 @@
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.conditions
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
-import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioConditionsSnapshot
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -79,17 +80,28 @@ internal fun buildConditionPerformanceReport(
     }.sortedWith(sort.comparator())
 }
 
-internal fun List<ScreenEvent>.toScreenConditionPerformanceSources(): List<ConditionPerformanceSource> =
-    sortedBy(ScreenEvent::priority).flatMap { event ->
-        event.conditions.sortedBy { condition -> condition.priority }.map { condition ->
-            ConditionPerformanceSource(condition, event.name, scenarioOrder = 0)
+internal fun ScenarioConditionsSnapshot.toConditionPerformanceSources(): List<ConditionPerformanceSource> {
+    var order = 0
+    val sources = mutableListOf<ConditionPerformanceSource>()
+    for (event in screenEvents) {
+        val screenConditions = conditionsByEventId[event.id]
+            .orEmpty()
+            .filterIsInstance<ScreenCondition>()
+            .sortedBy { it.priority }
+        for (condition in screenConditions) {
+            sources.add(ConditionPerformanceSource(condition, event.name, scenarioOrder = order++))
         }
-    }.mapIndexed { index, source -> source.copy(scenarioOrder = index) }
-
-internal fun List<TriggerEvent>.toTriggerConditionPerformanceSources(startingOrder: Int): List<ConditionPerformanceSource> =
-    flatMap { event ->
-        event.conditions.map { condition -> ConditionPerformanceSource(condition, event.name, scenarioOrder = 0) }
-    }.mapIndexed { index, source -> source.copy(scenarioOrder = startingOrder + index) }
+    }
+    for (event in triggerEvents) {
+        val triggerConditions = conditionsByEventId[event.id]
+            .orEmpty()
+            .filterIsInstance<TriggerCondition>()
+        for (condition in triggerConditions) {
+            sources.add(ConditionPerformanceSource(condition, event.name, scenarioOrder = order++))
+        }
+    }
+    return sources
+}
 
 private fun List<ConditionProfile>.aggregate(): ConditionProfile =
     ConditionProfile(

@@ -22,20 +22,37 @@ import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.interfaces.areComplete
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ActionType
+import io.github.vibhor1102.macrion.core.database.entity.ActionTypeRow
 import io.github.vibhor1102.macrion.core.database.entity.CompleteActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ConditionLabelRow
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
+import io.github.vibhor1102.macrion.core.database.entity.EventProjectionRow
+import io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventType
+import io.github.vibhor1102.macrion.core.database.entity.ExternalActionNameRow
+import io.github.vibhor1102.macrion.core.database.entity.IntentExtraEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioFolderEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioFoldersConverter
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
+import io.github.vibhor1102.macrion.core.database.entity.SplitActionItemEntity
+import io.github.vibhor1102.macrion.core.domain.model.action.Action
+import io.github.vibhor1102.macrion.core.domain.model.action.mapper.toDomain
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
@@ -90,7 +107,11 @@ internal class ScenarioDataSource @Inject constructor(
 
     suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? = database.withTransaction {
         val scenario = getScenario(scenarioId) ?: return@withTransaction null
-        val events = database.eventDao().getCompleteEvents(scenarioId).toScenarioEvents()
+        val events = if (useFlatScenarioLoader) {
+            getScenarioEventsFlat(scenarioId)
+        } else {
+            database.eventDao().getCompleteEvents(scenarioId).toScenarioEvents()
+        }
         ScenarioContent(
             scenario = scenario.toDomain(),
             screenEvents = events.screenEvents,
@@ -98,6 +119,101 @@ internal class ScenarioDataSource @Inject constructor(
             counters = getCounters(scenarioId).map { it.toDomain() },
             graphRevision = scenario.scenario.graphRevision,
         )
+    }
+
+    private suspend fun getScenarioEventsFlat(scenarioId: Long): io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents {
+        val events = database.eventDao().getScenarioEvents(scenarioId)
+        if (events.isEmpty()) {
+            return io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents(emptyList(), emptyList())
+        }
+
+        val conditionEntities = database.conditionDao().getScenarioConditions(scenarioId)
+        val actionEntities = database.actionDao().getScenarioActions(scenarioId)
+
+        var hasIntent = false
+        var hasToggle = false
+        var hasSplit = false
+        for (action in actionEntities) {
+            when (action.type) {
+                ActionType.INTENT -> hasIntent = true
+                ActionType.TOGGLE_EVENT -> hasToggle = true
+                ActionType.SPLIT_ACTION -> hasSplit = true
+                else -> Unit
+            }
+        }
+
+        val extrasByActionId: Map<Long, List<IntentExtraEntity>> =
+            if (hasIntent) database.actionDao().getScenarioIntentExtras(scenarioId).groupBy(IntentExtraEntity::actionId)
+            else emptyMap()
+        val togglesByActionId: Map<Long, List<EventToggleEntity>> =
+            if (hasToggle) database.actionDao().getScenarioEventToggles(scenarioId).groupBy(EventToggleEntity::actionId)
+            else emptyMap()
+        val splitItemsByActionId: Map<Long, List<SplitActionItemEntity>> =
+            if (hasSplit) database.actionDao().getScenarioSplitActionItems(scenarioId).groupBy(SplitActionItemEntity::actionId)
+            else emptyMap()
+
+        val conditionsByEventId = HashMap<Long, MutableList<ConditionEntity>>(events.size * 2)
+        for (condition in conditionEntities) {
+            conditionsByEventId.getOrPut(condition.eventId) { mutableListOf() }.add(condition)
+        }
+
+        val actionsByEventId = HashMap<Long, MutableList<Action>>(events.size * 2)
+        for (action in actionEntities) {
+            val domainAction = action.toDomain(
+                intentExtras = extrasByActionId[action.id].orEmpty(),
+                eventsToggle = togglesByActionId[action.id].orEmpty(),
+                splitItems = splitItemsByActionId[action.id].orEmpty(),
+                cleanIds = false,
+            )
+            actionsByEventId.getOrPut(action.eventId) { mutableListOf() }.add(domainAction)
+        }
+
+        val screenEvents = mutableListOf<ScreenEvent>()
+        val triggerEvents = mutableListOf<TriggerEvent>()
+        for (event in events) {
+            val rawConditions = conditionsByEventId[event.id].orEmpty()
+            val eventActions = actionsByEventId[event.id]?.toMutableList() ?: mutableListOf()
+            when (event.type) {
+                EventType.IMAGE_EVENT -> {
+                    val screenConditions = rawConditions
+                        .mapNotNull { it.toDomain(cleanIds = false) as? ScreenCondition }
+                        .sortedBy { it.priority }
+                        .toMutableList()
+                    screenEvents.add(
+                        ScreenEvent(
+                            id = Identifier(id = event.id, asTemporary = false),
+                            scenarioId = Identifier(id = event.scenarioId, asTemporary = false),
+                            name = event.name,
+                            conditionOperator = event.conditionOperator,
+                            priority = event.priority,
+                            enabledOnStart = event.enabledOnStart,
+                            keepDetecting = event.keepDetecting == true,
+                            actions = eventActions,
+                            conditions = screenConditions,
+                            cooldownMs = event.detectionCooldownMs ?: 0L,
+                            folder = event.folderName,
+                        )
+                    )
+                }
+                EventType.TRIGGER_EVENT -> {
+                    val triggerConditions = rawConditions
+                        .mapNotNull { it.toDomain(cleanIds = false) as? TriggerCondition }
+                        .toMutableList()
+                    triggerEvents.add(
+                        TriggerEvent(
+                            id = Identifier(id = event.id, asTemporary = false),
+                            scenarioId = Identifier(id = event.scenarioId, asTemporary = false),
+                            name = event.name,
+                            conditionOperator = event.conditionOperator,
+                            enabledOnStart = event.enabledOnStart,
+                            actions = eventActions,
+                            conditions = triggerConditions,
+                        )
+                    )
+                }
+            }
+        }
+        return io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents(screenEvents, triggerEvents)
     }
 
     suspend fun getCompleteScenario(scenarioId: Long): CompleteScenario? =
@@ -130,8 +246,32 @@ internal class ScenarioDataSource @Inject constructor(
     fun getAllConditions(): Flow<List<ConditionEntity>> =
         database.conditionDao().getAllConditions()
 
+    fun observeScreenConditions(): Flow<List<ConditionEntity>> =
+        database.conditionDao().observeScreenConditions()
+
+    fun observeTriggerConditions(): Flow<List<ConditionEntity>> =
+        database.conditionDao().observeTriggerConditions()
+
+    fun observeScenarioOCRAlphabets(scenarioId: Long): Flow<List<String?>> =
+        database.conditionDao().observeScenarioOCRAlphabets(scenarioId)
+
+    fun observeScenarioEventProjections(scenarioId: Long): Flow<List<EventProjectionRow>> =
+        database.eventDao().observeScenarioEventProjections(scenarioId)
+
+    fun observeScenarioConditions(scenarioId: Long): Flow<List<ConditionEntity>> =
+        database.conditionDao().observeScenarioConditions(scenarioId)
+
+    fun observeScenarioConditionLabels(scenarioId: Long): Flow<List<ConditionLabelRow>> =
+        database.conditionDao().observeScenarioConditionLabels(scenarioId)
+
+    fun observeScenarioActionTypes(scenarioId: Long): Flow<List<ActionTypeRow>> =
+        database.actionDao().observeScenarioActionTypes(scenarioId)
+
     fun getAllActions(): Flow<List<CompleteActionEntity>> =
         database.actionDao().getAllActions()
+
+    fun observeExternalActionNameRefs(): Flow<List<ExternalActionNameRow>> =
+        database.actionDao().observeExternalActionNameRefs()
 
     fun getCountersFlow(scenarioId: Long): Flow<List<CountersEntity>> =
         database.countersDao().getScenarioCountersFlow(scenarioId)
@@ -352,3 +492,6 @@ internal class ScenarioDataSource @Inject constructor(
 
 /** Tag for logs. */
 private const val TAG = "ScenarioDataSource"
+
+/** Experimental opt-in switch for the flat SQL scenario loader (defaults off pending device sign-off). */
+internal var useFlatScenarioLoader: Boolean = false

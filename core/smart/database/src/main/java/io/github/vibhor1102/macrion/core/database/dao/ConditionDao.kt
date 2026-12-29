@@ -25,7 +25,9 @@ import androidx.room.Transaction
 import androidx.room.Update
 import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE
 
+import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ConditionLabelRow
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +45,52 @@ abstract class ConditionDao {
      */
     @Query("SELECT * FROM $CONDITION_TABLE")
     abstract fun getAllConditions(): Flow<List<ConditionEntity>>
+
+    @Query("SELECT * FROM $CONDITION_TABLE WHERE type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')")
+    abstract fun observeScreenConditions(): Flow<List<ConditionEntity>>
+
+    @Query("SELECT * FROM $CONDITION_TABLE WHERE type IN ('ON_BROADCAST_RECEIVED', 'ON_COUNTER_REACHED', 'ON_TIMER_REACHED')")
+    abstract fun observeTriggerConditions(): Flow<List<ConditionEntity>>
+
+    @Query("""
+        SELECT DISTINCT conditions.text_alphabet
+        FROM $CONDITION_TABLE AS conditions
+        INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type = 'IMAGE_EVENT'
+            AND conditions.type = 'ON_TEXT_DETECTED'
+    """)
+    abstract fun observeScenarioOCRAlphabets(scenarioId: Long): Flow<List<String?>>
+
+    @Query("""
+        SELECT conditions.*
+        FROM $CONDITION_TABLE AS conditions
+        INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY conditions.eventId, conditions.id
+    """)
+    abstract suspend fun getScenarioConditions(scenarioId: Long): List<ConditionEntity>
+
+    @Query("""
+        SELECT conditions.*
+        FROM $CONDITION_TABLE AS conditions
+        INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY conditions.eventId, conditions.id
+    """)
+    abstract fun observeScenarioConditions(scenarioId: Long): Flow<List<ConditionEntity>>
+
+    @Query("""
+        SELECT conditions.id, conditions.eventId, conditions.name
+        FROM $CONDITION_TABLE AS conditions
+        INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY conditions.eventId, conditions.id
+    """)
+    abstract fun observeScenarioConditionLabels(scenarioId: Long): Flow<List<ConditionLabelRow>>
 
     /**
      * Get the list of conditions for a given event.

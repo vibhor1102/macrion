@@ -4,10 +4,9 @@ package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ti
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.domain.model.AND
-import io.github.vibhor1102.macrion.core.domain.model.action.Pause
-import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ActionKind
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioTimelineMetadata
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
@@ -27,12 +26,11 @@ class DebugReportTimelineRowsTests {
     @Test
     fun filteredAndDeletedEventsStillSupplyTimingBoundaries() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val event = TriggerEvent(
-            id = Identifier(databaseId = 2),
-            scenarioId = Identifier(databaseId = 1),
-            name = "Timer",
-            conditionOperator = AND,
-            actions = listOf(Pause(Identifier(databaseId = 3), Identifier(databaseId = 2), priority = 0)),
+        val metadata = ScenarioTimelineMetadata(
+            screenEvents = emptyList(),
+            triggerEvents = listOf(EventLabel(id = 2, name = "Timer")),
+            conditionNamesById = emptyMap(),
+            actionKindsByEventId = mapOf(2L to listOf(ActionKind.PAUSE)),
         )
         val occurrences = listOf(
             occurrence(eventId = 2, detectedAtMs = 10, completedAtMs = 20),
@@ -56,7 +54,8 @@ class DebugReportTimelineRowsTests {
             revision = 7,
         )
         val state = report.toTimelineUiState(
-            context, emptyList(), listOf(event),
+            context,
+            metadata,
             filters = listOf(DebugReportTimelineFilter.Time(30, 70)),
         ) as DebugReportTimelineUiState.Available
 

@@ -25,12 +25,15 @@ import androidx.room.Transaction
 import androidx.room.Update
 
 import io.github.vibhor1102.macrion.core.database.ACTION_TABLE
+import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.EVENT_TOGGLE_TABLE
 import io.github.vibhor1102.macrion.core.database.INTENT_EXTRA_TABLE
 import io.github.vibhor1102.macrion.core.database.SPLIT_ACTION_ITEM_TABLE
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ActionTypeRow
 import io.github.vibhor1102.macrion.core.database.entity.CompleteActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity
+import io.github.vibhor1102.macrion.core.database.entity.ExternalActionNameRow
 import io.github.vibhor1102.macrion.core.database.entity.IntentExtraEntity
 import io.github.vibhor1102.macrion.core.database.entity.SplitActionItemEntity
 
@@ -51,6 +54,68 @@ abstract class ActionDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM $ACTION_TABLE)")
     abstract fun observeHasActions(): Flow<Boolean>
+
+    @Query("""
+        SELECT DISTINCT eventId, external_action_name
+        FROM $ACTION_TABLE
+        WHERE type = 'EXTERNAL_ACTION'
+            AND external_action_name IS NOT NULL
+            AND TRIM(external_action_name) != ''
+    """)
+    abstract fun observeExternalActionNameRefs(): Flow<List<ExternalActionNameRow>>
+
+    @Query("""
+        SELECT actions.eventId, actions.type
+        FROM $ACTION_TABLE AS actions
+        INNER JOIN $EVENT_TABLE AS events ON actions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY actions.eventId, actions.priority, actions.id
+    """)
+    abstract fun observeScenarioActionTypes(scenarioId: Long): Flow<List<ActionTypeRow>>
+
+    @Query("""
+        SELECT actions.*
+        FROM $ACTION_TABLE AS actions
+        INNER JOIN $EVENT_TABLE AS events ON actions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY actions.eventId, actions.priority, actions.id
+    """)
+    abstract suspend fun getScenarioActions(scenarioId: Long): List<ActionEntity>
+
+    @Query("""
+        SELECT extras.*
+        FROM $INTENT_EXTRA_TABLE AS extras
+        INNER JOIN $ACTION_TABLE AS actions ON extras.action_id = actions.id
+        INNER JOIN $EVENT_TABLE AS events ON actions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY extras.action_id, extras.id
+    """)
+    abstract suspend fun getScenarioIntentExtras(scenarioId: Long): List<IntentExtraEntity>
+
+    @Query("""
+        SELECT toggles.*
+        FROM $EVENT_TOGGLE_TABLE AS toggles
+        INNER JOIN $ACTION_TABLE AS actions ON toggles.action_id = actions.id
+        INNER JOIN $EVENT_TABLE AS events ON actions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY toggles.action_id, toggles.id
+    """)
+    abstract suspend fun getScenarioEventToggles(scenarioId: Long): List<EventToggleEntity>
+
+    @Query("""
+        SELECT items.*
+        FROM $SPLIT_ACTION_ITEM_TABLE AS items
+        INNER JOIN $ACTION_TABLE AS actions ON items.action_id = actions.id
+        INNER JOIN $EVENT_TABLE AS events ON actions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        ORDER BY items.action_id, items.priority, items.id
+    """)
+    abstract suspend fun getScenarioSplitActionItems(scenarioId: Long): List<SplitActionItemEntity>
 
     /**
      * Get the action rows for an event, ordered by priority.
