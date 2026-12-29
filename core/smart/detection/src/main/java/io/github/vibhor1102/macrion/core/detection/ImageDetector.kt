@@ -50,6 +50,62 @@ interface ImageDetector : AutoCloseable {
     fun setScreenBitmap(screenBitmap: Bitmap, metadata: String)
 
     /**
+     * Optional dirty-tile metadata matching the next or active [setScreenBitmap] frame.
+     * Zero-copy borrowed frames compute this directly inside native code without extra copies.
+     */
+    fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {}
+
+    /** Clears any active dirty-tile metadata so subsequent detections fall back to full matching. */
+    fun clearScreenTileGrid() {}
+
+    /**
+     * Experiment: bind a direct RGBA_8888 ImageReader plane buffer without copying into a Bitmap.
+     * Caller must invoke [clearScreenImage] in `finally` before closing the underlying Image.
+     */
+    fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean = false
+
+    /** Clears a non-owning direct-buffer binding before its backing Image is closed. */
+    fun clearScreenImage() {}
+
+    /** Register a template cache key once and receive a compact integer handle for batch calls. */
+    fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int = -1
+
+    /** Clear registered batch template key handles. */
+    fun clearTemplateKeys() {}
+
+    /** Register a text query once and receive a compact integer handle for batch calls. */
+    fun registerTextQuery(conditionText: String, recognitionModelId: String): Int = -1
+
+    /** Clear registered batch text query handles. */
+    fun clearTextQueries() {}
+
+    /**
+     * Evaluate a flat primitive batch of IMAGE (cached), COLOR, NUMBER, and TEXT (registered)
+     * conditions in one JNI call.
+     * Returns the number of slots inspected (including short-circuit, FLAG_STOP_AFTER_EVAL,
+     * or CACHE_MISS stop).
+     */
+    fun evaluateConditionsBatch(op: Int, descriptors: IntArray, count: Int, outResults: DoubleArray): Int = 0
+
+    /**
      * Detect if the bitmap is at a specific position in the current screen bitmap.
      * [setScreenBitmap] must have been called first with the content of the screen.
      *

@@ -19,10 +19,17 @@
 #define MACRION_DETECTOR_HPP
 
 #include <opencv2/imgproc/imgproc.hpp>
+#include <cstdint>
 #include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
+#include "../../../../../../common/display/src/main/cpp/tile_version_grid.hpp"
 #include "matching/color/color_matcher.hpp"
 #include "matching/color/color_matching_result.hpp"
+#include "matching/template/pyramid_template_search.hpp"
+#include "matching/template/spatial_halo_cache.hpp"
 #include "matching/template/template_matcher.hpp"
 #include "matching/template/template_matching_result.hpp"
 #include "matching/text/text_matcher.hpp"
@@ -33,12 +40,64 @@
 
 namespace smartautoclicker {
 
+    static constexpr int kCondDescStride = 8;
+    static constexpr int kCondResultStride = 8;
+
+    static constexpr int BATCH_OP_AND = 0;
+    static constexpr int BATCH_OP_OR = 1;
+    // Evaluates every slot in the batch without cross-slot short-circuiting (for canonical CSE cost waves).
+    static constexpr int BATCH_OP_EVAL_ALL = 2;
+
+    enum class BatchConditionType : int {
+        IMAGE = 0,
+        COLOR = 1,
+        NUMBER = 2,
+        TEXT = 3,
+    };
+
+    enum BatchConditionFlags : int {
+        FLAG_SHOULD_BE_DETECTED = 1 << 0,
+        // Stops batch immediately after evaluating this slot so Kotlin can apply dynamic counter comparisons.
+        FLAG_STOP_AFTER_EVAL = 1 << 1,
+    };
+
+    enum class BatchResultStatus : int {
+        NOT_EVALUATED = 0,
+        EVALUATED = 1,
+        CACHE_MISS = 2,
+    };
+
+    struct TemplateKeyEntry {
+        std::string key;
+        int expectedWidth = 0;
+        int expectedHeight = 0;
+    };
+
+    struct TextQueryEntry {
+        std::string conditionText;
+        std::string recognitionModelId;
+    };
+
     class Detector {
 
     private:
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
+        std::unordered_map<std::string, exp::LastMatchAnchor> lastMatchAnchors;
+        std::unordered_map<std::string, exp::SpatialHaloCache> haloCaches;
+        macrion::display::exp::TileVersionGrid activeTileGrid;
+        std::vector<uint64_t> borrowedTileHashes;
+        uint64_t activeTileGridGen = 0;
+        uint64_t activeTileGridEpoch = 0;
+        bool hasActiveTileGrid = false;
+        bool experimentalHaloCacheEnabled = true;
+        int lastScreenWidth = 0;
+        int lastScreenHeight = 0;
+        std::vector<TemplateKeyEntry> templateKeyTable;
+        std::unordered_map<std::string, int> templateKeyToHandle;
+        std::vector<TextQueryEntry> textQueryTable;
+        std::unordered_map<std::string, int> textQueryToHandle;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -50,6 +109,46 @@ namespace smartautoclicker {
 
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
+        bool setScreenBuffer(uint8_t* data, int width, int height, int rowStride, int pixelStride, const char* metricsTag);
+        void clearScreenImage();
+
+        void setExperimentalPyramidEnabled(bool enabled);
+        [[nodiscard]] bool isExperimentalPyramidEnabled() const;
+
+        void setExperimentalHaloCacheEnabled(bool enabled);
+        [[nodiscard]] bool isExperimentalHaloCacheEnabled() const;
+
+        void setScreenTileGrid(
+                uint64_t frameGen,
+                uint64_t epoch,
+                int width,
+                int height,
+                int gridW,
+                int gridH,
+                uint64_t frameMaxVersion,
+                std::vector<uint64_t> rowMaxVersion,
+                std::vector<uint64_t> tileVersion);
+        void clearScreenTileGrid();
+        /** Updates activeTileGrid directly from a borrowed RGBA_8888 plane with zero full-frame copy. */
+        void updateTileGridFromPlane(const uint8_t* data, int width, int height, int rowStride);
+
+        int registerTemplateKey(const std::string& cacheKey, int expectedWidth, int expectedHeight);
+        void clearTemplateKeyHandles();
+
+        int registerTextQuery(const std::string& conditionText, const std::string& recognitionModelId);
+        void clearTextQueryHandles();
+
+        /**
+         * Evaluates a flat primitive batch of IMAGE (prepared cache hit) and COLOR conditions
+         * in order with exact AND (op=0) / OR (op=1) short-circuiting.
+         * Returns the number of slots inspected (1..count); on IMAGE CACHE_MISS stops so Kotlin
+         * can prepare the cold template and resume.
+         */
+        int evaluateConditionsBatch(
+                int op,
+                const int* descriptors,
+                int count,
+                double* outResults);
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();

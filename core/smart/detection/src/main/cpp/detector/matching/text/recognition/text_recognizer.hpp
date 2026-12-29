@@ -22,6 +22,7 @@
 #include <net.h>
 
 #include "../detection/text_detector_result.hpp"
+#include "../ocr_roi_skip.hpp"
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_input.hpp"
 #include "text_recognizer_result.hpp"
@@ -73,6 +74,10 @@ namespace smartautoclicker {
         };
 
         std::map<std::string, AlphabetRecognizer> alphabetRecognizers;
+
+        /** Cross-frame exact pixel-hash LRU cache to skip unchanged text line crops on partial ROI changes. */
+        static constexpr size_t kMaxCropCacheEntries = 64;
+        ocr_opt::BoundedLruCache<uint64_t, TextRecognizerResult> cropCache{kMaxCropCacheEntries};
 
         /** Reusable buffer for aspect-preserving height-48 strip resizing. */
         cv::Mat stripBuffer;
