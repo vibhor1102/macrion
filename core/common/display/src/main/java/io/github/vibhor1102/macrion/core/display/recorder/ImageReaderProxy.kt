@@ -79,6 +79,62 @@ internal class ImageReaderProxy @Inject constructor(
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
     fun getLastFrameForScreenshot(): Bitmap? = readLastFrame(reuseRecorderBitmap = false)
 
+    /**
+     * Experiment: synchronously borrow the latest direct RGBA_8888 plane without copying into a
+     * Bitmap. Guaranteed to close the Image in finally; returns [FrameBorrowOutcome.Fallback]
+     * with a Bitmap converted from that same open Image if [borrow] returns null.
+     */
+    fun <T> withLatestImagePlane(
+        borrow: (
+            buffer: ByteBuffer,
+            offset: Int,
+            width: Int,
+            height: Int,
+            rowStride: Int,
+            pixelStride: Int,
+        ) -> T?,
+    ): FrameBorrowOutcome<T> {
+        val reader = imageReader ?: return FrameBorrowOutcome.NoFrame
+        var unclaimedFallback: Bitmap? = null
+        try {
+            return reader.acquireLatestImage()?.use { image ->
+                val plane = image.planes[0]
+                val rawBuffer = plane.buffer
+                val rawOffset = rawBuffer.position()
+                val borrowed = borrow(
+                    rawBuffer,
+                    rawOffset,
+                    image.width,
+                    image.height,
+                    plane.rowStride,
+                    plane.pixelStride,
+                )
+                if (borrowed != null) {
+                    frameGeneration++
+                    FrameBorrowOutcome.Borrowed(frameGeneration, borrowed)
+                } else {
+                    val bitmap = image.toBitmap(reuseRecorderBitmap = true)
+                    unclaimedFallback = bitmap
+                    lastFrame = bitmap
+                    frameGeneration++
+                    unclaimedFallback = null
+                    FrameBorrowOutcome.Fallback(CapturedFrame(bitmap, frameGeneration))
+                }
+            } ?: lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, frameGeneration)) }
+                ?: FrameBorrowOutcome.NoFrame
+        } catch (error: UnsupportedOperationException) {
+            lastFrame = null
+            Log.e(TAG, "Unsupported screen format", error)
+            return FrameBorrowOutcome.NoFrame
+        } catch (error: RuntimeException) {
+            lastFrame = null
+            Log.e(TAG, "Failed to lock image buffer", error)
+            throw ScreenCaptureException(error)
+        } finally {
+            unclaimedFallback?.recycle()
+        }
+    }
+
     private fun readLastFrame(reuseRecorderBitmap: Boolean): Bitmap? {
         val reader = imageReader ?: run {
             Log.e(TAG, "Can't get last frame, ImageReader is null")
@@ -194,6 +250,13 @@ internal class ImageReaderProxy @Inject constructor(
         // Single JNI transition for the whole frame instead of one setPixels call per row.
         bitmap.setPixels(argb, 0, width, 0, 0, width, height)
     }
+}
+
+/** Result of a synchronous zero-copy frame borrow attempt. */
+sealed interface FrameBorrowOutcome<out T> {
+    data class Borrowed<T>(val generation: Long, val value: T) : FrameBorrowOutcome<T>
+    data class Fallback(val frame: CapturedFrame) : FrameBorrowOutcome<Nothing>
+    data object NoFrame : FrameBorrowOutcome<Nothing>
 }
 
 /** Thrown when the device's gralloc driver can't lock the screen capture buffer for CPU access. */

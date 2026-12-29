@@ -272,6 +272,75 @@ class NativeDetector private constructor() : ImageDetector {
         releaseScreenImage(screenBitmap)
     }
 
+    override fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean {
+        if (isClosed || !buffer.isDirect) return false
+        val bound = setScreenBufferNative(buffer, offset, width, height, rowStride, pixelStride, metadata)
+        if (bound) {
+            screenDimensions.set(width, height)
+        }
+        return bound
+    }
+
+    override fun clearScreenImage() {
+        if (isClosed) return
+        clearScreenImageNative()
+    }
+
+    override fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int {
+        if (isClosed) return -1
+        return registerTemplateKeyNative(cacheKey, expectedWidth, expectedHeight)
+    }
+
+    override fun clearTemplateKeys() {
+        if (isClosed) return
+        clearTemplateKeysNative()
+    }
+
+    override fun evaluateConditionsBatch(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int {
+        if (isClosed || count <= 0) return 0
+        return evaluateConditionsBatchNative(op, descriptors, count, outResults)
+    }
+
+    private external fun setScreenBufferNative(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metricsTag: String,
+    ): Boolean
+
+    private external fun clearScreenImageNative()
+
+    private external fun registerTemplateKeyNative(
+        cacheKey: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+    ): Int
+
+    private external fun clearTemplateKeysNative()
+
+    private external fun evaluateConditionsBatchNative(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int
+
     /**
      * Creates the detector. Must be called before any other methods.
      * Call [close] to release resources once the detection process is finished.
