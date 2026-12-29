@@ -226,7 +226,9 @@ private fun OverlayManager.onDumbSwipeCreationSelected(
             onConfirm = { description ->
                 if (!listener.isDraftOpen()) return@PositionSelectorMenu
                 (description as? SwipeDescription)?.let { swipeDesc ->
-                    if (swipeDesc.from == null || swipeDesc.to == null) {
+                    val from = swipeDesc.from
+                    val to = swipeDesc.to
+                    if (from == null || to == null) {
                         listener.onDumbActionCreationCancelled()
                         return@let
                     }
@@ -234,12 +236,12 @@ private fun OverlayManager.onDumbSwipeCreationSelected(
                     startDumbSwipeEditionFlow(
                         context = context,
                         dumbSwipe = creator.createNewDumbSwipe(
-                            swipeDesc.from?.toPoint()!!,
-                            swipeDesc.to?.toPoint()!!,
+                            from.toPoint(),
+                            to.toPoint(),
                         ).copy(path = swipeDesc.path, swipeDurationMs = swipeDesc.swipeDurationMs),
                         listener = listener,
                     )
-                }
+                } ?: listener.onDumbActionCreationCancelled()
             },
             onDismiss = listener.onDumbActionCreationCancelled,
         ),

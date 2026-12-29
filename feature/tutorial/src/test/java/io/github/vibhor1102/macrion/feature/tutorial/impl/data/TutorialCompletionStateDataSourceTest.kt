@@ -69,6 +69,11 @@ class TutorialCompletionStateDataSourceTest {
         )
     }
 
+    @org.junit.After
+    fun tearDown() {
+        mockCloseable.close()
+    }
+
     // --- helpers ---
 
     private fun makeTutorial(id: String): Tutorial =

@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -234,8 +235,9 @@ class TryImageConditionOverlayMenu(
             Box(Modifier.fillMaxWidth().height(52.dp).padding(top = 4.dp)) {
                 val minThreshold = if (imageCondition is ScreenCondition.Image)
                     ScreenCondition.Image.MIN_TOLERANCE.toFloat() else MIN_THRESHOLD
+                val selectedThreshold by viewModel.selectedThreshold.collectAsState()
                 Slider(
-                    value = viewModel.getSelectedThreshold().toFloat().coerceIn(minThreshold, maxThreshold),
+                    value = selectedThreshold.toFloat().coerceIn(minThreshold, maxThreshold),
                     onValueChange = { viewModel.setThreshold(it.toInt()) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     valueRange = minThreshold..maxThreshold,

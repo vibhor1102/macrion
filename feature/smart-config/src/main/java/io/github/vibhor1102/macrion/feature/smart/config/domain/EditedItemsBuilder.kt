@@ -76,6 +76,7 @@ class EditedItemsBuilder internal constructor(
         conditionsIdCreator.resetIdCount()
         actionsIdCreator.resetIdCount()
         intentExtrasIdCreator.resetIdCount()
+        eventTogglesIdCreator.resetIdCount()
         _newImageConditionsPaths.clear()
     }
 

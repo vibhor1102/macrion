@@ -75,16 +75,16 @@ class SwipeViewModel @Inject constructor(
         .distinctUntilChanged()
         .debounce(1000.milliseconds)
 
-    val uiState: StateFlow<SwipeUiState?> = combine(
-        configuredSwipe,
-        editionRepository.editionState.editedActionState,
-    ) { swipe, actionState ->
-        swipe.toDialogUiState(
-            context = context,
-            hasUnsavedModifications = actionState.hasChanged,
-            canBeSaved = actionState.canBeSaved,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val uiState: StateFlow<SwipeUiState?> = editionRepository.editionState.editedActionState
+        .mapNotNull { actionState ->
+            val swipe = actionState.value as? Swipe ?: return@mapNotNull null
+            swipe.toDialogUiState(
+                context = context,
+                hasUnsavedModifications = actionState.hasChanged,
+                canBeSaved = actionState.canBeSaved,
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val counterNames get() = editionRepository.editionState.getAllEditedCounters().map { it.counterName }
 

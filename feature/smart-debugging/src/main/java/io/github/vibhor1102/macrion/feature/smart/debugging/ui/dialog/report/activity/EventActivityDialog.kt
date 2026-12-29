@@ -73,7 +73,7 @@ class EventActivityDialog : OverlayDialog(R.style.AppTheme) {
                             context.getString(R.string.desc_event_activity_empty),
                         )
                         is EventActivityUiState.Available -> {
-                            EventActivityList(state.items, viewModel.getSort(), viewModel::setSort)
+                            EventActivityList(state.items, state.sort, viewModel::setSort)
                         }
                         EventActivityUiState.NotAvailable -> Unit
                     }

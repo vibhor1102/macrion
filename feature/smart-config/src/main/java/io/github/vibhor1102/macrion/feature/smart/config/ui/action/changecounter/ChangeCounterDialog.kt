@@ -223,7 +223,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                         Text(ui.positionConditionName ?: stringResource(R.string.coordinate_select_condition))
                     }
                     CoordinateChoice(
-                        label = stringResource(R.string.coordinate_source),
+                        label = stringResource(R.string.coordinate_axis_label),
                         selected = stringResource(ui.positionOperand.coordinate.coordinateLabel()),
                         options = ConditionCoordinate.entries.map {
                             it to stringResource(it.coordinateLabel())

@@ -116,11 +116,12 @@ class IntentViewModel @Inject constructor(
         .map { intentExtra ->
             buildList {
                 intentExtra.value?.forEach { extra ->
-                    val lastDotIndex = extra.key!!.lastIndexOf('.', 0)
+                    val key = extra.key.orEmpty()
+                    val lastDotIndex = key.lastIndexOf('.')
                     add(
                         ExtraListItem.ExtraItem(
                             extra = extra,
-                            name = if (lastDotIndex == -1) extra.key!! else extra.key!!.substring(lastDotIndex),
+                            name = if (lastDotIndex == -1) key else key.substring(lastDotIndex + 1),
                             value = extra.value.toIntentExtraDisplayString()
                         )
                     )

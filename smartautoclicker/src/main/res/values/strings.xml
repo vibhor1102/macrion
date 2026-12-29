@@ -118,6 +118,7 @@
     <!-- Default name when creating a new scenario -->
     <string name="default_scenario_name">Default name</string>
     <string name="message_empty_image_events_scenario_list">No image events</string>
+    <string name="menu_item_title_tutorials">Tutorials</string>
 
 
     <!-- Settings Activity  ======================================================================================== -->

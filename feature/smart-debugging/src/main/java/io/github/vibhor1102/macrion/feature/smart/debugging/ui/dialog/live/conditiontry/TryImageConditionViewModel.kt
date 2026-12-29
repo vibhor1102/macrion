@@ -150,6 +150,8 @@ class TryImageConditionViewModel @Inject constructor(
         super.onCleared()
     }
 
+    val selectedThreshold: StateFlow<Int> = userThreshold
+
     fun getSelectedThreshold(): Int = userThreshold.value
 
     fun takeThresholdChange(): Int? {

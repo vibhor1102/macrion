@@ -182,7 +182,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                                     },
                                     modifier = if (isGreater) {
                                         Modifier.tutorialAnchor(
-                                            MonitoredViewType.NUMBER_CONDITION_DIALOG_FIELD_OPERATOR_ITEM_GREATER,
+                                            MonitoredViewType.NUMBER_CONDITION_DIALOG_FIELD_OPERATOR_DROPDOWN_ITEM_GREATER,
                                             onClick = {
                                                 viewModel.setComparisonOperator(item)
                                                 expanded = false

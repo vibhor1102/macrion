@@ -736,6 +736,7 @@
     <string name="coordinate_end_counters_title">End coordinate counters</string>
     <string name="coordinate_curve_hint">Counter coordinates require a straight swipe.</string>
     <string name="coordinate_source">Value source</string>
+    <string name="coordinate_axis_label">Coordinate</string>
     <string name="coordinate_detected_condition">Detected condition position</string>
     <string name="coordinate_select_condition">Select a condition</string>
     <string name="coordinate_missing_hint">If this condition is not detected, the counter stays unchanged.</string>

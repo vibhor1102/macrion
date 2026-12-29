@@ -230,8 +230,9 @@ class ScenarioListHost(
                     helpUrl = DONT_KILL_MY_APP_URL,
                     onDismiss = {
                         if (activeDialog === currentDialog) {
-                            currentDialog.onDismissed()
+                            val onDismissed = currentDialog.onDismissed
                             dismissActiveDialog()
+                            onDismissed()
                         }
                     },
                 )

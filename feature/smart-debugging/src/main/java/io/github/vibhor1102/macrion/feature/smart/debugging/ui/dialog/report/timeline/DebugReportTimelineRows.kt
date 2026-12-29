@@ -43,7 +43,6 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.get
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.shouldFilter
-import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelinePhaseDurationValue
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelineTimestamp
 
@@ -164,7 +163,7 @@ private fun List<DebugReportConditionResult>.getConditionFulfilledText(
         0 -> ""
         1 -> context.getString(
             R.string.item_event_occurrence_one_condition_fulfilled,
-            conditions.findWithId(first().conditionId)?.name ?: "",
+            conditions.firstOrNull { it.id.databaseId == first().conditionId }?.name ?: "",
         )
         else -> context.resources.getQuantityString(
             R.plurals.item_event_occurrence_several_condition_processed,

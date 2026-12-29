@@ -84,7 +84,7 @@ class ConditionPerformanceContent(appContext: Context) : NavBarDialogContent(app
                 )
             }
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
-                val selected = viewModel.getSort()
+                val selected = (state as? ConditionPerformanceUiState.Available)?.sort
                 DebugReportSortMenu(
                     expanded = isSortMenuExpanded,
                     onDismissRequest = { isSortMenuExpanded = false },

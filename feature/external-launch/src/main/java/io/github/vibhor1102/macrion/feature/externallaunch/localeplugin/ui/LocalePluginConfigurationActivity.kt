@@ -31,9 +31,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
 
     private val viewModel: LocalePluginConfigurationViewModel by viewModels()
     private var scenarios by mutableStateOf(emptyList<LocalePluginScenarioItem>())
-    private var selectedScenario by mutableStateOf<LocalePluginScenarioItem?>(null)
+    private var selectedScenario: LocalePluginScenarioItem? by mutableStateOf(null)
     private var restoredConfiguration: LocalePluginConfiguration? = null
     private var hasAppliedRestore = false
+    private var savedSelectedScenarioId: Long? = null
+    private var savedSelectedScenarioIsSmart: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +44,13 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             return
         }
 
+        if (savedInstanceState != null) {
+            hasAppliedRestore = savedInstanceState.getBoolean(STATE_HAS_APPLIED_RESTORE, false)
+            if (savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_ID)) {
+                savedSelectedScenarioId = savedInstanceState.getLong(STATE_SELECTED_SCENARIO_ID)
+                savedSelectedScenarioIsSmart = savedInstanceState.getBoolean(STATE_SELECTED_SCENARIO_IS_SMART)
+            }
+        }
         restoredConfiguration = viewModel.decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
         setContent {
             MacrionTheme {
@@ -81,9 +90,26 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             }
             if (restoredConfiguration == null) selectedScenario = scenarios.firstOrNull()
         } else {
-            selectedScenario = selectedScenario?.let { selected ->
-                scenarios.find { it.id == selected.id && it.isSmart == selected.isSmart }
+            val savedId = savedSelectedScenarioId
+            val savedIsSmart = savedSelectedScenarioIsSmart
+            if (savedId != null && savedIsSmart != null) {
+                selectedScenario = scenarios.find { it.id == savedId && it.isSmart == savedIsSmart }
+                savedSelectedScenarioId = null
+                savedSelectedScenarioIsSmart = null
+            } else {
+                selectedScenario = selectedScenario?.let { selected ->
+                    scenarios.find { it.id == selected.id && it.isSmart == selected.isSmart }
+                }
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_HAS_APPLIED_RESTORE, hasAppliedRestore)
+        selectedScenario?.let { selected ->
+            outState.putLong(STATE_SELECTED_SCENARIO_ID, selected.id)
+            outState.putBoolean(STATE_SELECTED_SCENARIO_IS_SMART, selected.isSmart)
         }
     }
 
@@ -110,5 +136,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             LocalePluginProtocol.createResult(viewModel.encodeConfiguration(configuration), blurb),
         )
         finish()
+    }
+
+    private companion object {
+        const val STATE_HAS_APPLIED_RESTORE = "has_applied_restore"
+        const val STATE_SELECTED_SCENARIO_ID = "selected_scenario_id"
+        const val STATE_SELECTED_SCENARIO_IS_SMART = "selected_scenario_is_smart"
     }
 }

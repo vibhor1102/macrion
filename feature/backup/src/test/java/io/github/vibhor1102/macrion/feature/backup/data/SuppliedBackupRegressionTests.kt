@@ -100,14 +100,14 @@ class SuppliedBackupRegressionTests {
                     val paths = scenario.events.flatMap { it.conditions }.mapNotNull { it.path }.toSet()
                     paths.forEach { path ->
                         val originalEntry = zip.getEntry("$folder/${path.replace(".png", ".macrion.png")}")!!
-                        val bytes = zip.getInputStream(originalEntry).readBytes()
+                        val bytes = zip.getInputStream(originalEntry).use { it.readBytes() }
                         target.putNextEntry(ZipEntry("$folder/$path")); target.write(bytes); target.closeEntry()
                     }
                 }
             }
             ZipFile(compatible).use { old ->
                 val oldActions = old.entries().asSequence().filter { it.name.endsWith(".json") }.sumOf { entry ->
-                    Json.decodeFromString<ScenarioBackup>(old.getInputStream(entry).reader().readText()).scenario.events.sumOf { it.actions.size }
+                    Json.decodeFromString<ScenarioBackup>(old.getInputStream(entry).reader().use { it.readText() }).scenario.events.sumOf { it.actions.size }
                 }
                 val newActions = projections.sumOf { it.first.events.sumOf { e -> e.actions.size } }
                 assertEquals(30, newActions - oldActions)
@@ -126,7 +126,7 @@ class SuppliedBackupRegressionTests {
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private fun ZipFile.testEntries(): String? {
         entries().asSequence().forEach { entry ->
-            val crc = java.util.zip.CRC32().apply { update(getInputStream(entry).readBytes()) }.value
+            val crc = java.util.zip.CRC32().apply { update(getInputStream(entry).use { it.readBytes() }) }.value
             if (crc != entry.crc) return entry.name
         }
         return null

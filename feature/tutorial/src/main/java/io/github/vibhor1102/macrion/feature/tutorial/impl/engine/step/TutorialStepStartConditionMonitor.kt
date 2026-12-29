@@ -68,6 +68,7 @@ internal class TutorialStepStartConditionMonitor @Inject constructor(
                     }
                     onConditionReached()
                 }
+                stepConditionMonitoringJob?.cancel()
                 stepConditionMonitoringJob = monitor
                 monitor.start()
                 Unit

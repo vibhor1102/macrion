@@ -61,7 +61,7 @@ internal fun ToolbarSizeDialog(
         val closest = SCALE_STOPS.minByOrNull { kotlin.math.abs(it - currentPercent) } ?: 100
         SCALE_STOPS.indexOf(closest).coerceIn(0, SCALE_STOPS.lastIndex).toFloat()
     }
-    var sliderIndex by remember { mutableFloatStateOf(initialIndex) }
+    var sliderIndex by remember(initialIndex) { mutableFloatStateOf(initialIndex) }
     val selectedIndex = sliderIndex.roundToInt().coerceIn(0, SCALE_STOPS.lastIndex)
     val selectedPercent = SCALE_STOPS[selectedIndex]
 

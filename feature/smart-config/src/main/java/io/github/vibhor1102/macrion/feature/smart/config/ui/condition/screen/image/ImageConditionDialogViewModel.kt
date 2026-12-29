@@ -118,7 +118,7 @@ class ImageConditionViewModel @Inject constructor(
                 detectionType = context.getDetectionTypeState(condition.detectionType, condition.detectionArea ?: condition.area),
                 threshold = condition.threshold,
                 computeRateState = computeRateEditor.toUiState(condition.computeRate, computeRateEditor.unit.value),
-                canBeSaved = true,
+                canBeSaved = condition.isComplete(),
             )
         },
     )

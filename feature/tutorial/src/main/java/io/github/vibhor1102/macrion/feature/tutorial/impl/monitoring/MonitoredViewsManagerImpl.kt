@@ -48,7 +48,7 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
     private val composeTexts: MutableMap<MonitoredViewType, MutableStateFlow<String?>> = mutableMapOf()
     private val composeClickHandlers: MutableMap<MonitoredViewType, () -> Unit> = mutableMapOf()
 
-    private var textMonitoringJob: Job? = null
+    private val textMonitoringJobs: MutableMap<MonitoredViewType, Job> = mutableMapOf()
 
     private val isViewMonitoringEnabled = MutableStateFlow(false)
 
@@ -117,8 +117,8 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
     @Synchronized
     fun clearExpectedViews() {
         monitoredClicks.clear()
-        textMonitoringJob?.cancel()
-        textMonitoringJob = null
+        textMonitoringJobs.values.forEach { it.cancel() }
+        textMonitoringJobs.clear()
         composePositions.clear()
         composeTexts.clear()
         composeClickHandlers.clear()
@@ -142,12 +142,12 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
 
     private fun monitorValue(type: MonitoredViewType, matches: (String?) -> Boolean, listener: () -> Unit) {
         val monitor = synchronized(this) {
-            textMonitoringJob?.cancel()
+            textMonitoringJobs.remove(type)?.cancel()
             val flow = composeTexts.getOrPut(type) { MutableStateFlow(null) }
             coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
                 flow.first(matches)
                 listener()
-            }.also { textMonitoringJob = it }
+            }.also { textMonitoringJobs[type] = it }
         }
         monitor.start()
     }
@@ -155,7 +155,6 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
     @Synchronized
     fun stopMonitoring(type: MonitoredViewType) {
         monitoredClicks.remove(type)
-        textMonitoringJob?.cancel()
-        textMonitoringJob = null
+        textMonitoringJobs.remove(type)?.cancel()
     }
 }

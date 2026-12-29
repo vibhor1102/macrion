@@ -61,7 +61,7 @@ class DumbPauseDialog(
             nameLabel = context.getString(R.string.input_field_label_name),
             durationLabel = context.getString(R.string.input_field_label_pause_duration),
             unitLabel = context.getString(R.string.dropdown_label_time_unit),
-            nameError = state.action.name.isEmpty(),
+            nameError = state.action.name.isBlank(),
             durationError = state.action.pauseDurationMs <= 0,
             saveEnabled = state.action.isValid(),
             maxNameLength = context.resources.getInteger(R.integer.name_max_length),

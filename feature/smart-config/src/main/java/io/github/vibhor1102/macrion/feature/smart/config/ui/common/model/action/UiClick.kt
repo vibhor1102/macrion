@@ -51,6 +51,6 @@ internal fun Click.getDescription(context: Context, parent: Event?, inError: Boo
 
     return context.getString(
         R.string.item_click_details_at_position,
-        formatDuration(pressDuration!!),
+        formatDuration(pressDuration ?: 1),
     )
 }

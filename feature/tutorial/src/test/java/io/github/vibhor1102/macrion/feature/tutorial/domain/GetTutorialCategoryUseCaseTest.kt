@@ -59,6 +59,11 @@ class GetTutorialCategoryUseCaseTest {
         useCase = GetTutorialCategoryUseCase(mockTutorialRepository)
     }
 
+    @org.junit.After
+    fun tearDown() {
+        mockCloseable.close()
+    }
+
     @Test
     fun `invoke emits Loading first`() = runTest(UnconfinedTestDispatcher()) {
         val first = useCase.invoke().first()

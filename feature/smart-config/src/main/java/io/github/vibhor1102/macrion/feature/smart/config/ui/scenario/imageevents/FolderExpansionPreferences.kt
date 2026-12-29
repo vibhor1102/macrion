@@ -7,11 +7,13 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevents
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.base.PreferencesDataStore
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +39,15 @@ class FolderExpansionPreferences @Inject constructor(
     init {
         // Keep writes ordered and alive even when the dialog's ViewModel is destroyed.
         CoroutineScope(dispatcher + SupervisorJob()).launch {
-            for (write in writes) write()
+            for (write in writes) {
+                try {
+                    write()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failed to update folder expansion preferences", error)
+                }
+            }
         }
     }
 
@@ -63,3 +73,5 @@ class FolderExpansionPreferences @Inject constructor(
 
     private fun key(scenarioId: Long) = stringSetPreferencesKey("scenario_$scenarioId")
 }
+
+private const val TAG = "FolderExpansionPrefs"

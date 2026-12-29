@@ -63,37 +63,6 @@ import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-@Composable
-fun StopWithVolumeDownTipDialog(
-    tutorialRepository: TutorialRepository,
-    onDismiss: () -> Unit,
-) {
-    var dontShowAgain by remember { mutableStateOf(false) }
-    Dialog(
-        onDismissRequest = {
-            if (dontShowAgain) tutorialRepository.dontShowTipAgain(Tip.STOP_WITH_VOLUME_DOWN)
-            onDismiss()
-        },
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-        ) {
-            MacrionDialogSurface {
-                StopWithVolumeDownTipContent(
-                    dontShowAgain = dontShowAgain,
-                    onDontShowAgainChanged = { dontShowAgain = it },
-                    onDismiss = {
-                        if (dontShowAgain) tutorialRepository.dontShowTipAgain(Tip.STOP_WITH_VOLUME_DOWN)
-                        onDismiss()
-                    },
-                )
-            }
-        }
-    }
-}
-
 
 internal fun Context.showStopWithVolumeDownTutorialDialog(
     lifecycle: Lifecycle,
