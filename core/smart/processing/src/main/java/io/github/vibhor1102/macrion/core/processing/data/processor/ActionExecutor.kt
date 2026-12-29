@@ -86,24 +86,23 @@ internal class ActionExecutor(
         else null
 
 
-    private suspend fun dispatchGesture(gesture: GestureDescription, requiresCurrentFrame: Boolean): Boolean =
-        withContext(Dispatchers.Main) {
-            val fixedPositionGuard = canDispatchFixedGesture.takeUnless { requiresCurrentFrame }
-            when {
-                fixedPositionGuard != null -> androidExecutor.dispatchGesture(gesture) {
-                    // Check at submission, after waiting for any toolbar interaction.
-                    fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
-                        while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
-                        true
-                    } == true
-                }
-                canDispatchGesture != null -> androidExecutor.dispatchGesture(gesture) { canDispatchGesture() }
-                else -> {
-                    androidExecutor.dispatchGesture(gesture)
+    private suspend fun dispatchGesture(gesture: GestureDescription, requiresCurrentFrame: Boolean): Boolean {
+        val fixedPositionGuard = canDispatchFixedGesture.takeUnless { requiresCurrentFrame }
+        return when {
+            fixedPositionGuard != null -> androidExecutor.dispatchGesture(gesture) {
+                // Check at submission, after waiting for any toolbar interaction.
+                fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
+                    while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
                     true
-                }
+                } == true
+            }
+            canDispatchGesture != null -> androidExecutor.dispatchGesture(gesture) { canDispatchGesture() }
+            else -> {
+                androidExecutor.dispatchGesture(gesture)
+                true
             }
         }
+    }
 
     suspend fun onScenarioLoopFinished() {
         if (unblockGestureScheduler?.shouldTrigger() == true) {

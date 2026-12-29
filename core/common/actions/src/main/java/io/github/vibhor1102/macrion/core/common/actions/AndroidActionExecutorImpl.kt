@@ -109,7 +109,7 @@ internal class AndroidActionExecutorImpl @Inject constructor(
     override suspend fun dispatchGesture(
         gestureDescription: GestureDescription,
         canDispatch: suspend () -> Boolean,
-    ): Boolean = withContext(Dispatchers.Main.immediate) {
+    ): Boolean {
         val owner = connection
         val service = serviceFor(owner)
         val result = service?.let {
@@ -122,11 +122,16 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         if (result == GestureDispatchResult.SKIPPED) Log.d(TAG, "Skipped gesture after capture changed")
         if (result != GestureDispatchResult.COMPLETED && result != GestureDispatchResult.SKIPPED) {
             Log.w(TAG, "Pausing execution after unresolved gesture result: $result")
-            if (service != null) owner?.onGestureFailure?.invoke(service)
+            if (service != null) {
+                // Failure handlers can show a Toast or touch UI state, so hop to Main only on the rare error path.
+                withContext(Dispatchers.Main.immediate) {
+                    if (connection === owner) owner?.onGestureFailure?.invoke(service)
+                }
+            }
             // Do not advance to later actions, and do not turn a user Stop into an automatic retry.
             throw CancellationException("Gesture did not complete: $result")
         }
-        result == GestureDispatchResult.COMPLETED
+        return result == GestureDispatchResult.COMPLETED
     }
 
     override fun performGlobalAction(globalAction: Int): Boolean {

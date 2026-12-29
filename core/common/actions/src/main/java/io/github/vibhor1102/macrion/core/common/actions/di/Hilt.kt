@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.core.common.actions.di
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutorImpl
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureDispatchLane
+import io.github.vibhor1102.macrion.core.common.actions.gesture.HandlerThreadGestureDispatchLane
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -32,5 +34,10 @@ object ActionHiltModule {
     @Singleton
     internal fun providesActionExecutor(actionExecutor: AndroidActionExecutorImpl): AndroidActionExecutor =
         actionExecutor
+
+    @Provides
+    @Singleton
+    internal fun providesGestureDispatchLane(lane: HandlerThreadGestureDispatchLane): GestureDispatchLane =
+        lane
 
 }

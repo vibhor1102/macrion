@@ -26,7 +26,6 @@ import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.gesture.GestureInteractionGuard
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -36,6 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -43,24 +44,27 @@ import javax.inject.Singleton
 @Singleton
 internal class GestureExecutor @Inject constructor(
     private val interactionGuard: GestureInteractionGuard,
+    private val dispatchLane: GestureDispatchLane,
 ) : Dumpable {
+
+    /** Compatibility constructor for tests driving dispatch on [Dispatchers.Main]. */
+    constructor(interactionGuard: GestureInteractionGuard) : this(interactionGuard, MainGestureDispatchLane)
 
     private val dispatchMutex = Mutex()
     // Android owns an accepted dispatch even if its caller stops waiting. Never attach this deferred to that job.
-    private var inFlight: InFlightGesture? = null
-    private var connectionGeneration = 0L
+    private val inFlightRef = AtomicReference<InFlightGesture?>(null)
+    private val connectionGenerationRef = AtomicLong(0L)
 
     private class InFlightGesture(timeoutMs: Long) {
         val deadlineMs = SystemClock.uptimeMillis() + timeoutMs
         val result = CompletableDeferred<GestureDispatchResult>()
-        var unresolvedFailure: GestureDispatchResult? = null
+        @Volatile var unresolvedFailure: GestureDispatchResult? = null
     }
 
     /** Only accessibility connection teardown/reinitialization resolves an unknown platform outcome. */
     fun resetConnection() {
-        connectionGeneration++
-        inFlight?.result?.complete(GestureDispatchResult.ERROR)
-        inFlight = null
+        connectionGenerationRef.incrementAndGet()
+        inFlightRef.getAndSet(null)?.result?.complete(GestureDispatchResult.ERROR)
     }
 
     private var completedGestures: Long = 0L
@@ -80,10 +84,10 @@ internal class GestureExecutor @Inject constructor(
         service: AccessibilityService,
         gesture: GestureDescription,
         canDispatch: suspend () -> Boolean = { true },
-    ): GestureDispatchResult = withContext(Dispatchers.Main.immediate) {
-        val generation = connectionGeneration
+    ): GestureDispatchResult = withContext(dispatchLane.dispatcher) {
+        val generation = connectionGenerationRef.get()
         dispatchMutex.withLock {
-            val previous = inFlight
+            val previous = inFlightRef.get()
             if (previous != null) {
                 previous.unresolvedFailure?.let { return@withLock it }
                 val terminal = awaitResult(previous)
@@ -110,19 +114,19 @@ internal class GestureExecutor @Inject constructor(
         val quietPeriodMs = if (isRetry) GESTURE_RECOVERY_DELAY_MS else GestureInteractionGuard.DEFAULT_QUIET_PERIOD_MS
         do {
             interactionGuard.awaitIdle(quietPeriodMs)
-            if (generation != connectionGeneration) return GestureDispatchResult.ERROR
+            if (generation != connectionGenerationRef.get()) return GestureDispatchResult.ERROR
             if (!canDispatch()) return GestureDispatchResult.SKIPPED
             currentCoroutineContext().ensureActive()
-            if (generation != connectionGeneration) return GestureDispatchResult.ERROR
+            if (generation != connectionGenerationRef.get()) return GestureDispatchResult.ERROR
             // A toolbar touch can start while the readiness check is suspended.
         } while (!interactionGuard.isIdle(quietPeriodMs))
 
         if (isRetry) retriedGestures++
         val pending = InFlightGesture(gesture.timeoutDurationMs())
-        inFlight = pending
+        inFlightRef.set(pending)
         fun complete(result: GestureDispatchResult) {
             // Late callbacks resolve platform ownership without ever completing a later dispatch.
-            if (inFlight === pending) inFlight = null
+            inFlightRef.compareAndSet(pending, null)
             pending.result.complete(result)
         }
         try {
@@ -132,7 +136,7 @@ internal class GestureExecutor @Inject constructor(
                     override fun onCompleted(g: GestureDescription?) = complete(GestureDispatchResult.COMPLETED)
                     override fun onCancelled(g: GestureDescription?) = complete(GestureDispatchResult.CANCELLED)
                 },
-                /* handler = */ null,
+                /* handler = */ dispatchLane.callbackHandler(),
             )
             if (!accepted) complete(GestureDispatchResult.REJECTED)
         } catch (rEx: RuntimeException) {
@@ -168,7 +172,7 @@ internal class GestureExecutor @Inject constructor(
             append(contentPrefix).append("Cancelled=$cancelledGestures").println()
             append(contentPrefix).append("Error=$errorGestures").println()
             append(contentPrefix).append("Retried=$retriedGestures").println()
-            append(contentPrefix).append("AwaitingPlatformGesture=${inFlight != null}").println()
+            append(contentPrefix).append("AwaitingPlatformGesture=${inFlightRef.get() != null}").println()
         }
     }
 }
