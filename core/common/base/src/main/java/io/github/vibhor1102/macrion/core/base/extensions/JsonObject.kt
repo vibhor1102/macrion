@@ -129,7 +129,7 @@ fun JsonObject.getLong(key: String, shouldLogError: Boolean = false): Long? =
             if (shouldLogError) Log.w(TAG, "Value for $key is not a primitive")
             null
         } catch (nfEx: NumberFormatException) {
-            if (shouldLogError) Log.w(TAG, "Value for $key is not a double")
+            if (shouldLogError) Log.w(TAG, "Value for $key is not a long")
             null
         }
     }

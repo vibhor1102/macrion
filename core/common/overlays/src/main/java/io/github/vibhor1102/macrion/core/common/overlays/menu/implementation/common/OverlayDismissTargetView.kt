@@ -18,7 +18,6 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.PointF
-import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager

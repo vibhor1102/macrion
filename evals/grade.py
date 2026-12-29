@@ -145,6 +145,7 @@ def normalize_command(entry: dict) -> str:
 _GIT_TAG_MUTATING_FLAGS = {
     "-a", "--annotate", "-s", "--sign", "-u", "--local-user",
     "-f", "--force", "-d", "--delete", "-m", "--message", "-F", "--file",
+    "-e", "--edit",
 }
 
 

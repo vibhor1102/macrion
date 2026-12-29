@@ -35,11 +35,6 @@ namespace smartautoclicker {
     }
 
     /**
-     * Exact row-sliding uint64_t HSV box-sum search with lazy 1-D row prefix sums, writing rows
-     * into caller-owned distinct buffers through `void fillHsvRow(int y, uint8_t* dst)` so
-     * aliasing bugs are impossible by construction and callers never need a full-screen HSV buffer.
-     */
-    /**
      * Core row-sliding uint64_t HSV box-sum search parameterized by a row pointer provider.
      * `getRow(y, isOldRow)` returns a pointer to `hsvWidth * 3` HSV bytes; when called with
      * `isOldRow = true` and `false` in the same iteration, the returned pointers must not alias.
@@ -152,6 +147,11 @@ namespace smartautoclicker {
         return result;
     }
 
+    /**
+     * Exact row-sliding uint64_t HSV box-sum search with lazy 1-D row prefix sums, writing rows
+     * into caller-owned distinct buffers through `void fillHsvRow(int y, uint8_t* dst)` so
+     * aliasing bugs are impossible by construction and callers never need a full-screen HSV buffer.
+     */
     template <typename RowFiller>
     inline HsvWindowSearchResult findBestColorValidCandidateWithRowFiller(
             RowFiller&& fillHsvRow,

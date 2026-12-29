@@ -46,7 +46,9 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
 
         if (savedInstanceState != null) {
             hasAppliedRestore = savedInstanceState.getBoolean(STATE_HAS_APPLIED_RESTORE, false)
-            if (savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_ID)) {
+            if (savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_ID) &&
+                savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_IS_SMART)
+            ) {
                 savedSelectedScenarioId = savedInstanceState.getLong(STATE_SELECTED_SCENARIO_ID)
                 savedSelectedScenarioIsSmart = savedInstanceState.getBoolean(STATE_SELECTED_SCENARIO_IS_SMART)
             }
@@ -93,9 +95,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             val savedId = savedSelectedScenarioId
             val savedIsSmart = savedSelectedScenarioIsSmart
             if (savedId != null && savedIsSmart != null) {
-                selectedScenario = scenarios.find { it.id == savedId && it.isSmart == savedIsSmart }
-                savedSelectedScenarioId = null
-                savedSelectedScenarioIsSmart = null
+                if (scenarios.isNotEmpty()) {
+                    selectedScenario = scenarios.find { it.id == savedId && it.isSmart == savedIsSmart }
+                    savedSelectedScenarioId = null
+                    savedSelectedScenarioIsSmart = null
+                }
             } else {
                 selectedScenario = selectedScenario?.let { selected ->
                     scenarios.find { it.id == selected.id && it.isSmart == selected.isSmart }
@@ -107,9 +111,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_HAS_APPLIED_RESTORE, hasAppliedRestore)
-        selectedScenario?.let { selected ->
-            outState.putLong(STATE_SELECTED_SCENARIO_ID, selected.id)
-            outState.putBoolean(STATE_SELECTED_SCENARIO_IS_SMART, selected.isSmart)
+        val id = selectedScenario?.id ?: savedSelectedScenarioId
+        val isSmart = selectedScenario?.isSmart ?: savedSelectedScenarioIsSmart
+        if (id != null && isSmart != null) {
+            outState.putLong(STATE_SELECTED_SCENARIO_ID, id)
+            outState.putBoolean(STATE_SELECTED_SCENARIO_IS_SMART, isSmart)
         }
     }
 

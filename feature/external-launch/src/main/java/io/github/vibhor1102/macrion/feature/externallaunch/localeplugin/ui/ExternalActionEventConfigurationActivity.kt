@@ -81,7 +81,7 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
             selectedName = restoredName ?: knownNames.firstOrNull()
         } else if (selectedName == null) {
             selectedName = knownNames.firstOrNull()
-        } else if (selectedName != restoredName && selectedName !in knownNames) {
+        } else if (selectedName != restoredName && selectedName !in knownNames && knownNames.isNotEmpty()) {
             selectedName = knownNames.firstOrNull()
         }
 

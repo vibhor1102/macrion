@@ -194,10 +194,11 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         )
 
         val execCountActions = mutableMapOf<Long, ActionEntity>()
-        val syntheticCounters = mutableListOf<CountersEntity>()
+        val syntheticCounters = mutableMapOf<String, CountersEntity>()
         endConditions.forEach { legacyEndCondition ->
             val endConditionCounterName = "Stop Scenario ${legacyEndCondition.eventId}"
-            syntheticCounters.add(
+            syntheticCounters.putIfAbsent(
+                endConditionCounterName,
                 CountersEntity(
                     name = endConditionCounterName,
                     scenarioId = scenario.id,
@@ -258,7 +259,7 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         return CompleteScenario(
             scenario = scenario,
             events = newEventList,
-            counters = syntheticCounters,
+            counters = syntheticCounters.values.toList(),
         )
     }
 
