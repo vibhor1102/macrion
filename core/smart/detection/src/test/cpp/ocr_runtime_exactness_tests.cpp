@@ -59,6 +59,9 @@ int main() {
                   << "): " << std::fixed << std::setprecision(2) << f << " MFLOPs ("
                   << (baseFlops / f) << "x fewer FLOPs vs 320)\n";
     }
+    // Verify single fully-dynamic -1 patch (0 extra RAM!).
+    const auto dynPatched = ocrPatchSvtrParamForWidth(baseParam, -1);
+    assert(dynPatched.ok && dynPatched.patchedLayers == 7 && dynPatched.targetT == -1);
     // Fail-closed rejection on positional embeddings & bad widths.
     assert(!ocrPatchSvtrParamForWidth(baseParam + "\nPositionEmbed pe 1 1 0 1\n", 160).ok);
     assert(!ocrPatchSvtrParamForWidth(baseParam, 100).ok); // not divisible by 8
