@@ -238,6 +238,11 @@ class DisplayRecorder @Inject internal constructor(
         false
     }
 
+    /** Register an optional lock-free callback fired when a new screen frame arrives in the reader. */
+    fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
+        imageReaderProxy.setOnFrameAvailableListener(listener)
+    }
+
     /** @return the last image of the screen, or null if none is available yet. */
     suspend fun acquireLatestBitmap(): Bitmap? = mutex.withLock { acquireLatestBitmapLocked() }
 

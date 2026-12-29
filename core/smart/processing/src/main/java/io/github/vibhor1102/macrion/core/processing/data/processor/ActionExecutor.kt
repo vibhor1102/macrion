@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent as AndroidIntent
+import android.os.SystemClock
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
@@ -72,6 +73,7 @@ internal class ActionExecutor(
     private val onScreenshotRateLimitExceeded: (() -> Unit)? = null,
     private val canDispatchGesture: (() -> Boolean)? = null,
     private val canDispatchFixedGesture: (() -> Boolean)? = null,
+    elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
 
     init { androidExecutor.resetState() }
@@ -82,8 +84,10 @@ internal class ActionExecutor(
     private val gestures = GestureActionExecutor(random, processingState::getCounterValue, ::dispatchGesture)
 
     private val unblockGestureScheduler: UnblockGestureScheduler? =
-        if (unblockWorkaroundEnabled) UnblockGestureScheduler()
+        if (unblockWorkaroundEnabled) UnblockGestureScheduler(elapsedRealtimeMs)
         else null
+
+    fun nextUnblockTimeMs(): Long? = unblockGestureScheduler?.nextTriggerTimeMs()
 
 
     private suspend fun dispatchGesture(gesture: GestureDescription, requiresCurrentFrame: Boolean): Boolean =

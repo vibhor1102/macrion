@@ -54,6 +54,8 @@ internal class ConditionsVerifier(
     private val progressListener: SmartProcessingListener? = null,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val onBeforeScreenDetection: (() -> Unit)? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
+    private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
 ) {
 
     /** List of results for the last call to verifyConditions. */
@@ -67,6 +69,9 @@ internal class ConditionsVerifier(
     private val cachedNumberDetections: MutableMap<Identifier, DetectionResult> = mutableMapOf()
     /** Set when the current condition reused a cached recognition result instead of invoking native detection. */
     private var lastConditionReusedCache: Boolean = false
+    /** Set when the last [verifyConditions] call skipped at least one condition due to its computeRate limiter. */
+    var lastVerificationHadIneligibleCondition: Boolean = false
+        private set
 
     fun setFrameGeneration(frameGeneration: Long?) {
         if (frameGeneration == null || frameGeneration != cachedFrameGeneration) {
@@ -90,24 +95,26 @@ internal class ConditionsVerifier(
 
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
         verificationResults.reset()
-        val verificationStartedAtMs = SystemClock.elapsedRealtime()
-        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        lastVerificationHadIneligibleCondition = false
+        val verificationStartedAtMs = elapsedRealtimeMs()
+        val currentTsNs = elapsedRealtimeNanos()
 
         var verificationResult: ProcessedConditionResult
         for (condition in conditions) {
             val conditionId = condition.id
             if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
+                lastVerificationHadIneligibleCondition = true
                 verificationResult = state.getCachedConditionResult(conditionId)
                     ?: condition.toUnfulfilledConditionResult()
             } else {
                 verificationResult = debugReportTimingListener?.let { timingListener ->
                     lastConditionReusedCache = false
-                    val startTimestampNs = SystemClock.elapsedRealtimeNanos()
+                    val startTimestampNs = elapsedRealtimeNanos()
                     val result = verifyCondition(condition, verificationStartedAtMs)
                     if (!lastConditionReusedCache) {
                         timingListener.onConditionChecked(
                             conditionId = condition.getValidId(),
-                            durationNs = SystemClock.elapsedRealtimeNanos() - startTimestampNs,
+                            durationNs = elapsedRealtimeNanos() - startTimestampNs,
                             fulfilled = result.isFulfilled,
                         )
                     }

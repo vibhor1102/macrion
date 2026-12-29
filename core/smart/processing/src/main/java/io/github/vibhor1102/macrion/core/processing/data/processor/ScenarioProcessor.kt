@@ -26,6 +26,10 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.CompiledScenarioGraph
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.ProcessOutcome
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.ReactiveSchedulerState
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.getBit
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
@@ -64,10 +68,25 @@ internal class ScenarioProcessor(
     private val progressListener: SmartProcessingListener?,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val reportSessionStartNs: Long? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val enableReactiveScheduler: Boolean = false,
+    private val onReactiveSignal: (() -> Unit)? = null,
 ) {
+
+    @VisibleForTesting
+    internal val reactiveState: ReactiveSchedulerState? = if (enableReactiveScheduler) {
+        val sortedScreenEvents = screenEvents.sortedBy { it.priority }
+        ReactiveSchedulerState(
+            CompiledScenarioGraph(
+                triggerEvents = triggerEvents,
+                screenEvents = sortedScreenEvents,
+                counters = counters,
+            )
+        )
+    } else null
 
     /** Handle the processing state of the scenario. */
     @VisibleForTesting internal val processingState: ProcessingState = ProcessingState(
@@ -75,6 +94,11 @@ internal class ScenarioProcessor(
         triggerEvents = triggerEvents,
         counters = counters,
         progressListener = progressListener,
+        elapsedTimeMs = elapsedRealtimeMs,
+        onCounterChangedCallback = reactiveState?.let { state -> { name -> state.onCounterChanged(name) } },
+        onBroadcastReceivedCallback = onReactiveSignal,
+        onEventEnabledCallback = reactiveState?.let { state -> { event -> state.onEventEnabled(event) } },
+        onEventDisabledCallback = reactiveState?.let { state -> { event -> state.onEventDisabled(event) } },
     )
     /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
     private var activeScreenBitmap: Bitmap? = null
@@ -88,6 +112,8 @@ internal class ScenarioProcessor(
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
+        elapsedRealtimeMs = elapsedRealtimeMs,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
     )
     private var pendingScreenFrame: Bitmap? = null
 
@@ -106,11 +132,13 @@ internal class ScenarioProcessor(
         onScreenshotRateLimitExceeded = onScreenshotRateLimitExceeded,
         canDispatchGesture = canDispatchGesture,
         canDispatchFixedGesture = canDispatchFixedGesture,
+        elapsedRealtimeMs = elapsedRealtimeMs,
     )
 
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
+        reactiveState?.resetFromInitialState()
         processingState.onProcessingStarted(context)
     }
 
@@ -124,6 +152,7 @@ internal class ScenarioProcessor(
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
         processingState.clearScreenConditionResults()
+        reactiveState?.onGeometryChanged()
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
@@ -136,21 +165,205 @@ internal class ScenarioProcessor(
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
      */
     suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+        processWithOutcome(screenFrame, frameGeneration)
+    }
+
+    /**
+     * Evaluate one pass and return a [ProcessOutcome] indicating whether immediate repetition is
+     * required or when the scheduler may safely wake up next.
+     */
+    suspend fun processWithOutcome(screenFrame: Bitmap, frameGeneration: Long?): ProcessOutcome {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
-            return
+            return ProcessOutcome.INDEFINITE_IDLE
         }
+
+        val reactive = reactiveState
+        if (reactive == null) {
+            progressListener?.onFrameProcessingStarted()
+            try {
+                processingState.snapshotPendingBroadcasts()
+                if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+                if (canDispatchGesture?.invoke() == false) return ProcessOutcome.IMMEDIATE
+                if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+                actionExecutor.onScenarioLoopFinished()
+            } finally {
+                progressListener?.onFrameProcessingCompleted()
+            }
+            return ProcessOutcome.IMMEDIATE
+        }
+
+        var evaluatedTriggers = 0
+        var skippedTriggers = 0
+        var evaluatedScreenEvents = 0
+        var skippedScreenEvents = 0
+        var gestureBlocked = false
 
         progressListener?.onFrameProcessingStarted()
         try {
             processingState.snapshotPendingBroadcasts()
-            if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
-            if (canDispatchGesture?.invoke() == false) return
-            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+            reactive.onBroadcastSnapshot(processingState.getSnapshotBroadcastActions())
+            reactive.markExpiredTimersDirty(processingState.timersState, elapsedRealtimeMs())
+
+            if (!processingState.areAllTriggerEventsDisabled()) {
+                val (eval, skip) = processTriggerEventsReactive(reactive)
+                evaluatedTriggers = eval
+                skippedTriggers = skip
+            } else {
+                skippedTriggers = reactive.graph.triggerCount
+            }
+
+            if (canDispatchGesture?.invoke() == false) {
+                gestureBlocked = true
+                return ProcessOutcome.IMMEDIATE.copy(
+                    evaluatedTriggers = evaluatedTriggers,
+                    skippedTriggers = skippedTriggers,
+                )
+            }
+
+            if (!processingState.areAllScreenEventsDisabled()) {
+                val (eval, skip) = processScreenEventsReactive(reactive, screenFrame, frameGeneration)
+                evaluatedScreenEvents = eval
+                skippedScreenEvents = skip
+            } else {
+                skippedScreenEvents = reactive.graph.screenCount
+            }
+
             actionExecutor.onScenarioLoopFinished()
         } finally {
             progressListener?.onFrameProcessingCompleted()
         }
+
+        if (gestureBlocked) return ProcessOutcome.IMMEDIATE
+        return reactive.computeNextWakeup(
+            frameGeneration = frameGeneration,
+            nowMs = elapsedRealtimeMs(),
+            nowNs = elapsedRealtimeNanos(),
+            timersState = processingState.timersState,
+            cooldownsState = processingState.cooldownState,
+            limitersState = processingState.conditionLimitersState,
+            nextUnblockTimeMs = actionExecutor.nextUnblockTimeMs(),
+        ).copy(
+            evaluatedTriggers = evaluatedTriggers,
+            evaluatedScreenEvents = evaluatedScreenEvents,
+            skippedTriggers = skippedTriggers,
+            skippedScreenEvents = skippedScreenEvents,
+        )
+    }
+
+    private suspend fun processTriggerEventsReactive(reactive: ReactiveSchedulerState): Pair<Int, Int> {
+        var evaluated = 0
+        var skipped = 0
+        val graph = reactive.graph
+        for (slot in 0 until graph.triggerCount) {
+            currentCoroutineContext().ensureActive()
+            if (!reactive.shouldEvaluateTrigger(slot)) {
+                skipped++
+                continue
+            }
+            val triggerEvent = graph.triggerEvents[slot]
+            if (triggerEvent.conditions.isEmpty()) {
+                reactive.recordTriggerEvaluated(slot, fulfilled = false)
+                skipped++
+                continue
+            }
+
+            evaluated++
+            progressListener?.onEventProcessingStarted(triggerEvent)
+            val results = conditionsVerifier.verifyConditions(
+                operator = triggerEvent.conditionOperator,
+                conditions = triggerEvent.conditions,
+            )
+            val fulfilled = results.fulfilled == true
+            val detectedAtNs = if (fulfilled) getReportSessionTimestampNs() else null
+            val conditionResults = progressListener?.let { results.getAllTriggerConditionsResults() }.orEmpty()
+            progressListener?.onEventProcessingCompleted(triggerEvent, fulfilled, conditionResults)
+            if (fulfilled) {
+                val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
+                if (executed) {
+                    processingState.invalidateConditionResults(graph.triggerConditionIds[slot])
+                }
+            }
+            reactive.recordTriggerEvaluated(slot, fulfilled = fulfilled)
+        }
+        return evaluated to skipped
+    }
+
+    private suspend fun processScreenEventsReactive(
+        reactive: ReactiveSchedulerState,
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+    ): Pair<Int, Int> {
+        var evaluated = 0
+        var skipped = 0
+        val graph = reactive.graph
+
+        reactive.beginScreenPass()
+        reactive.onFrameGeneration(frameGeneration)
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        pendingScreenFrame = screenFrame
+        activeScreenBitmap = null
+
+        try {
+            if (frameGeneration == null) ensureScreenBitmapBound()
+            for (slot in 0 until graph.screenCount) {
+                if (canDispatchGesture?.invoke() == false) {
+                    reactive.recordScreenAborted()
+                    break
+                }
+
+                val screenEvent = graph.screenEvents[slot]
+                if (!getBit(reactive.enabledScreenBits, slot) || screenEvent.conditions.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                if (processingState.isCooldownRunning(screenEvent)) {
+                    skipped++
+                    continue
+                }
+                if (reactive.canSkipCachedScreenEvent(slot, frameGeneration)) {
+                    skipped++
+                    continue
+                }
+
+                evaluated++
+                progressListener?.onEventProcessingStarted(screenEvent)
+                val results = conditionsVerifier.verifyConditions(
+                    operator = screenEvent.conditionOperator,
+                    conditions = screenEvent.conditions,
+                )
+                val fulfilled = results.fulfilled == true
+                val hadIneligible = conditionsVerifier.lastVerificationHadIneligibleCondition
+                val detectedAtNs = if (fulfilled) getReportSessionTimestampNs() else null
+                val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
+                progressListener?.onEventProcessingCompleted(screenEvent, fulfilled, conditionResults)
+                if (fulfilled) {
+                    val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
+                    reactive.recordScreenFired(slot, executed = executed, cooldownMs = screenEvent.cooldownMs)
+                    if (!executed) break
+                    processingState.startCooldownIfNeeded(screenEvent)
+                    val conditionIds = graph.screenConditionIds[slot]
+                    processingState.invalidateConditionResults(conditionIds)
+                    conditionsVerifier.invalidateScreenResults(conditionIds)
+                    reactive.markScreenConditionIdsInvalidated(conditionIds)
+                    if (!screenEvent.keepDetecting) break
+                } else {
+                    reactive.recordScreenEvaluatedUnfulfilled(
+                        slot = slot,
+                        cachedGenerationActive = frameGeneration != null,
+                        hadIneligibleCondition = hadIneligible,
+                    )
+                }
+
+                currentCoroutineContext().ensureActive()
+            }
+        } finally {
+            val boundFrame = activeScreenBitmap
+            activeScreenBitmap = null
+            pendingScreenFrame = null
+            if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
+        }
+        return evaluated to skipped
     }
 
     private suspend fun processTriggerEvents() {
