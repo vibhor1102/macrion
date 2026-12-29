@@ -67,6 +67,7 @@ internal class ScenarioProcessor(
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    awaitFixedGestureReady: (suspend () -> Boolean)? = null,
 ) {
 
     /** Handle the processing state of the scenario. */
@@ -106,6 +107,7 @@ internal class ScenarioProcessor(
         onScreenshotRateLimitExceeded = onScreenshotRateLimitExceeded,
         canDispatchGesture = canDispatchGesture,
         canDispatchFixedGesture = canDispatchFixedGesture,
+        awaitFixedGestureReady = awaitFixedGestureReady,
     )
 
     fun onScenarioStart(context: Context) {

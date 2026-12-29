@@ -101,4 +101,75 @@ class ServiceNotificationControllerTests {
             controller.destroyNotification()
         }
     }
+
+    @Test
+    fun identicalUpdatesAreDeduplicatedWhileChangedUpdatesDeliver() {
+        val platformNotifications = mockk<NotificationManager>(relaxed = true) {
+            every { areNotificationsEnabled() } returns true
+        }
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val context = object : ContextWrapper(appContext) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.NOTIFICATION_SERVICE) platformNotifications else super.getSystemService(name)
+        }
+        val components = mockk<AppComponentsProvider> {
+            every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
+        }
+        val settings = mockk<SettingsRepository> {
+            every { isLegacyNotificationUiEnabled() } returns true
+        }
+        val controller = ServiceNotificationController(context, settings, components, mockk(relaxed = true))
+        controller.createNotification(context, "Alpha", isRunning = false, isMenuVisible = true)
+        try {
+            // Identical to initial startForeground state: 0 notify IPCs.
+            controller.updateNotification(context, isRunning = false, isMenuVisible = true)
+            controller.updateScenarioName(context, "Alpha")
+            verify(exactly = 0) { platformNotifications.notify(isNull(), any(), any()) }
+
+            // Changed running state: 1 notify IPC; repeats skipped.
+            controller.updateNotification(context, isRunning = true, isMenuVisible = true)
+            controller.updateNotification(context, isRunning = true, isMenuVisible = true)
+            controller.updateNotification(context, isRunning = true, isMenuVisible = true)
+            verify(exactly = 1) { platformNotifications.notify(isNull(), any(), any()) }
+
+            // Changed menu visibility: 1 more notify IPC.
+            controller.updateNotification(context, isRunning = true, isMenuVisible = false)
+            verify(exactly = 2) { platformNotifications.notify(isNull(), any(), any()) }
+        } finally {
+            controller.destroyNotification()
+        }
+    }
+
+    @Test
+    fun suppressedUpdateDuringPermissionLossIsDeliveredOnNextIdenticalUpdate() {
+        var notificationsEnabled = false
+        val platformNotifications = mockk<NotificationManager>(relaxed = true) {
+            every { areNotificationsEnabled() } answers { notificationsEnabled }
+        }
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val context = object : ContextWrapper(appContext) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.NOTIFICATION_SERVICE) platformNotifications else super.getSystemService(name)
+        }
+        val components = mockk<AppComponentsProvider> {
+            every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
+        }
+        val settings = mockk<SettingsRepository> {
+            every { isLegacyNotificationUiEnabled() } returns true
+        }
+        val controller = ServiceNotificationController(context, settings, components, mockk(relaxed = true))
+        controller.createNotification(context, "Alpha", isRunning = false, isMenuVisible = true)
+        try {
+            // Suppressed while permission is denied; notificationState updates but lastDeliveredState stays stale.
+            controller.updateNotification(context, isRunning = true, isMenuVisible = true)
+            verify(exactly = 0) { platformNotifications.notify(isNull(), any(), any()) }
+
+            // Permission restored; an update with the same state MUST now be delivered.
+            notificationsEnabled = true
+            controller.updateNotification(context, isRunning = true, isMenuVisible = true)
+            verify(exactly = 1) { platformNotifications.notify(isNull(), any(), any()) }
+        } finally {
+            controller.destroyNotification()
+        }
+    }
 }

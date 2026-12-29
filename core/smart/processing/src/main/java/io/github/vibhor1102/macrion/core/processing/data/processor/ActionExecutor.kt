@@ -72,6 +72,7 @@ internal class ActionExecutor(
     private val onScreenshotRateLimitExceeded: (() -> Unit)? = null,
     private val canDispatchGesture: (() -> Boolean)? = null,
     private val canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val awaitFixedGestureReady: (suspend () -> Boolean)? = null,
 ) {
 
     init { androidExecutor.resetState() }
@@ -93,8 +94,12 @@ internal class ActionExecutor(
                 fixedPositionGuard != null -> androidExecutor.dispatchGesture(gesture) {
                     // Check at submission, after waiting for any toolbar interaction.
                     fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
-                        while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
-                        true
+                        if (awaitFixedGestureReady != null) {
+                            awaitFixedGestureReady()
+                        } else {
+                            while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
+                            true
+                        }
                     } == true
                 }
                 canDispatchGesture != null -> androidExecutor.dispatchGesture(gesture) { canDispatchGesture() }

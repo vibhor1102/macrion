@@ -42,17 +42,31 @@ class NativeCrashRecoveryTest {
     }
 
     @Test
-    fun firstCheckpointIsEstablishedBeforeStartupContinues() = runTest {
+    fun firstCheckpointIsEstablishedOffMainThreadWhileHomeWaits() = runTest {
         var captures = 0
-        val recovery = NativeCrashRecovery(StandardTestDispatcher(testScheduler), hasCheckpoint = { false }) {
+        var checkpointChecks = 0
+        val recovery = NativeCrashRecovery(
+            StandardTestDispatcher(testScheduler),
+            hasCheckpoint = { checkpointChecks++; false },
+        ) {
             captures++
         }
 
         recovery.start()
-        assertEquals(1, captures)
+        assertEquals(0, checkpointChecks)
+        assertEquals(0, captures)
 
-        recovery.awaitCompletion()
+        var homeCanCheckReports = false
+        val home = launch(start = CoroutineStart.UNDISPATCHED) {
+            recovery.awaitCompletion()
+            homeCanCheckReports = true
+        }
+        assertFalse(homeCanCheckReports)
+
         runCurrent()
+        home.join()
+        assertTrue(homeCanCheckReports)
+        assertEquals(1, checkpointChecks)
         assertEquals(1, captures)
     }
 }

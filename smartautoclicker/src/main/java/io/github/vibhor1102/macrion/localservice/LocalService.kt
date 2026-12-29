@@ -57,6 +57,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -159,13 +160,18 @@ class LocalService(
             smartProcessingRepository.detectionState,
             overlayManager.isStackHidden,
         ) { dumbIsRunning, smartState, isStackHidden ->
-            notificationController.updateNotification(
-                context,
-                isRunning = dumbIsRunning || smartState == DetectionState.DETECTING,
-                isMenuVisible = !isStackHidden,
-            )
-            onScenarioStateChanged()
-        }.launchIn(serviceScope)
+            (dumbIsRunning || smartState == DetectionState.DETECTING) to !isStackHidden
+        }
+            .distinctUntilChanged()
+            .onEach { (isRunning, isMenuVisible) ->
+                notificationController.updateNotification(
+                    context,
+                    isRunning = isRunning,
+                    isMenuVisible = isMenuVisible,
+                )
+                onScenarioStateChanged()
+            }
+            .launchIn(serviceScope)
 
         overlayManager.backStackTopFlow
             .onEach { onScenarioStateChanged() }
@@ -174,7 +180,6 @@ class LocalService(
 
     override fun launchDumbScenario(scenarioId: Long): Boolean =
         startScenarioSession(scenarioId, isSmart = false, notification = { null }) { sessionId ->
-            delay(500)
             if (!simpleScenarioExists(scenarioId)) {
                 stopFailedStartup(sessionId)
                 return@startScenarioSession

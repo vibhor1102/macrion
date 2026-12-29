@@ -23,6 +23,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +65,7 @@ class LocalServiceStopDuringStartupTest {
         var attemptOnStop = false
         var rejectStart = true
         var savedName: String? = "Simple"
+        var pendingLookup: CompletableDeferred<String?>? = null
         val remembered = mutableListOf<Long>()
         var launchedDuringStop: Boolean? = null
         lateinit var service: LocalService
@@ -74,7 +76,7 @@ class LocalServiceStopDuringStartupTest {
             settingsRepository = mockk(),
             smartRepository = mockk(),
             simpleRepository = mockk {
-                coEvery { getScenarioName(scenarioId) } answers { savedName }
+                coEvery { getScenarioName(scenarioId) } coAnswers { pendingLookup?.await() ?: savedName }
             },
             smartProcessingRepository = smart,
             dumbEngine = dumb,
@@ -99,12 +101,14 @@ class LocalServiceStopDuringStartupTest {
             assertEquals(null, service.getDumbScenarioId())
 
             rejectStart = false
+            pendingLookup = CompletableDeferred()
             assertTrue(service.launchDumbScenario(scenarioId))
             runCurrent()
             attemptOnStop = true
 
             service.stopScenario()
             runCurrent()
+            pendingLookup = null
 
             assertEquals(false, launchedDuringStop)
             verify(exactly = 0) { dumb.init(any()) }
@@ -124,8 +128,8 @@ class LocalServiceStopDuringStartupTest {
 
             service.stopScenario()
             runCurrent()
-            assertTrue(service.launchDumbScenario(scenarioId))
             savedName = null
+            assertTrue(service.launchDumbScenario(scenarioId))
             advanceTimeBy(501)
 
             assertFalse(service.isStarted)
@@ -214,6 +218,7 @@ class LocalServiceStopDuringStartupTest {
         every { overlays.isEmpty() } returns true
         every { overlays.isStackHidden } returns MutableStateFlow(false)
         every { overlays.backStackTopFlow } returns flowOf(null)
+        every { overlays.navigateToRoot(any(), any()) } returns true
         val smart = mockk<SmartProcessingRepository>(relaxed = true)
         every { smart.isFullyStopped() } returns true
         every { smart.scenarioId } returns MutableStateFlow<Identifier?>(null)

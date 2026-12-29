@@ -33,10 +33,10 @@ internal class NativeCrashRecovery(
     fun start() {
         if (started) return
         started = true
-        if (hasCheckpoint()) {
-            scope.launch { captureAndComplete() }
-        } else {
-            // Establish the first checkpoint before the app can have an uncaptured native exit.
+        // Avoid main-thread disk stats, ActivityManager IPC, and AtomicFile writes during Application.onCreate().
+        // Home's crash-report check still gates on awaitCompletion().
+        scope.launch {
+            hasCheckpoint()
             captureAndComplete()
         }
     }

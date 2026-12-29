@@ -54,6 +54,7 @@ class ServiceNotificationController(
         NightModeReceiver(::updateNotification)
 
     private var notificationState: ServiceNotificationState? = null
+    private var lastDeliveredState: ServiceNotificationState? = null
     private var notificationBuilder: ServiceNotificationBuilder? = null
 
 
@@ -77,6 +78,8 @@ class ServiceNotificationController(
         val actionScope = newNotificationActionScope()
         notificationActionScope = actionScope
         notificationState = state
+        // The returned Notification is delivered immediately via startForeground().
+        lastDeliveredState = state
         val builder = context.newServiceNotificationBuilder(
             channelId = SERVICE_CHANNEL_ID,
             initialState = state,
@@ -122,13 +125,18 @@ class ServiceNotificationController(
         notificationState = state
         val builder = notificationBuilder ?: return
         if (!context.hasNotificationPostingPermission()) return
+        // Compare against the last state actually accepted by notify(), not notificationState, so a suppressed
+        // or failed update is still delivered once posting permission returns.
+        if (state == lastDeliveredState) return
 
         Log.i(TAG, "Updating notification: $state")
 
         builder.updateState(context, state)
         try {
             notificationManager.notify(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, builder.build())
+            lastDeliveredState = state
         } catch (error: SecurityException) {
+            lastDeliveredState = null
             Log.w(TAG, "Notification permission changed before the foreground update", error)
         }
     }
@@ -136,6 +144,7 @@ class ServiceNotificationController(
     fun destroyNotification() {
         notificationActionScope = null
         notificationState = null
+        lastDeliveredState = null
         notificationBuilder = null
         try {
             nightModeReceiver.unregister()

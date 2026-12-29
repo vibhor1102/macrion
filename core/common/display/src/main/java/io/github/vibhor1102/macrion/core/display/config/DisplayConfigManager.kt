@@ -38,6 +38,8 @@ import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.extensions.size
 
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 import java.io.PrintWriter
 import java.util.concurrent.CopyOnWriteArraySet
@@ -83,15 +85,23 @@ class DisplayConfigManager @Inject constructor(
     }
 
     private var lastRawDisplayConfig = getCurrentDisplayConfig()
+    @Volatile private var monitoring = false
+    @Volatile private var cachedRotation = lastRawDisplayConfig.rotation
+    private val _displayConfigFlow = MutableStateFlow(lastRawDisplayConfig)
+    val displayConfigFlow: StateFlow<DisplayConfig> = _displayConfigFlow
 
     @Volatile var displayConfig: DisplayConfig = lastRawDisplayConfig
         private set
 
     /** Rotation can change before its new display configuration reaches our listeners. */
-    fun isDisplayRotationCurrent(): Boolean = display.rotation == displayConfig.rotation
+    fun isDisplayRotationCurrent(): Boolean {
+        val observed = if (monitoring) cachedRotation else display.rotation
+        return observed == displayConfig.rotation
+    }
 
     /** Start the monitoring of the screen metrics. */
     fun startMonitoring(context: Context) {
+        monitoring = true
         onAndroidConfigurationChanged(context)
 
         configChangedReceiver.register(context)
@@ -100,6 +110,7 @@ class DisplayConfigManager @Inject constructor(
 
     /** Stop the monitoring of the screen metrics. All listeners will be unregistered. */
     fun stopMonitoring() {
+        monitoring = false
         try {
             configChangedReceiver.unregister()
         } finally {
@@ -129,6 +140,7 @@ class DisplayConfigManager @Inject constructor(
         Log.i(TAG, "onAndroidConfigurationChanged")
 
         val rawConfig = getCurrentDisplayConfig()
+        cachedRotation = rawConfig.rotation
         // Some devices send more than one event before their window metrics reflect a rotation.
         val previousRawConfig = lastRawDisplayConfig
         if (rawConfig == previousRawConfig) return
@@ -145,6 +157,7 @@ class DisplayConfigManager @Inject constructor(
         val geometryChanged = current.rotation != updated.rotation ||
             current.sizePx != updated.sizePx
         displayConfig = updated
+        _displayConfigFlow.value = updated
 
         if (geometryChanged) {
             geometryListeners.forEach { listener ->
