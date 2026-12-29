@@ -155,11 +155,16 @@ int main() {
     box(10, 24, 90, 12, 0.9f); // line 2 (2px vertical gap -> MUST stay separate!)
     box(10, 50, 40, 12, 0.9f); // line 3 word A
     box(80, 50, 40, 12, 0.9f); // line 3 word B (30px gap > 20 -> stays separate!)
+    // Explicit narrow gap=20 keeps 30px word gap split, merges 16px, keeps vertical 2px separate.
     auto lines = ocrFastExtractLineBoxes(sm.data(), W, W, H, 0.3f, 0.5f, 20, 6);
     assert(lines.size() == 4);
     assert(lines[0].x == 10 && lines[0].width == 106); // merged word A+B
     assert(lines[1].y == 24 && lines[1].width == 90);  // separate vertical row
-    std::cout << "  PASS: 4 lines extracted (horizontal 16px merged, 30px split, vertical 2px kept separate)\n";
+    // Default baseline-matched gap=39 merges 30px word gap (matching cv::dilate 40x3!).
+    auto lines39 = ocrFastExtractLineBoxes(sm.data(), W, W, H, 0.3f, 0.5f);
+    assert(lines39.size() == 3);
+    assert(lines39[2].x == 10 && lines39[2].width == 110);
+    std::cout << "  PASS: gap=20 -> 4 lines; baseline-matched default gap=39 -> 3 lines (matches dilate 40x3!)\n";
 
     std::cout << "\nALL EXACTNESS & DYNAMIC-SVTR CHECKS PASSED.\n";
     return 0;
