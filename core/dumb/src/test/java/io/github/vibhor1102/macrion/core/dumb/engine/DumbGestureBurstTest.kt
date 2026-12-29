@@ -6,6 +6,7 @@ import android.graphics.Point
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
@@ -39,14 +40,26 @@ class DumbGestureBurstTest {
     private class TracingExecutor(private val currentTimeMs: () -> Long) : AndroidActionExecutor {
         private val originMs = currentTimeMs()
         val strokes = mutableListOf<RecordedStroke>()
+        val retryPolicies = mutableListOf<GestureRetryPolicy>()
         var dispatchCount = 0
 
         override fun init(service: android.accessibilityservice.AccessibilityService, onGestureFailure: (android.accessibilityservice.AccessibilityService) -> Unit) = Unit
         override fun resetState() = Unit
         override fun clear() = Unit
         override suspend fun dispatchGesture(gestureDescription: GestureDescription) {
+            dispatchGestureWithPolicy(gestureDescription, GestureRetryPolicy.DEFAULT)
+        }
+        override suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean =
+            dispatchGestureWithPolicy(gestureDescription, GestureRetryPolicy.DEFAULT, canDispatch)
+        override suspend fun dispatchGestureWithPolicy(
+            gestureDescription: GestureDescription,
+            retryPolicy: GestureRetryPolicy,
+            canDispatch: suspend () -> Boolean,
+        ): Boolean {
+            if (!canDispatch()) return false
             val start = currentTimeMs() - originMs
             dispatchCount++
+            retryPolicies.add(retryPolicy)
             var maxEnd = 0L
             for (i in 0 until gestureDescription.strokeCount) {
                 val s = gestureDescription.getStroke(i)
@@ -55,10 +68,6 @@ class DumbGestureBurstTest {
                 if (end > maxEnd) maxEnd = end
             }
             if (maxEnd > 0L) delay(maxEnd)
-        }
-        override suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean {
-            if (!canDispatch()) return false
-            dispatchGesture(gestureDescription)
             return true
         }
         override fun performGlobalAction(globalAction: Int): Boolean = true
@@ -122,6 +131,7 @@ class DumbGestureBurstTest {
         // 25 clicks + 2 swipes = 27 baseline dispatches -> 3 bursts (10, 10, 7)
         assertEquals(27, baseTracer.dispatchCount)
         assertEquals(3, burstTracer.dispatchCount)
+        assertEquals(List(3) { GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT }, burstTracer.retryPolicies)
     }
 
     @Test fun randomizedDumbActionsFallBackToBaselineDispatch() = runTest {

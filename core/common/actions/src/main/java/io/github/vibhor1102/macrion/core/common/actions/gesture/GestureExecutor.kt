@@ -79,6 +79,7 @@ internal class GestureExecutor @Inject constructor(
     suspend fun dispatchGesture(
         service: AccessibilityService,
         gesture: GestureDescription,
+        retryPolicy: GestureRetryPolicy = GestureRetryPolicy.DEFAULT,
         canDispatch: suspend () -> Boolean = { true },
     ): GestureDispatchResult = withContext(Dispatchers.Main.immediate) {
         val generation = connectionGeneration
@@ -92,7 +93,7 @@ internal class GestureExecutor @Inject constructor(
                 }
             }
             val first = dispatchOnce(service, gesture, canDispatch, generation)
-            if (!first.canRetry) return@withLock first
+            if (!first.shouldRetry(retryPolicy)) return@withLock first
 
             Log.i(TAG, "Gesture $first; waiting for recovery before one retry")
             delay(GESTURE_RECOVERY_DELAY_MS)
@@ -173,8 +174,14 @@ internal class GestureExecutor @Inject constructor(
     }
 }
 
-internal enum class GestureDispatchResult(val canRetry: Boolean = false) {
-    COMPLETED, SKIPPED, REJECTED(true), CANCELLED(true), TIMED_OUT, ERROR,
+internal enum class GestureDispatchResult {
+    COMPLETED, SKIPPED, REJECTED, CANCELLED, TIMED_OUT, ERROR;
+
+    fun shouldRetry(policy: GestureRetryPolicy): Boolean = when (this) {
+        REJECTED -> policy.retryOnRejected
+        CANCELLED -> policy.retryOnCancelled
+        else -> false
+    }
 }
 
 private fun GestureDescription.durationMs(): Long {

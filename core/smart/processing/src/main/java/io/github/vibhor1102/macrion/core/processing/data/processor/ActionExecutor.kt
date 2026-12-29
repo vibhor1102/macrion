@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.BurstStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureBurstCompiler
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
 import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
 import io.github.vibhor1102.macrion.core.common.actions.gesture.toGesturePath
@@ -92,18 +93,32 @@ internal class ActionExecutor(
         else null
 
 
-    private suspend fun dispatchGesture(gesture: GestureDescription, requiresCurrentFrame: Boolean): Boolean =
+    private suspend fun dispatchGesture(
+        gesture: GestureDescription,
+        requiresCurrentFrame: Boolean,
+        retryPolicy: GestureRetryPolicy = GestureRetryPolicy.DEFAULT,
+    ): Boolean =
         withContext(Dispatchers.Main) {
             val fixedPositionGuard = canDispatchFixedGesture.takeUnless { requiresCurrentFrame }
-            when {
-                fixedPositionGuard != null -> androidExecutor.dispatchGesture(gesture) {
-                    // Check at submission, after waiting for any toolbar interaction.
-                    fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
-                        while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
-                        true
-                    } == true
+            val readinessGuard: (suspend () -> Boolean)? = when {
+                fixedPositionGuard != null -> {
+                    {
+                        // Check at submission, after waiting for any toolbar interaction.
+                        fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
+                            while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
+                            true
+                        } == true
+                    }
                 }
-                canDispatchGesture != null -> androidExecutor.dispatchGesture(gesture) { canDispatchGesture() }
+                canDispatchGesture != null -> {
+                    { canDispatchGesture() }
+                }
+                else -> null
+            }
+            when {
+                retryPolicy != GestureRetryPolicy.DEFAULT ->
+                    androidExecutor.dispatchGestureWithPolicy(gesture, retryPolicy, readinessGuard ?: { true })
+                readinessGuard != null -> androidExecutor.dispatchGesture(gesture, readinessGuard)
                 else -> {
                     androidExecutor.dispatchGesture(gesture)
                     true
@@ -160,8 +175,18 @@ internal class ActionExecutor(
         suspend fun flushBurst(): Boolean {
             val burst = compiler.flush() ?: return true
             if (burst.leadingDelayMs > 0L) delay(burst.leadingDelayMs)
+            // Multi-stroke bursts must never auto-retry after acceptance: onCancelled() does not report
+            // which earlier strokes landed, so retry could double-tap.
+            val retryPolicy = if (burst.strokeCount > 1) {
+                GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT
+            } else {
+                GestureRetryPolicy.DEFAULT
+            }
             // Only fixed-position deterministic gestures enter bursts, so frame-invalidation guard is false.
-            if (!dispatchGesture(burst.description, requiresCurrentFrame = false)) return false
+            // If skipped (returns false) or aborted/cancelled (throws CancellationException), emit 0 completions.
+            if (!dispatchGesture(burst.description, requiresCurrentFrame = false, retryPolicy = retryPolicy)) {
+                return false
+            }
             if (burst.tailDelayMs > 0L) delay(burst.tailDelayMs)
             repeat(burst.actionCount) { onActionCompleted() }
             return true

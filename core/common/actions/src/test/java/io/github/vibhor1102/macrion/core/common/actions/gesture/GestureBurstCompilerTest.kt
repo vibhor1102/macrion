@@ -73,7 +73,10 @@ class GestureBurstCompilerTest {
     }
 
     @Test fun splitsAtMaxDurationCapWithoutDroppingTrailingWait() {
-        val compiler = GestureBurstCompiler()
+        val compiler = GestureBurstCompiler(
+            maxInBurstPauseMs = 1_000L,
+            maxBurstHorizonMs = MAX_TOUCH_DURATION_MS,
+        )
         assertTrue(compiler.tryAddStrokeGroup(listOf(BurstStroke(tap(1f, 1f), durationMs = 40_000L)), waitAfterMs = 50L))
         assertTrue(compiler.tryAddPause(100L))
         // 40_150 + 20_000 = 60_150 > 59_999 -> must reject and keep prior burst intact.
@@ -119,17 +122,41 @@ class GestureBurstCompilerTest {
         assertEquals(165L, burst.tailDelayMs)
     }
 
+    @Test fun enforcesResponsiveDefaultBurstHorizonAndFallsBackForLongActions() {
+        val compiler = GestureBurstCompiler()
+        assertEquals(GestureBurstCompiler.DEFAULT_MAX_BURST_HORIZON_MS, compiler.maxBurstHorizonMs)
+
+        // Single action longer than 400 ms horizon must be rejected so caller falls back to baseline.
+        assertFalse(compiler.tryAddStrokeGroup(listOf(BurstStroke(swipe(0f, 0f, 100f, 100f), durationMs = 600L))))
+        assertTrue(compiler.isEmpty)
+
+        // Slower taps (50 ms press + 50 ms gap = 100 ms/tap): 4 taps end at 350 ms <= 400 ms;
+        // 5th tap would end at 450 ms > 400 ms so it must flush into a new burst.
+        val bursts = mutableListOf<CompiledGestureBurst>()
+        for (i in 0 until 10) {
+            val stroke = listOf(BurstStroke(tap(i.toFloat(), 20f), durationMs = 50L))
+            if (!compiler.tryAddStrokeGroup(stroke, waitAfterMs = 50L)) {
+                bursts.add(compiler.flush()!!)
+                assertTrue(compiler.tryAddStrokeGroup(stroke, waitAfterMs = 50L))
+            }
+        }
+        bursts.add(compiler.flush()!!)
+
+        assertEquals(listOf(4, 4, 2), bursts.map { it.strokeCount })
+        assertTrue(bursts.all { it.totalGestureDurationMs <= compiler.maxBurstHorizonMs })
+    }
+
     @Test fun rejectsLongInterActionPauseAndLongTrailingGapForInterruptibility() {
-        val compiler = GestureBurstCompiler(maxInBurstPauseMs = 500L)
+        val compiler = GestureBurstCompiler(maxInBurstPauseMs = 200L, maxBurstHorizonMs = 400L)
         assertTrue(compiler.tryAddStrokeGroup(listOf(BurstStroke(tap(1f, 1f), durationMs = 20L))))
-        assertFalse(compiler.tryAddPause(501L))
+        assertFalse(compiler.tryAddPause(201L))
         assertEquals(1, compiler.pendingStrokeCount)
         compiler.flush()
 
-        assertTrue(compiler.tryAddStrokeGroup(listOf(BurstStroke(tap(1f, 1f), durationMs = 20L)), waitAfterMs = 600L))
+        assertTrue(compiler.tryAddStrokeGroup(listOf(BurstStroke(tap(1f, 1f), durationMs = 20L)), waitAfterMs = 250L))
         assertFalse(compiler.tryAddStrokeGroup(listOf(BurstStroke(tap(2f, 2f), durationMs = 20L))))
         val first = compiler.flush()!!
-        assertEquals(600L, first.tailDelayMs)
+        assertEquals(250L, first.tailDelayMs)
     }
 
     @Test fun rejectsLeadingPauseAndInvalidGroupsWithoutMutatingState() {

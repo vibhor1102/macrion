@@ -47,8 +47,10 @@ data class CompiledGestureBurst(
  * - Strictly preserves sequential ordering between consecutive stroke groups
  *   (`nextGroup.startTime >= previousGroup.maxStrokeEndTime`).
  * - Preserves multistroke concurrency only within explicitly grouped strokes (e.g. SplitAction).
- * - Never exceeds [maxStrokes] (capped at [MAX_TOUCH_STROKES] = 10) or [maxDurationMs]
- *   (capped at [MAX_TOUCH_DURATION_MS] = 59,999 ms).
+ * - Never exceeds [maxStrokes] (capped at [MAX_TOUCH_STROKES] = 10), [maxDurationMs]
+ *   (capped at [MAX_TOUCH_DURATION_MS] = 59,999 ms), or the responsive real-time burst horizon
+ *   [maxBurstHorizonMs] (default [DEFAULT_MAX_BURST_HORIZON_MS] = 400 ms). Longer single actions
+ *   fall back to the exact baseline dispatch path instead of entering a burst.
  * - Keeps inter-action pauses longer than [maxInBurstPauseMs] outside the gesture timeline so
  *   long idle waits remain immediately interruptible by user touches or Stop commands.
  * - Keeps leading waits on the first stroke group in [CompiledGestureBurst.leadingDelayMs] to
@@ -57,10 +59,16 @@ data class CompiledGestureBurst(
 class GestureBurstCompiler(
     maxStrokes: Int = MAX_TOUCH_STROKES,
     maxDurationMs: Long = MAX_TOUCH_DURATION_MS,
-    val maxInBurstPauseMs: Long = DEFAULT_MAX_IN_BURST_PAUSE_MS,
+    maxInBurstPauseMs: Long = DEFAULT_MAX_IN_BURST_PAUSE_MS,
+    maxBurstHorizonMs: Long = DEFAULT_MAX_BURST_HORIZON_MS,
 ) {
     val maxStrokes: Int = maxStrokes.coerceIn(1, MAX_TOUCH_STROKES)
     val maxDurationMs: Long = maxDurationMs.coerceIn(1L, MAX_TOUCH_DURATION_MS)
+    val maxBurstHorizonMs: Long = maxBurstHorizonMs.coerceIn(1L, this.maxDurationMs)
+    val maxInBurstPauseMs: Long = maxInBurstPauseMs.coerceIn(0L, this.maxBurstHorizonMs)
+
+    /** Effective gesture end-time cap enforcing both platform limits and the responsive horizon. */
+    private val effectiveMaxDurationMs: Long = minOf(this.maxDurationMs, this.maxBurstHorizonMs)
 
     private var builder: CombinedGestureBuilder? = null
     private var leadingDelayMs: Long = 0L
@@ -86,7 +94,7 @@ class GestureBurstCompiler(
             return true
         }
         if (pauseDurationMs > maxInBurstPauseMs) return false
-        if (pauseDurationMs > maxDurationMs - cursorMs) return false
+        if (pauseDurationMs > effectiveMaxDurationMs - cursorMs) return false
         cursorMs += pauseDurationMs
         actionCount++
         return true
@@ -114,18 +122,18 @@ class GestureBurstCompiler(
         } else {
             val existingGapMs = (cursorMs - maxStrokeEndMs).coerceAtLeast(0L)
             if (existingGapMs > maxInBurstPauseMs || waitBeforeMs > maxInBurstPauseMs - existingGapMs) return false
-            if (waitBeforeMs > maxDurationMs - cursorMs) return false
+            if (waitBeforeMs > effectiveMaxDurationMs - cursorMs) return false
             cursorMs + waitBeforeMs
         }
 
         var groupMaxStrokeEndMs = maxStrokeEndMs
         var groupMaxTailEndMs = groupStartMs
         for (stroke in strokes) {
-            if (stroke.durationMs !in 1L..maxDurationMs) return false
+            if (stroke.durationMs !in 1L..effectiveMaxDurationMs) return false
             if (stroke.startOffsetMs < 0L || stroke.waitAfterMs < 0L) return false
-            if (stroke.startOffsetMs > maxDurationMs - groupStartMs) return false
+            if (stroke.startOffsetMs > effectiveMaxDurationMs - groupStartMs) return false
             val absStartMs = groupStartMs + stroke.startOffsetMs
-            if (stroke.durationMs > maxDurationMs - absStartMs) return false
+            if (stroke.durationMs > effectiveMaxDurationMs - absStartMs) return false
             val absEndMs = absStartMs + stroke.durationMs
             if (absEndMs > groupMaxStrokeEndMs) groupMaxStrokeEndMs = absEndMs
             val strokeTailEnd = if (stroke.waitAfterMs > Long.MAX_VALUE - absEndMs) {
@@ -194,9 +202,15 @@ class GestureBurstCompiler(
 
     companion object {
         /**
+         * Maximum real-time horizon packed into a single burst gesture (target: 250–500 ms).
+         * Keeps physical pause/cancel/toolbar interruption responsive; longer actions fall back to baseline.
+         */
+        const val DEFAULT_MAX_BURST_HORIZON_MS: Long = 400L
+
+        /**
          * Maximum inter-action pause fused inside a single [GestureDescription].
          * Longer pauses stay outside Android's in-flight gesture for immediate touch/Stop responsiveness.
          */
-        const val DEFAULT_MAX_IN_BURST_PAUSE_MS: Long = 1_000L
+        const val DEFAULT_MAX_IN_BURST_PAUSE_MS: Long = 250L
     }
 }

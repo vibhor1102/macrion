@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.BurstStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureBurstCompiler
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSingleStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
 import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
@@ -83,7 +84,11 @@ class DumbActionExecutor @Inject constructor(
             val burst = compiler.flush() ?: return
             if (burst.leadingDelayMs > 0L) delay(burst.leadingDelayMs)
             withContext(Dispatchers.Main) {
-                androidExecutor.dispatchGesture(burst.description)
+                if (burst.strokeCount > 1) {
+                    androidExecutor.dispatchGestureWithPolicy(burst.description, GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT)
+                } else {
+                    androidExecutor.dispatchGesture(burst.description)
+                }
             }
             if (burst.tailDelayMs > 0L) delay(burst.tailDelayMs)
         }

@@ -7,8 +7,10 @@ import android.graphics.Rect
 import android.os.Build
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
+import kotlinx.coroutines.CancellationException
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
@@ -64,25 +66,37 @@ class GestureBurstActionExecutorTest {
     ) : AndroidActionExecutor {
         private val originMs = currentTimeMs()
         val strokes = mutableListOf<RecordedStroke>()
+        val retryPolicies = mutableListOf<GestureRetryPolicy>()
         var dispatchCount = 0
         var callbackCount = 0
+        var cancelOnDispatchIndex: Int? = null
 
         override fun init(service: android.accessibilityservice.AccessibilityService, onGestureFailure: (android.accessibilityservice.AccessibilityService) -> Unit) = Unit
         override fun resetState() = Unit
         override fun clear() = Unit
         override suspend fun dispatchGesture(gestureDescription: GestureDescription) {
-            dispatchGesture(gestureDescription) { true }
+            dispatchGestureWithPolicy(gestureDescription, GestureRetryPolicy.DEFAULT) { true }
         }
-        override suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean {
+        override suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean =
+            dispatchGestureWithPolicy(gestureDescription, GestureRetryPolicy.DEFAULT, canDispatch)
+        override suspend fun dispatchGestureWithPolicy(
+            gestureDescription: GestureDescription,
+            retryPolicy: GestureRetryPolicy,
+            canDispatch: suspend () -> Boolean,
+        ): Boolean {
             if (!canDispatch()) return false
             val dispatchStartMs = currentTimeMs() - originMs
-            dispatchCount++
+            val currentIdx = dispatchCount++
+            retryPolicies.add(retryPolicy)
             var maxEnd = 0L
             for (i in 0 until gestureDescription.strokeCount) {
                 val s = gestureDescription.getStroke(i)
                 val end = s.startTime + s.duration
                 strokes.add(RecordedStroke(dispatchStartMs + s.startTime, dispatchStartMs + end))
                 if (end > maxEnd) maxEnd = end
+            }
+            if (cancelOnDispatchIndex == currentIdx) {
+                throw CancellationException("Gesture did not complete: CANCELLED")
             }
             if (advanceGestureDuration && maxEnd > 0L) delay(maxEnd)
             if (simulatedDispatchOverheadMs > 0L) delay(simulatedDispatchOverheadMs)
@@ -238,6 +252,49 @@ class GestureBurstActionExecutorTest {
         // Burst: [C1+P2+S3+Split4+C5]=1, [C7]=1, [Dyn8]=1, [C9]=1, [C11+P12]=1 -> 5 dispatches.
         assertEquals(8, baseTracer.dispatchCount)
         assertEquals(5, burstTracer.dispatchCount)
+        // First burst is multi-stroke -> must use NO_RETRY_AFTER_ACCEPT; single-stroke dispatches use DEFAULT.
+        assertEquals(GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT, burstTracer.retryPolicies[0])
+        assertTrue(burstTracer.retryPolicies.drop(1).all { it == GestureRetryPolicy.DEFAULT })
+    }
+
+    @Test fun cancelledBurstReportsZeroCompletionsAndDoesNotAdvanceToLaterActions() = runTest {
+        val actions = (1..6).map { click(it.toLong(), 100, 100, duration = 20L, after = 10L) } +
+            listOf(changeCounter(7, "afterCancel", 1.0))
+        val ev = event(actions)
+        val tracer = TracingAndroidExecutor({ testScheduler.currentTime }).apply {
+            cancelOnDispatchIndex = 0
+        }
+        val state = ProcessingState(listOf(ev), emptyList(), listOf(Counter("afterCancel", 0.0, scenarioId)), null)
+        var completed = 0
+        val executor = ActionExecutor(tracer, state, randomize = false, burstCompilationEnabled = true)
+
+        var cancelled = false
+        try {
+            executor.executeActions(ev, onActionCompleted = { completed++ })
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertEquals(0, completed)
+        assertEquals(1, tracer.dispatchCount)
+        assertEquals(listOf(GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT), tracer.retryPolicies)
+        assertEquals(0.0, state.getCounterValue("afterCancel"))
+    }
+
+    @Test fun longActionExceedingHorizonFallsBackToBaselineWithoutMergingNeighbors() = runTest {
+        val actions = listOf(
+            click(1, 10, 10, duration = 20L, after = 10L),
+            swipe(2, duration = 600L), // Exceeds 400 ms burst horizon -> baseline fallback
+            click(3, 20, 20, duration = 20L),
+        )
+        val ev = event(actions)
+        val tracer = TracingAndroidExecutor({ testScheduler.currentTime })
+        val state = ProcessingState(listOf(ev), emptyList(), emptyList(), null)
+        val executor = ActionExecutor(tracer, state, randomize = false, burstCompilationEnabled = true)
+
+        assertTrue(executor.executeActions(ev))
+        assertEquals(3, tracer.dispatchCount)
+        assertTrue(tracer.retryPolicies.all { it == GestureRetryPolicy.DEFAULT })
     }
 
     @Test fun randomModeFallsBackToBaselineOneToOneDispatch() = runTest {
