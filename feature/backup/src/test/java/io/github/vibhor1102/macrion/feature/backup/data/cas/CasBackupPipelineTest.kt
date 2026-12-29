@@ -504,4 +504,43 @@ class CasBackupPipelineTest {
         runWorkload("shared_heavy", scenarioCount = 16, conditionsPerScenario = 15, uniquePngCount = 20)
         runWorkload("mostly_distinct", scenarioCount = 6, conditionsPerScenario = 6, uniquePngCount = 30)
     }
+
+    @Test
+    fun exportPolicyDefaultsToV1AndAvoidsSmallDistinctRegression() {
+        val distinctLegacy = BackupExportPlan(
+            emptyList(),
+            listOf(makeScenario(1L, listOf("Condition_1.png", "Condition_2.png", "Condition_3.png"))),
+            BackupArchiveFormat.MACRION_NATIVE,
+        )
+        val sharedHeavy = BackupExportPlan(
+            emptyList(),
+            listOf(
+                makeScenario(1L, listOf("Condition_1.png", "Condition_2.png", "Condition_1.png", "Condition_2.png")),
+                makeScenario(2L, listOf("Condition_1.png", "Condition_2.png", "Condition_1.png", "Condition_2.png")),
+            ),
+            BackupArchiveFormat.MACRION_NATIVE,
+        )
+        val allCanonicalCas = BackupExportPlan(
+            emptyList(),
+            listOf(makeScenario(1L, listOf(casLocalFileName("a".repeat(64)), casLocalFileName("b".repeat(64))))),
+            BackupArchiveFormat.MACRION_NATIVE,
+        )
+        val klickrPlan = BackupExportPlan(
+            emptyList(),
+            sharedHeavy.smartScenarios,
+            BackupArchiveFormat.KLICKR_COMPATIBLE,
+        )
+
+        // Default is always legacy v1.
+        assertFalse(shouldUseCasV2Export(sharedHeavy))
+        assertFalse(shouldUseCasV2Export(distinctLegacy))
+        // Klick'r exports never use CAS v2 even when forced.
+        assertFalse(shouldUseCasV2Export(klickrPlan, CasExportPolicy.FORCE_CAS_V2))
+        // Explicit opt-in forces CAS v2 for native exports.
+        assertTrue(shouldUseCasV2Export(distinctLegacy, CasExportPolicy.FORCE_CAS_V2))
+        // AUTO_WHEN_SHARED avoids small distinct legacy regressions while enabling CAS v2 on shared/canonical libraries.
+        assertFalse(shouldUseCasV2Export(distinctLegacy, CasExportPolicy.AUTO_WHEN_SHARED))
+        assertTrue(shouldUseCasV2Export(sharedHeavy, CasExportPolicy.AUTO_WHEN_SHARED))
+        assertTrue(shouldUseCasV2Export(allCanonicalCas, CasExportPolicy.AUTO_WHEN_SHARED))
+    }
 }

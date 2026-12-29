@@ -1,6 +1,9 @@
 package io.github.vibhor1102.macrion.feature.backup.data.cas
 
 import io.github.vibhor1102.macrion.core.bitmaps.CONDITION_FILE_PREFIX
+import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
@@ -9,6 +12,55 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.CoroutineContext
+
+/** Opt-in policy controlling whether native exports use CAS container v2 or legacy v1. */
+internal enum class CasExportPolicy {
+    /** Default: always emit legacy container v1 for maximum compatibility and zero SHA-256 overhead. */
+    LEGACY_V1_DEFAULT,
+    /** Use CAS v2 only when sharing is high enough to outweigh non-CAS hashing, or assets are already CAS. */
+    AUTO_WHEN_SHARED,
+    /** Explicitly force CAS container v2 for native exports (never used for Klick'r-compatible exports). */
+    FORCE_CAS_V2,
+}
+
+/**
+ * Decides whether to export [plan] as CAS container v2.
+ *
+ * Benchmark note: on small, mostly-distinct libraries stored as legacy non-CAS files, SHA-256
+ * pre-hashing + copying is slower than v1 CRC32 (23.8ms -> 58.0ms on 30 unique 256x256 PNGs).
+ * [CasExportPolicy.AUTO_WHEN_SHARED] avoids that regression by preferring v1 unless assets are
+ * already content-addressed locally or repeated path references exceed the configured thresholds.
+ */
+internal fun shouldUseCasV2Export(
+    plan: BackupExportPlan,
+    policy: CasExportPolicy = CasExportPolicy.LEGACY_V1_DEFAULT,
+    minDuplicateRefs: Int = 4,
+    minShareRatio: Double = 0.25,
+): Boolean {
+    if (plan.format != BackupArchiveFormat.MACRION_NATIVE) return false
+    return when (policy) {
+        CasExportPolicy.LEGACY_V1_DEFAULT -> false
+        CasExportPolicy.FORCE_CAS_V2 -> true
+        CasExportPolicy.AUTO_WHEN_SHARED -> {
+            var totalRefs = 0
+            val uniquePaths = mutableSetOf<String>()
+            var allCanonicalCas = true
+            for (scenario in plan.smartScenarios) {
+                for (path in scenario.exportedConditionImagePaths()) {
+                    totalRefs++
+                    uniquePaths.add(path)
+                    if (allCanonicalCas && extractCasDigestFromLocalName(path) == null) {
+                        allCanonicalCas = false
+                    }
+                }
+            }
+            if (totalRefs == 0) return false
+            if (allCanonicalCas) return true
+            val duplicateRefs = totalRefs - uniquePaths.size
+            duplicateRefs >= minDuplicateRefs && (duplicateRefs.toDouble() / totalRefs) >= minShareRatio
+        }
+    }
+}
 
 internal const val CAS_CONTAINER_VERSION = 2
 internal const val CAS_ARCHIVE_ASSETS_DIR = "assets/"
