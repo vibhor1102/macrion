@@ -78,6 +78,12 @@ class FrameTileGrid(
             tileVersion = tileVersion,
         )
 
+    /** Returns a copy of the per-row max tile version array for JNI transfer. */
+    fun copyRowMaxVersion(): LongArray = rowMaxVersion.clone()
+
+    /** Returns a copy of the per-tile version array for JNI transfer. */
+    fun copyTileVersion(): LongArray = tileVersion.clone()
+
     companion object {
         const val TILE_SIZE = 64
         const val MAX_GRID_W = 64

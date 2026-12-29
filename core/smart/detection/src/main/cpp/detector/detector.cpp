@@ -38,6 +38,7 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
             lastScreenWidth = roi.width;
             lastScreenHeight = roi.height;
             lastMatchAnchors.clear();
+            haloCaches.clear();
         }
     }
 }
@@ -51,14 +52,67 @@ bool Detector::isExperimentalPyramidEnabled() const {
     return templateMatcher->isExperimentalPyramidEnabled();
 }
 
+void Detector::setExperimentalHaloCacheEnabled(bool enabled) {
+    experimentalHaloCacheEnabled = enabled;
+    if (!enabled) haloCaches.clear();
+}
+
+bool Detector::isExperimentalHaloCacheEnabled() const {
+    return experimentalHaloCacheEnabled;
+}
+
+void Detector::setScreenTileGrid(
+        uint64_t frameGen,
+        uint64_t epoch,
+        int width,
+        int height,
+        int gridW,
+        int gridH,
+        uint64_t frameMaxVersion,
+        std::vector<uint64_t> rowMaxVersion,
+        std::vector<uint64_t> tileVersion
+) {
+    const size_t expectedTiles = static_cast<size_t>(gridW) * static_cast<size_t>(gridH);
+    if (width <= 0 || height <= 0 || gridW <= 0 || gridW > macrion::display::exp::TileVersionGrid::kMaxGridW ||
+            gridH <= 0 || rowMaxVersion.size() != static_cast<size_t>(gridH) ||
+            tileVersion.size() != expectedTiles) {
+        clearScreenTileGrid();
+        return;
+    }
+    if (!hasActiveTileGrid || epoch != activeTileGridEpoch ||
+            width != activeTileGrid.width || height != activeTileGrid.height ||
+            frameGen < activeTileGridGen) {
+        haloCaches.clear();
+    }
+    activeTileGrid.width = width;
+    activeTileGrid.height = height;
+    activeTileGrid.gridW = gridW;
+    activeTileGrid.gridH = gridH;
+    activeTileGrid.frameMaxVersion = frameMaxVersion;
+    activeTileGrid.rowMaxVersion = std::move(rowMaxVersion);
+    activeTileGrid.tileVersion = std::move(tileVersion);
+    activeTileGridGen = frameGen;
+    activeTileGridEpoch = epoch;
+    hasActiveTileGrid = true;
+}
+
+void Detector::clearScreenTileGrid() {
+    hasActiveTileGrid = false;
+    activeTileGridGen = 0;
+    activeTileGridEpoch = 0;
+    haloCaches.clear();
+}
+
 void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
     preparedTemplates.setMaxBytes(maxBytes);
     lastMatchAnchors.clear();
+    haloCaches.clear();
 }
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
     lastMatchAnchors.clear();
+    haloCaches.clear();
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -88,6 +142,39 @@ TemplateMatchingResult* Detector::detectPreparedImage(
         return templateMatcher->getMatchingResults();
     }
 
+    if (experimentalHaloCacheEnabled && hasActiveTileGrid &&
+            activeTileGrid.width == screenImage->getRoi().width &&
+            activeTileGrid.height == screenImage->getRoi().height) {
+        const auto hsvScalar = conditionImage->hasPreparedMetadata()
+                ? conditionImage->getPreparedHsvMean()
+                : conditionImage->getHsvMean();
+        const std::array<double, 3> targetHsv = {hsvScalar.val[0], hsvScalar.val[1], hsvScalar.val[2]};
+        const bool isFlat = conditionImage->hasPreparedMetadata() && conditionImage->isPreparedFlat();
+        const exp::HaloMatchResult halo = haloCaches[cacheKey].match(
+                screenImage->getColorMat(),
+                screenImage->getGrayMat(),
+                conditionImage->getColorMat(),
+                conditionImage->getGrayMat(),
+                targetHsv,
+                roi,
+                threshold,
+                isFlat,
+                activeTileGrid,
+                activeTileGridGen,
+                /*allowColorPrePass=*/true);
+        auto* out = templateMatcher->getMatchingResults();
+        if (halo.found) {
+            out->updateResults(
+                    cv::Rect(halo.x, halo.y, conditionImage->getGrayMat().cols, conditionImage->getGrayMat().rows),
+                    halo.score);
+            out->markResultAsDetected();
+            lastMatchAnchors[cacheKey] = {halo.x, halo.y, true};
+        } else {
+            lastMatchAnchors[cacheKey].valid = false;
+        }
+        return out;
+    }
+
     templateMatcher->matchTemplate(
             *screenImage,
             *conditionImage,
@@ -108,6 +195,7 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
 ) {
     templateMatcher->reset();
     lastMatchAnchors.erase(cacheKey);
+    haloCaches.erase(cacheKey);
     if (!conditionMat || conditionMat->empty() || targetConditionWidth <= 0 || targetConditionHeight <= 0) {
         return templateMatcher->getMatchingResults();
     }
@@ -126,6 +214,39 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
 
     if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
         return templateMatcher->getMatchingResults();
+    }
+
+    if (experimentalHaloCacheEnabled && hasActiveTileGrid &&
+            activeTileGrid.width == screenImage->getRoi().width &&
+            activeTileGrid.height == screenImage->getRoi().height) {
+        const auto hsvScalar = conditionImage->hasPreparedMetadata()
+                ? conditionImage->getPreparedHsvMean()
+                : conditionImage->getHsvMean();
+        const std::array<double, 3> targetHsv = {hsvScalar.val[0], hsvScalar.val[1], hsvScalar.val[2]};
+        const bool isFlat = conditionImage->hasPreparedMetadata() && conditionImage->isPreparedFlat();
+        const exp::HaloMatchResult halo = haloCaches[cacheKey].match(
+                screenImage->getColorMat(),
+                screenImage->getGrayMat(),
+                conditionImage->getColorMat(),
+                conditionImage->getGrayMat(),
+                targetHsv,
+                roi,
+                threshold,
+                isFlat,
+                activeTileGrid,
+                activeTileGridGen,
+                /*allowColorPrePass=*/true);
+        auto* out = templateMatcher->getMatchingResults();
+        if (halo.found) {
+            out->updateResults(
+                    cv::Rect(halo.x, halo.y, conditionImage->getGrayMat().cols, conditionImage->getGrayMat().rows),
+                    halo.score);
+            out->markResultAsDetected();
+            lastMatchAnchors[cacheKey] = {halo.x, halo.y, true};
+        } else {
+            lastMatchAnchors[cacheKey].valid = false;
+        }
+        return out;
     }
 
     templateMatcher->matchTemplate(

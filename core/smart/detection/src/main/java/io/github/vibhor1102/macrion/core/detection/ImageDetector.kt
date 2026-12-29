@@ -50,6 +50,25 @@ interface ImageDetector : AutoCloseable {
     fun setScreenBitmap(screenBitmap: Bitmap, metadata: String)
 
     /**
+     * Optional dirty-tile metadata matching the next or active [setScreenBitmap] frame.
+     * Implementations that do not support spatial halo caching ignore this call.
+     */
+    fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {}
+
+    /** Clears any active dirty-tile metadata so subsequent detections fall back to full matching. */
+    fun clearScreenTileGrid() {}
+
+    /**
      * Detect if the bitmap is at a specific position in the current screen bitmap.
      * [setScreenBitmap] must have been called first with the content of the screen.
      *

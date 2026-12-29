@@ -144,6 +144,59 @@ extern "C" {
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenTileGridNative(
+            JNIEnv *env,
+            jobject self,
+            jlong frameGen,
+            jlong epoch,
+            jint width,
+            jint height,
+            jint gridW,
+            jint gridH,
+            jlong frameMaxVersion,
+            jlongArray rowMaxVersion,
+            jlongArray tileVersion
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || rowMaxVersion == nullptr || tileVersion == nullptr) return;
+        const jsize rowLen = env->GetArrayLength(rowMaxVersion);
+        const jsize tileLen = env->GetArrayLength(tileVersion);
+        if (rowLen <= 0 || tileLen <= 0 || gridW <= 0 || gridH <= 0 ||
+                rowLen != gridH || tileLen != gridW * gridH) {
+            detector->clearScreenTileGrid();
+            return;
+        }
+        static_assert(sizeof(jlong) == sizeof(uint64_t), "jlong must be 64-bit");
+        std::vector<uint64_t> rows(static_cast<size_t>(rowLen));
+        std::vector<uint64_t> tiles(static_cast<size_t>(tileLen));
+        env->GetLongArrayRegion(rowMaxVersion, 0, rowLen, reinterpret_cast<jlong*>(rows.data()));
+        env->GetLongArrayRegion(tileVersion, 0, tileLen, reinterpret_cast<jlong*>(tiles.data()));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            detector->clearScreenTileGrid();
+            return;
+        }
+        detector->setScreenTileGrid(
+                static_cast<uint64_t>(frameGen),
+                static_cast<uint64_t>(epoch),
+                static_cast<int>(width),
+                static_cast<int>(height),
+                static_cast<int>(gridW),
+                static_cast<int>(gridH),
+                static_cast<uint64_t>(frameMaxVersion),
+                std::move(rows),
+                std::move(tiles));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearScreenTileGridNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearScreenTileGrid();
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setTemplateCacheMaxBytesNative(
             JNIEnv *env,
             jobject self,

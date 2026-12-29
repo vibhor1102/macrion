@@ -19,13 +19,17 @@
 #define MACRION_DETECTOR_HPP
 
 #include <opencv2/imgproc/imgproc.hpp>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
+#include "../../../../../../common/display/src/main/cpp/tile_version_grid.hpp"
 #include "matching/color/color_matcher.hpp"
 #include "matching/color/color_matching_result.hpp"
 #include "matching/template/pyramid_template_search.hpp"
+#include "matching/template/spatial_halo_cache.hpp"
 #include "matching/template/template_matcher.hpp"
 #include "matching/template/template_matching_result.hpp"
 #include "matching/text/text_matcher.hpp"
@@ -43,6 +47,12 @@ namespace smartautoclicker {
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
         std::unordered_map<std::string, exp::LastMatchAnchor> lastMatchAnchors;
+        std::unordered_map<std::string, exp::SpatialHaloCache> haloCaches;
+        macrion::display::exp::TileVersionGrid activeTileGrid;
+        uint64_t activeTileGridGen = 0;
+        uint64_t activeTileGridEpoch = 0;
+        bool hasActiveTileGrid = false;
+        bool experimentalHaloCacheEnabled = true;
         int lastScreenWidth = 0;
         int lastScreenHeight = 0;
 
@@ -59,6 +69,21 @@ namespace smartautoclicker {
 
         void setExperimentalPyramidEnabled(bool enabled);
         [[nodiscard]] bool isExperimentalPyramidEnabled() const;
+
+        void setExperimentalHaloCacheEnabled(bool enabled);
+        [[nodiscard]] bool isExperimentalHaloCacheEnabled() const;
+
+        void setScreenTileGrid(
+                uint64_t frameGen,
+                uint64_t epoch,
+                int width,
+                int height,
+                int gridW,
+                int gridH,
+                uint64_t frameMaxVersion,
+                std::vector<uint64_t> rowMaxVersion,
+                std::vector<uint64_t> tileVersion);
+        void clearScreenTileGrid();
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();

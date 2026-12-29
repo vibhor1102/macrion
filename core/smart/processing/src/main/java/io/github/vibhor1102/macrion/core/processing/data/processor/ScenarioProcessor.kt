@@ -91,10 +91,27 @@ internal class ScenarioProcessor(
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
     )
     private var pendingScreenFrame: Bitmap? = null
+    private var pendingTileGrid: FrameTileGrid? = null
 
     private fun ensureScreenBitmapBound() {
         val frame = pendingScreenFrame ?: return
         if (activeScreenBitmap === frame) return
+        val grid = pendingTileGrid
+        if (grid != null) {
+            imageDetector.setScreenTileGrid(
+                frameGen = grid.frameGeneration,
+                epoch = grid.epoch,
+                width = grid.width,
+                height = grid.height,
+                gridW = grid.gridW,
+                gridH = grid.gridH,
+                frameMaxVersion = grid.frameMaxVersion,
+                rowMaxVersion = grid.copyRowMaxVersion(),
+                tileVersion = grid.copyTileVersion(),
+            )
+        } else {
+            imageDetector.clearScreenTileGrid()
+        }
         imageDetector.setScreenBitmap(frame, processingTag)
         activeScreenBitmap = frame
     }
@@ -192,6 +209,7 @@ internal class ScenarioProcessor(
     ) {
         conditionsVerifier.setFrameGeneration(frameGeneration, tileGrid)
         pendingScreenFrame = screenFrame
+        pendingTileGrid = tileGrid
         activeScreenBitmap = null
 
         try {
@@ -234,6 +252,7 @@ internal class ScenarioProcessor(
             val boundFrame = activeScreenBitmap
             activeScreenBitmap = null
             pendingScreenFrame = null
+            pendingTileGrid = null
             // Release the frame only if native detection actually bound it.
             if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
         }
