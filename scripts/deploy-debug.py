@@ -31,6 +31,60 @@ EMULATOR_UNIT = "macrion-test-emulator.service"
 EMULATOR_PORT = 5554
 
 
+FAILURE_DIGEST_RE = re.compile(
+    r"(^> Task .+ FAILED$|^e: |^Execution failed for task |No tests found|"
+    r"^FAILURE:|^Caused by:|^\* What went wrong:|^\* Where:|FAILED$|"
+    r"AssertionError|Exception:|Error:)",
+    re.MULTILINE,
+)
+
+
+def format_failure_digest(text, path, max_lines=100, tail_lines=30):
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text
+    selected = set()
+    for index, line in enumerate(lines):
+        if FAILURE_DIGEST_RE.search(line):
+            selected.add(index)
+    for index in range(max(0, len(lines) - tail_lines), len(lines)):
+        selected.add(index)
+    ordered = sorted(selected)
+    if len(ordered) > max_lines:
+        keep_head = max_lines - tail_lines
+        ordered = ordered[:keep_head] + ordered[-tail_lines:]
+    out = []
+    previous = -1
+    omitted = 0
+    for index in ordered:
+        if previous >= 0 and index > previous + 1:
+            skipped = index - previous - 1
+            omitted += skipped
+            out.append(f"... ({skipped} lines omitted) ...")
+        out.append(lines[index])
+        previous = index
+    if omitted == 0 and len(ordered) < len(lines):
+        omitted = len(lines) - len(ordered)
+    if omitted > 0:
+        out.append(f"... (digest trimmed {omitted} lines; full output: {path}; pass --verbose for full stream) ...")
+    return "\n".join(out) + "\n"
+
+
+def running_gradle_daemon_pids():
+    daemon_class = "org.gradle.launcher.daemon.bootstrap.GradleDaemon"
+    result = capture(["pgrep", "-af", daemon_class], timeout=5)
+    if result.returncode != 0:
+        return []
+    pids = []
+    for line in result.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit():
+            continue
+        if Path(parts[1]).name == "java" and daemon_class in parts[2]:
+            pids.append(int(parts[0]))
+    return pids
+
+
 class Failure(Exception):
     def __init__(self, message, code=1):
         super().__init__(message)
@@ -253,7 +307,7 @@ class Runner:
         code = 124 if timed_out else process.returncode
         if code and report:
             if not self.verbose:
-                sys.stderr.write(path.read_text(errors="replace"))
+                sys.stderr.write(format_failure_digest(path.read_text(errors="replace"), path))
             raise Failure(f"{label} failed; full output: {path}", code)
         return code, path
 
@@ -630,16 +684,17 @@ def gradle_command(args, build_abi, is_test_only, runner):
                f"-PmacrionDebugMode={effective_mode}"]
     if args.source_info:
         command.append("-PmacrionIncludeComposeSourceInfo=true")
-    # Do not silently create an extra daemon if an unmanaged build is busy.
-    _, status = runner.run("daemon-status", [*command, "--status"], timeout=30)
-    daemon_status = status.read_text()
-    if re.search(r"^\s*\d+\s+BUSY\b", daemon_status, re.MULTILINE):
-        raise Failure("A Gradle daemon for this wrapper is busy; wait for that build to finish")
-    idle_daemons = re.findall(r"^\s*(\d+)\s+IDLE\b", daemon_status, re.MULTILINE)
-    java_executable = java.resolve() / "bin/java"
-    if any(gradle_daemon_uses_replaced_java(pid, java_executable) for pid in idle_daemons):
-        raise Failure("An idle Gradle daemon is using a Java executable that was replaced. "
-                      "Run ./gradlew --stop when Gradle builds are idle, then rerun this helper.")
+    # Fast-path when no Gradle daemon process is running to avoid spawning `./gradlew --status`.
+    if running_gradle_daemon_pids():
+        _, status = runner.run("daemon-status", [*command, "--status"], timeout=30)
+        daemon_status = status.read_text()
+        if re.search(r"^\s*\d+\s+BUSY\b", daemon_status, re.MULTILINE):
+            raise Failure("A Gradle daemon for this wrapper is busy; wait for that build to finish")
+        idle_daemons = re.findall(r"^\s*(\d+)\s+IDLE\b", daemon_status, re.MULTILINE)
+        java_executable = java.resolve() / "bin/java"
+        if any(gradle_daemon_uses_replaced_java(pid, java_executable) for pid in idle_daemons):
+            raise Failure("An idle Gradle daemon is using a Java executable that was replaced. "
+                          "Run ./gradlew --stop when Gradle builds are idle, then rerun this helper.")
 
     if is_android_test:
         module_path, variant_suffix = parse_android_test_task(args.android_test[0][0])

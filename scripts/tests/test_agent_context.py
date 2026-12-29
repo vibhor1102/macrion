@@ -36,6 +36,20 @@ class AgentContextTest(unittest.TestCase):
             parsed = agent_context.parse_gradle_log(log)
             self.assertIsNone(parsed["result"])
             self.assertIn("Calculating task graph as", parsed["configuration_cache"])
+            self.assertIsNone(parsed["error_preview"])
+
+    def test_parse_gradle_log_extracts_error_preview_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "build.log"
+            log.write_text(
+                "> Task :core:foo:compileKotlin FAILED\n"
+                "e: file:///repo/Foo.kt:12:5 Unresolved reference 'bar'.\n"
+                "BUILD FAILED in 4s\n",
+                encoding="utf-8",
+            )
+            parsed = agent_context.parse_gradle_log(log)
+            self.assertEqual(parsed["result"], "BUILD FAILED in 4s")
+            self.assertEqual(parsed["error_preview"], "> Task :core:foo:compileKotlin FAILED")
 
     def test_daemon_snapshot_ignores_non_java_decoy_processes(self):
         fake_out = (

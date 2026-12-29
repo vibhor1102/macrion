@@ -21,6 +21,10 @@ CC_RE = re.compile(
     r"|Calculating task graph as [^\n]+)"
 )
 RUN_DIR_RE = re.compile(r"^\d{8}-\d{6}-")
+ERROR_PREVIEW_RE = re.compile(
+    r"^(e: .+|Execution failed for task .+|No tests found.+|> Task .+ FAILED)$",
+    re.MULTILINE,
+)
 
 
 def run_cmd(command, cwd=None, timeout=5):
@@ -60,10 +64,17 @@ def parse_gradle_log(path):
     text = path.read_text(encoding="utf-8", errors="replace")
     result_match = GRADLE_RESULT_RE.findall(text)
     cc_matches = CC_RE.findall(text)
+    result = result_match[-1] if result_match else None
+    error_preview = None
+    if result and result.startswith("BUILD FAILED"):
+        err_match = ERROR_PREVIEW_RE.search(text)
+        if err_match:
+            error_preview = err_match.group(1).strip()
     return {
         "log": path.name,
-        "result": result_match[-1] if result_match else None,
+        "result": result,
         "configuration_cache": cc_matches[-1] if cc_matches else None,
+        "error_preview": error_preview,
     }
 
 
@@ -156,6 +167,8 @@ def format_text(data):
             cc = f" | {item['configuration_cache']}" if item["configuration_cache"] else ""
             res = item["result"] or "no BUILD summary"
             lines.append(f"  {item['log']}: {res}{cc}")
+            if item.get("error_preview"):
+                lines.append(f"    error: {item['error_preview']}")
     else:
         lines.append("Latest deploy: none")
 
