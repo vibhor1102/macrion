@@ -17,6 +17,7 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include "condition_image.hpp"
+#include "../matching/template/flat_sqdiff_search.hpp"
 
 using namespace smartautoclicker;
 
@@ -39,12 +40,16 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedUniformRgba = false;
+    preparedConstantRgba = {};
+    preparedOhpc.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
         const cv::Mat& input,
         int targetWidth,
-        int targetHeight
+        int targetHeight,
+        bool prepareOhpc
 ) {
     PreparedConditionData out;
     if (input.empty() || targetWidth <= 0 || targetHeight <= 0) return out;
@@ -75,13 +80,21 @@ PreparedConditionData ConditionImage::prepareFromMat(
 
     // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
     if (out.flatTemplate) {
+        out.uniformRgba = isUniformRgba(
+                ownedColor.data, ownedColor.step, ownedColor.cols, ownedColor.rows, out.constantRgba);
         out.colorMat = std::move(ownedColor);
+    } else if (prepareOhpc) {
+        auto built = ohpc_exp::PreparedOhpcTemplate::build(out.grayMat);
+        if (built && built->usable) {
+            out.ohpcTemplate = std::move(built);
+        }
     }
 
     out.width = targetWidth;
     out.height = targetHeight;
     out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
             + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
+            + (out.ohpcTemplate ? out.ohpcTemplate->byteSize : 0)
             + sizeof(PreparedConditionData);
     return out;
 }
@@ -93,6 +106,9 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     hsvValid = false;
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
+    preparedUniformRgba = prepared.uniformRgba;
+    preparedConstantRgba = prepared.constantRgba;
+    preparedOhpc = prepared.ohpcTemplate;
     preparedHsvMean = prepared.hsvMean;
 }
 

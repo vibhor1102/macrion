@@ -39,6 +39,8 @@ namespace smartautoclicker {
                 int validRoiHeight);
 
         void processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        bool processBorrowedData(std::unique_ptr<cv::Mat> borrowedData, const char* metricsTag);
+        void clearData();
 
         [[nodiscard]] uint64_t getFrameId() const { return frameId; }
         [[nodiscard]] cv::Mat cropColor(const cv::Rect& roi) const;

@@ -64,10 +64,61 @@ internal class ScenarioProcessor(
     private val progressListener: SmartProcessingListener?,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val reportSessionStartNs: Long? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val demandDrivenMode: DemandDrivenMode = DemandDrivenMode.BASELINE,
+    private val onReactiveSignal: (() -> Unit)? = null,
 ) {
+
+    /** Compiled consumer-aware contracts (non-null when [demandDrivenMode] != BASELINE). */
+    internal val demandDrivenContracts: DemandDrivenContracts? =
+        if (demandDrivenMode != DemandDrivenMode.BASELINE) {
+            DemandDrivenContractCompiler.compile(
+                screenEvents = screenEvents,
+                triggerEvents = triggerEvents,
+                hasObservableListener = progressListener != null || debugReportTimingListener != null,
+            )
+        } else null
+
+    /** Single unified observation cache across duplicate & threshold-compatible queries within a frame. */
+    private val observationCache: VisualObservationCache? =
+        if (demandDrivenMode != DemandDrivenMode.BASELINE) VisualObservationCache() else null
+
+    /** Compiled reactive trigger/screen dependency graph & scheduler (non-null when demand-driven). */
+    private val compiledGraph: io.github.vibhor1102.macrion.core.processing.data.processor.reactive.CompiledScenarioGraph? =
+        if (demandDrivenMode != DemandDrivenMode.BASELINE) {
+            io.github.vibhor1102.macrion.core.processing.data.processor.reactive.CompiledScenarioGraph(
+                triggerEvents = triggerEvents,
+                screenEvents = screenEvents,
+                counters = counters,
+            )
+        } else null
+
+    /** Outcome of a single processing iteration for the deadline/signal wakeup loop. */
+    internal data class ProcessOutcome(
+        val nextWakeupNs: Long = Long.MAX_VALUE,
+        val mustRepeatImmediately: Boolean = false,
+    )
+
+    /** Result of a synchronous borrowed-frame screen evaluation pass (Image closed before actions run). */
+    internal sealed interface BorrowedFrameEvaluation {
+        data object NeedsFallback : BorrowedFrameEvaluation
+        data object AllEventsDisabled : BorrowedFrameEvaluation
+        data class NoMatch(
+            val staged: ConditionsVerifier.StagedBatchUpdates = ConditionsVerifier.StagedBatchUpdates(),
+            val needsReplayRetention: Boolean = false,
+            val mustRepeatImmediately: Boolean = false,
+        ) : BorrowedFrameEvaluation
+        data class Matched(
+            val event: ScreenEvent,
+            val results: ConditionsResults,
+            val detectedAtNs: Long?,
+            val staged: ConditionsVerifier.StagedBatchUpdates,
+            val needsSameImageContinuation: Boolean = false,
+        ) : BorrowedFrameEvaluation
+    }
 
     /** Handle the processing state of the scenario. */
     @VisibleForTesting internal val processingState: ProcessingState = ProcessingState(
@@ -75,6 +126,8 @@ internal class ScenarioProcessor(
         triggerEvents = triggerEvents,
         counters = counters,
         progressListener = progressListener,
+        elapsedTimeMs = elapsedRealtimeMs,
+        onBroadcastReceivedCallback = onReactiveSignal,
     )
     /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
     private var activeScreenBitmap: Bitmap? = null
@@ -88,6 +141,10 @@ internal class ScenarioProcessor(
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
+        observationCache = observationCache,
+        contracts = demandDrivenContracts,
+        elapsedRealtimeMs = elapsedRealtimeMs,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
     )
     private var pendingScreenFrame: Bitmap? = null
 
@@ -110,24 +167,162 @@ internal class ScenarioProcessor(
 
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.setOhpcSearchMode(demandDrivenMode.ohpcModeCode)
+        imageDetector.setSelectiveRoiTrackingEnabled(demandDrivenMode != DemandDrivenMode.BASELINE)
+        imageDetector.resetSelectiveRoiTracker()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.resetSelectiveRoiTracker()
         processingState.onProcessingStopped()
     }
 
     fun onCaptureGeometryChanged() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.resetSelectiveRoiTracker()
         processingState.clearScreenConditionResults()
+    }
+
+    /** True when the synchronous zero-copy borrowed-frame path can safely evaluate this iteration. */
+    fun canAttemptBorrowedEvaluation(): Boolean =
+        demandDrivenMode != DemandDrivenMode.BASELINE &&
+            progressListener == null &&
+            debugReportTimingListener == null &&
+            processingState.areAllTriggerEventsDisabled()
+
+    fun requiresSameImageFallback(evaluation: BorrowedFrameEvaluation): Boolean =
+        evaluation is BorrowedFrameEvaluation.NeedsFallback ||
+            (evaluation is BorrowedFrameEvaluation.Matched && evaluation.needsSameImageContinuation)
+
+    fun shouldRetainFrameForReplay(evaluation: BorrowedFrameEvaluation): Boolean =
+        evaluation is BorrowedFrameEvaluation.NoMatch && evaluation.needsReplayRetention
+
+    /** Synchronously evaluate screen events on an already-bound direct RGBA Image plane. */
+    fun evaluateBorrowedScreenEvents(frameGeneration: Long): BorrowedFrameEvaluation {
+        processingState.snapshotPendingBroadcasts()
+        if (processingState.areAllEventsDisabled()) {
+            return BorrowedFrameEvaluation.AllEventsDisabled
+        }
+        if (!processingState.areAllTriggerEventsDisabled()) {
+            return BorrowedFrameEvaluation.NeedsFallback
+        }
+        if (processingState.areAllScreenEventsDisabled()) {
+            return BorrowedFrameEvaluation.NoMatch()
+        }
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        val staged = ConditionsVerifier.StagedBatchUpdates()
+        var matchedKeepDetecting: BorrowedFrameEvaluation.Matched? = null
+        var sawDeferredEvent = false
+        for (screenEvent in processingState.getScreenEvents()) {
+            if (matchedKeepDetecting != null) {
+                if (screenEvent.conditions.isNotEmpty()) {
+                    return matchedKeepDetecting.copy(needsSameImageContinuation = true)
+                }
+                continue
+            }
+            if (canDispatchGesture?.invoke() == false) {
+                return BorrowedFrameEvaluation.NoMatch(staged, needsReplayRetention = true)
+            }
+            if (!processingState.isEventEnabled(screenEvent.id)) continue
+            if (screenEvent.conditions.isEmpty()) continue
+            if (processingState.isCooldownRunning(screenEvent)) {
+                sawDeferredEvent = true
+                continue
+            }
+
+            val results = conditionsVerifier.verifyScreenConditionsBatchedSync(
+                operator = screenEvent.conditionOperator,
+                conditions = screenEvent.conditions,
+                staged = staged,
+            ) ?: return BorrowedFrameEvaluation.NeedsFallback
+
+            if (results.fulfilled == true) {
+                val match = BorrowedFrameEvaluation.Matched(
+                    event = screenEvent,
+                    results = results,
+                    detectedAtNs = getReportSessionTimestampNs(),
+                    staged = staged,
+                )
+                if (!screenEvent.keepDetecting) return match
+                matchedKeepDetecting = match
+            }
+        }
+        return matchedKeepDetecting ?: BorrowedFrameEvaluation.NoMatch(
+            staged = staged,
+            needsReplayRetention = sawDeferredEvent || staged.hadRateLimitedCondition,
+        )
+    }
+
+    suspend fun completeBorrowedFrameMatch(match: BorrowedFrameEvaluation.Matched) {
+        conditionsVerifier.commitStagedUpdates(match.staged)
+        val conditionResults = progressListener?.let { match.results.getAllScreenConditionsResults() }.orEmpty()
+        val executed = executeEventActions(match.event, match.results, conditionResults, match.detectedAtNs)
+        if (executed) {
+            processingState.startCooldownIfNeeded(match.event)
+            val conditionIds = match.event.conditions.map { it.id }
+            processingState.invalidateConditionResults(conditionIds)
+            conditionsVerifier.invalidateScreenResults(conditionIds)
+        }
+        actionExecutor.onScenarioLoopFinished()
+    }
+
+    suspend fun completeBorrowedFrameNoMatch(noMatch: BorrowedFrameEvaluation.NoMatch) {
+        conditionsVerifier.commitStagedUpdates(noMatch.staged)
+        actionExecutor.onScenarioLoopFinished()
+    }
+
+    fun handleAllEventsDisabled() {
+        onStopRequested()
+    }
+
+    /** Compute the earliest monotonic nanosecond wakeup deadline (timer or cooldown) when idle. */
+    fun computeNextWakeupNs(): Long {
+        if (compiledGraph == null) return Long.MAX_VALUE
+        val nowMs = elapsedRealtimeMs()
+        val nowNs = elapsedRealtimeNanos()
+        var minDeltaMs = Long.MAX_VALUE
+        processingState.timersState.getEarliestTimerEndMs()?.let { endMs ->
+            val delta = (endMs + 1L) - nowMs
+            if (delta < minDeltaMs) minDeltaMs = delta
+        }
+        for (event in processingState.getScreenEvents()) {
+            if (!processingState.isEventEnabled(event.id)) continue
+            processingState.cooldownState.getActiveCooldownEndMs(event)?.let { endMs ->
+                val delta = endMs - nowMs
+                if (delta < minDeltaMs) minDeltaMs = delta
+            }
+        }
+        if (minDeltaMs == Long.MAX_VALUE) return Long.MAX_VALUE
+        if (minDeltaMs <= 0L) return nowNs
+        val deltaNs = minDeltaMs * 1_000_000L
+        return if (Long.MAX_VALUE - deltaNs < nowNs) Long.MAX_VALUE else nowNs + deltaNs
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
     suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null)
+
+    /**
+     * Evaluate trigger and screen events for one captured frame and return the next deadline outcome.
+     */
+    suspend fun processWithOutcome(
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+        snapshotBroadcasts: Boolean = true,
+    ): ProcessOutcome {
+        process(screenFrame, frameGeneration, snapshotBroadcasts)
+        return ProcessOutcome(
+            nextWakeupNs = if (compiledGraph != null) computeNextWakeupNs() else Long.MAX_VALUE,
+            mustRepeatImmediately = false,
+        )
+    }
 
     /**
      * Evaluate trigger and screen events for one captured frame.
@@ -135,7 +330,7 @@ internal class ScenarioProcessor(
      * When [frameGeneration] matches the previous call and geometry/state were not invalidated, unchanged
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
      */
-    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?, snapshotBroadcasts: Boolean = true) {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
@@ -143,7 +338,7 @@ internal class ScenarioProcessor(
 
         progressListener?.onFrameProcessingStarted()
         try {
-            processingState.snapshotPendingBroadcasts()
+            if (snapshotBroadcasts) processingState.snapshotPendingBroadcasts()
             if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
             if (canDispatchGesture?.invoke() == false) return
             if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
