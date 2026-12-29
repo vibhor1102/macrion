@@ -28,6 +28,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 abstract class DownloadZipTask : DefaultTask() {
@@ -44,17 +45,63 @@ abstract class DownloadZipTask : DefaultTask() {
 
     @TaskAction
     fun download() {
+        val account = projectAccount.get()
+        val name = projectName.get()
+        val version = projectVersion.get()
+        val cacheFile = sharedSourceArchiveCacheFile(
+            gradleUserHomeDir = project.gradle.gradleUserHomeDir,
+            account = account,
+            name = name,
+            version = version,
+        )
+        val destination = outputFile.get().asFile
+        if (tryReuseCachedZip(cacheFile, destination)) {
+            return
+        }
+
         val url = URI(
-            "https://github.com/${projectAccount.get()}/${projectName.get()}/archive/refs/tags/${projectVersion.get()}.zip",
+            "https://github.com/$account/$name/archive/refs/tags/$version.zip",
         ).toURL()
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 30_000
         connection.readTimeout = 60_000
         try {
-            publishDownloadedZip(outputFile.get().asFile, connection::getInputStream)
+            publishDownloadedZip(cacheFile, connection::getInputStream)
+            Files.createDirectories(destination.toPath().toAbsolutePath().parent)
+            Files.copy(cacheFile.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally {
             connection.disconnect()
         }
+    }
+}
+
+internal fun sharedSourceArchiveCacheFile(
+    gradleUserHomeDir: File,
+    account: String,
+    name: String,
+    version: String,
+): File = gradleUserHomeDir.toPath()
+    .resolve("caches")
+    .resolve("macrion-source-download")
+    .resolve(account)
+    .resolve(name)
+    .resolve(version)
+    .resolve("$name-$version.zip")
+    .toFile()
+
+/** Reuses a valid cached source archive without hitting the network. Corrupt entries are ignored and deleted. */
+internal fun tryReuseCachedZip(cacheFile: File, destination: File): Boolean {
+    if (!cacheFile.isFile) return false
+    return try {
+        ZipFile(cacheFile).use { archive ->
+            if (archive.size() <= 0) return false
+        }
+        Files.createDirectories(destination.toPath().toAbsolutePath().parent)
+        Files.copy(cacheFile.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        true
+    } catch (_: ZipException) {
+        Files.deleteIfExists(cacheFile.toPath())
+        false
     }
 }
 
