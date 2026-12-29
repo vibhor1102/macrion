@@ -353,6 +353,8 @@ internal class DebugEngine @Inject constructor(
 
     override fun onSessionEnded() {
         val writeReport = isReportEnabled
+        isReportEnabled = false
+        isLiveEventsEnabled = false
         val conditionProfile = if (writeReport) conditionProfileRecorder.snapshot() else emptyList()
         val activeDetectionDurationNs = processingTimingRecorder.activeDetectionDurationNs
         val executionLimiterWaitDurationNs = processingTimingRecorder.executionLimiterWaitDurationNs
@@ -392,8 +394,6 @@ internal class DebugEngine @Inject constructor(
                 shouldGenerateLiveEvents = false
             }
         }
-        isReportEnabled = false
-        isLiveEventsEnabled = false
     }
 
     @Suppress("UNCHECKED_CAST")

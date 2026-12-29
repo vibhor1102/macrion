@@ -275,9 +275,10 @@ class ColorCaptureMenu (
             modifier.pointerInput(screenshot) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    if (size.width == 0 || size.height == 0) return@awaitEachGesture
+                    val selected = currentCenter
                     drag(down.id) { change -> change.consume() }
                     val scale = size.width * 0.1f
-                    val selected = currentCenter
                     currentOnPixelSelected(PointF(
                         ((down.position.x - (size.width - scale) / 2f) / scale + selected.x).toInt().coerceIn(0, screenshot.width - 1).toFloat(),
                         ((down.position.y - (size.height - scale) / 2f) / scale + selected.y).toInt().coerceIn(0, screenshot.height - 1).toFloat(),
@@ -285,6 +286,7 @@ class ColorCaptureMenu (
                 }
             },
         ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             val scale = size.width * 0.1f
             val topLeft = androidx.compose.ui.geometry.Offset(
                 (size.width - scale) / 2f - (center.x * scale),
@@ -295,12 +297,16 @@ class ColorCaptureMenu (
             val srcRight = kotlin.math.ceil((size.width - topLeft.x) / scale).toInt().coerceIn(srcLeft, screenshot.width)
             val srcBottom = kotlin.math.ceil((size.height - topLeft.y) / scale).toInt().coerceIn(srcTop, screenshot.height)
             if (srcRight > srcLeft && srcBottom > srcTop) {
+                val dstLeft = kotlin.math.round(topLeft.x + srcLeft * scale).toInt()
+                val dstTop = kotlin.math.round(topLeft.y + srcTop * scale).toInt()
+                val dstRight = kotlin.math.round(topLeft.x + srcRight * scale).toInt()
+                val dstBottom = kotlin.math.round(topLeft.y + srcBottom * scale).toInt()
                 drawImage(
                     image = bitmap,
                     srcOffset = IntOffset(srcLeft, srcTop),
                     srcSize = IntSize(srcRight - srcLeft, srcBottom - srcTop),
-                    dstOffset = IntOffset((topLeft.x + srcLeft * scale).toInt(), (topLeft.y + srcTop * scale).toInt()),
-                    dstSize = IntSize(((srcRight - srcLeft) * scale).toInt(), ((srcBottom - srcTop) * scale).toInt()),
+                    dstOffset = IntOffset(dstLeft, dstTop),
+                    dstSize = IntSize(dstRight - dstLeft, dstBottom - dstTop),
                     filterQuality = FilterQuality.None,
                 )
             }
