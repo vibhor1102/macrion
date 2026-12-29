@@ -1,5 +1,6 @@
 package io.github.vibhor1102.macrion.feature.smart.config.data.incremental
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
@@ -8,6 +9,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 
 /**
  * Lightweight lazy preview handle exposed by the editor projection.
@@ -17,7 +19,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
  * the content-addressed `PackedThumbnailAtlas`.
  */
 data class ConditionPreviewRef(
-    val conditionId: Long,
+    val conditionId: Identifier,
     val assetKey: String?,
     val fullWidth: Int,
     val fullHeight: Int,
@@ -28,17 +30,18 @@ data class ConditionPreviewRef(
 /**
  * Immutable, structurally shared projection node for a single [Event].
  *
+ * Keyed by [Identifier] (preserving temp IDs for unsaved events so they never collapse onto `0L`).
  * Untouched nodes retain the exact same object identity across edits so Compose lists,
  * validity checks, and diff engines skip them in O(1).
  */
 data class EventProjectionNode(
-    val eventId: Long,
+    val eventId: Identifier,
     val isScreenEvent: Boolean,
     val priority: Int,
     val event: Event,
     val isValid: Boolean,
     val isDirty: Boolean,
-    val outgoingToggleTargets: Set<Long>,
+    val outgoingToggleTargets: Set<Identifier>,
     val previewRefs: List<ConditionPreviewRef>,
     val revision: Long,
 )
@@ -47,9 +50,9 @@ data class EventProjectionNode(
 data class EditorGraphDelta(
     val fromVersion: Long,
     val toVersion: Long,
-    val addedEventIds: Set<Long>,
-    val removedEventIds: Set<Long>,
-    val updatedEventIds: Set<Long>,
+    val addedEventIds: Set<Identifier>,
+    val removedEventIds: Set<Identifier>,
+    val updatedEventIds: Set<Identifier>,
     val orderChanged: Boolean,
     val recomputedNodes: Int,
     val reusedNodes: Int,
@@ -60,22 +63,26 @@ data class EditorGraphDelta(
  *
  * Every aggregate flag (`hasChanged`, `canSave`) and reference query (`isEventReferenced`)
  * runs in **O(1)** instead of scanning/sorting the entire event graph on every edit.
+ * Full [scenario] state (including [folders]) is tracked so layout updates never drift.
  */
 class EditorProjectionSnapshot internal constructor(
     val version: Long,
-    val scenarioId: Long,
-    val scenarioName: String,
+    val scenario: Scenario,
     val scenarioValid: Boolean,
     val scenarioDirty: Boolean,
     val structureDirty: Boolean,
-    val screenEventOrder: List<Long>,
-    val triggerEventOrder: List<Long>,
-    val eventsById: Map<Long, EventProjectionNode>,
-    val referencedByEventId: Map<Long, Set<Long>>,
+    val screenEventOrder: List<Identifier>,
+    val triggerEventOrder: List<Identifier>,
+    val eventsById: Map<Identifier, EventProjectionNode>,
+    val referencedByEventId: Map<Identifier, Set<Identifier>>,
     val dirtyEventCount: Int,
     val invalidEventCount: Int,
     val lastDelta: EditorGraphDelta?,
 ) {
+    val scenarioId: Identifier get() = scenario.id
+    val scenarioName: String get() = scenario.name
+    val folders: List<ScenarioFolder> get() = scenario.folders
+
     /** O(1) save eligibility check (replaces full O(N) `itemCanBeSaved` scan). */
     val canSave: Boolean
         get() = scenarioValid &&
@@ -87,13 +94,13 @@ class EditorProjectionSnapshot internal constructor(
         get() = scenarioDirty || dirtyEventCount > 0 || structureDirty
 
     /** O(1) lookup answering whether any other event toggles [eventId]. */
-    fun isEventReferenced(eventId: Long): Boolean {
+    fun isEventReferenced(eventId: Identifier): Boolean {
         val referrers = referencedByEventId[eventId] ?: return false
         return referrers.any { it != eventId }
     }
 
     /** Returns the events that directly toggle [eventId] via [ToggleEvent]. */
-    fun getReferrers(eventId: Long): Set<Long> =
+    fun getReferrers(eventId: Identifier): Set<Identifier> =
         referencedByEventId[eventId].orEmpty()
 
     /** Returns all unique non-null condition asset keys referenced in the scenario. */
@@ -110,7 +117,7 @@ class EditorProjectionSnapshot internal constructor(
  * Lightweight immutable overlay map for O(1) persistent edits on large event graphs.
  *
  * Avoids copying the entire N-entry `HashMap` on every single-event edit. Automatically
- * compacts back into a flat `HashMap` once [overlaySize] exceeds [MAX_OVERLAY_DEPTH],
+ * compacts back into a flat `HashMap` once [overlayDepth] reaches [MAX_OVERLAY_DEPTH],
  * keeping lookups O(1) with bounded chain depth.
  */
 private class PersistentOverlayMap<K, V> private constructor(
@@ -189,10 +196,6 @@ private class PersistentOverlayMap<K, V> private constructor(
         fun <K, V> remove(map: Map<K, V>, key: K): Map<K, V> =
             if (map is PersistentOverlayMap<K, V>) map.withRemove(key)
             else PersistentOverlayMap(map, emptyMap(), if (map.containsKey(key)) setOf(key) else emptySet(), 1)
-
-        fun <K, V> toMutable(map: Map<K, V>): HashMap<K, V> =
-            if (map is PersistentOverlayMap<K, V>) map.flattenToHashMap()
-            else HashMap(map)
     }
 }
 
@@ -202,13 +205,16 @@ private class PersistentOverlayMap<K, V> private constructor(
  * Designed as an opt-in replacement for the O(N) full-list `combine` / `ref != edit` /
  * `mapIndexed(withPriority)` / `sortedByPriority()` recomputation pattern in
  * `ListEditor`, `EventsEditor`, `ScenarioEditor`, and `EditionState`.
+ *
+ * All identities use full [Identifier] values (never raw `databaseId`), so unsaved temp-ID
+ * events coexist cleanly alongside persisted events.
  */
 class IncrementalEditorSession {
 
     private var referenceScenario: Scenario? = null
-    private var referenceEventsById: Map<Long, Event> = emptyMap()
-    private var referenceScreenOrder: List<Long> = emptyList()
-    private var referenceTriggerOrder: List<Long> = emptyList()
+    private var referenceEventsById: Map<Identifier, Event> = emptyMap()
+    private var referenceScreenOrder: List<Identifier> = emptyList()
+    private var referenceTriggerOrder: List<Identifier> = emptyList()
 
     private var _snapshot: EditorProjectionSnapshot? = null
     val snapshot: EditorProjectionSnapshot
@@ -238,15 +244,15 @@ class IncrementalEditorSession {
         triggerEvents: List<TriggerEvent>,
     ): EditorProjectionSnapshot {
         val sortedScreen = screenEvents.sortedBy { it.priority }
-        val allRefEvents = HashMap<Long, Event>(sortedScreen.size + triggerEvents.size)
-        val nodes = LinkedHashMap<Long, EventProjectionNode>(sortedScreen.size + triggerEvents.size)
-        val screenOrder = ArrayList<Long>(sortedScreen.size)
-        val triggerOrder = ArrayList<Long>(triggerEvents.size)
-        val reverseIndex = HashMap<Long, MutableSet<Long>>()
+        val allRefEvents = HashMap<Identifier, Event>(sortedScreen.size + triggerEvents.size)
+        val nodes = LinkedHashMap<Identifier, EventProjectionNode>(sortedScreen.size + triggerEvents.size)
+        val screenOrder = ArrayList<Identifier>(sortedScreen.size)
+        val triggerOrder = ArrayList<Identifier>(triggerEvents.size)
+        val reverseIndex = HashMap<Identifier, MutableSet<Identifier>>()
         var invalidCount = 0
 
         for ((index, event) in sortedScreen.withIndex()) {
-            val id = event.id.databaseId
+            val id = event.id
             val node = buildNode(
                 event = event,
                 priority = index,
@@ -261,7 +267,7 @@ class IncrementalEditorSession {
         }
 
         for ((index, event) in triggerEvents.withIndex()) {
-            val id = event.id.databaseId
+            val id = event.id
             val node = buildNode(
                 event = event,
                 priority = index,
@@ -282,8 +288,7 @@ class IncrementalEditorSession {
 
         val initial = EditorProjectionSnapshot(
             version = 1L,
-            scenarioId = scenario.id.databaseId,
-            scenarioName = scenario.name,
+            scenario = scenario,
             scenarioValid = scenario.name.isNotBlank(),
             scenarioDirty = false,
             structureDirty = false,
@@ -305,13 +310,13 @@ class IncrementalEditorSession {
      */
     fun upsertEvent(event: Event): EditorProjectionSnapshot {
         val current = snapshot
-        val eventId = event.id.databaseId
+        val eventId = event.id
         val existing = current.eventsById[eventId]
         val reference = referenceEventsById[eventId]
 
         val isScreen = event is ScreenEvent
-        val newScreenOrder: List<Long>
-        val newTriggerOrder: List<Long>
+        val newScreenOrder: List<Identifier>
+        val newTriggerOrder: List<Identifier>
         val orderChanged: Boolean
         val priority: Int
 
@@ -321,7 +326,7 @@ class IncrementalEditorSession {
             orderChanged = false
             priority = existing.priority
         } else if (isScreen) {
-            newScreenOrder = ArrayList<Long>(current.screenEventOrder.size + 1).apply {
+            newScreenOrder = ArrayList<Identifier>(current.screenEventOrder.size + 1).apply {
                 addAll(current.screenEventOrder)
                 add(eventId)
             }
@@ -330,7 +335,7 @@ class IncrementalEditorSession {
             priority = newScreenOrder.size - 1
         } else {
             newScreenOrder = current.screenEventOrder
-            newTriggerOrder = ArrayList<Long>(current.triggerEventOrder.size + 1).apply {
+            newTriggerOrder = ArrayList<Identifier>(current.triggerEventOrder.size + 1).apply {
                 addAll(current.triggerEventOrder)
                 add(eventId)
             }
@@ -373,8 +378,7 @@ class IncrementalEditorSession {
 
         val next = EditorProjectionSnapshot(
             version = current.version + 1L,
-            scenarioId = current.scenarioId,
-            scenarioName = current.scenarioName,
+            scenario = current.scenario,
             scenarioValid = current.scenarioValid,
             scenarioDirty = current.scenarioDirty,
             structureDirty = structureDirty,
@@ -391,20 +395,192 @@ class IncrementalEditorSession {
     }
 
     /**
-     * Reorders screen events by ID, recomputing ONLY the nodes whose priority actually changed.
+     * Incrementally synchronizes the screen event list (order, priorities, additions, removals,
+     * and edits) while reusing exact object identity for every unchanged [EventProjectionNode].
      */
-    fun reorderScreenEvents(newOrder: List<Long>): EditorProjectionSnapshot {
+    fun syncScreenEvents(newEvents: List<ScreenEvent>): EditorProjectionSnapshot {
+        val current = snapshot
+        val newOrder = newEvents.map { it.id }
+        val newIdSet = newOrder.toHashSet()
+        val oldIds = current.screenEventOrder
+
+        var eventsById: Map<Identifier, EventProjectionNode> = current.eventsById
+        var reverse = current.referencedByEventId
+        var dirtyCount = current.dirtyEventCount
+        var invalidCount = current.invalidEventCount
+
+        val removedIds = HashSet<Identifier>()
+        val addedIds = HashSet<Identifier>()
+        val updatedIds = HashSet<Identifier>()
+        var reused = current.triggerEventOrder.size
+
+        for (oldId in oldIds) {
+            if (oldId !in newIdSet) {
+                val removed = eventsById[oldId] ?: continue
+                eventsById = PersistentOverlayMap.remove(eventsById, oldId)
+                if (removed.isDirty) dirtyCount--
+                if (!removed.isValid) invalidCount--
+                reverse = updateReverseIndex(reverse, oldId, removed.outgoingToggleTargets, emptySet())
+                removedIds.add(oldId)
+            }
+        }
+
+        for ((index, event) in newEvents.withIndex()) {
+            val id = event.id
+            val existing = eventsById[id]
+            if (existing == null) {
+                val node = buildNode(event, index, referenceEventsById[id], current.version + 1L)
+                eventsById = PersistentOverlayMap.put(eventsById, id, node)
+                if (node.isDirty) dirtyCount++
+                if (!node.isValid) invalidCount++
+                reverse = updateReverseIndex(reverse, id, emptySet(), node.outgoingToggleTargets)
+                addedIds.add(id)
+            } else if (existing.priority != index || existing.event != event) {
+                val node = buildNode(event, index, referenceEventsById[id], current.version + 1L)
+                dirtyCount += (if (node.isDirty) 1 else 0) - (if (existing.isDirty) 1 else 0)
+                invalidCount += (if (!node.isValid) 1 else 0) - (if (!existing.isValid) 1 else 0)
+                eventsById = PersistentOverlayMap.put(eventsById, id, node)
+                reverse = updateReverseIndex(reverse, id, existing.outgoingToggleTargets, node.outgoingToggleTargets)
+                updatedIds.add(id)
+            } else {
+                reused++
+            }
+        }
+
+        val orderChanged = newOrder != current.screenEventOrder
+        if (!orderChanged && addedIds.isEmpty() && removedIds.isEmpty() && updatedIds.isEmpty()) {
+            return current
+        }
+
+        val structureDirty = newOrder != referenceScreenOrder || current.triggerEventOrder != referenceTriggerOrder
+        val next = EditorProjectionSnapshot(
+            version = current.version + 1L,
+            scenario = current.scenario,
+            scenarioValid = current.scenarioValid,
+            scenarioDirty = current.scenarioDirty,
+            structureDirty = structureDirty,
+            screenEventOrder = newOrder,
+            triggerEventOrder = current.triggerEventOrder,
+            eventsById = eventsById,
+            referencedByEventId = reverse,
+            dirtyEventCount = dirtyCount,
+            invalidEventCount = invalidCount,
+            lastDelta = EditorGraphDelta(
+                fromVersion = current.version,
+                toVersion = current.version + 1L,
+                addedEventIds = addedIds,
+                removedEventIds = removedIds,
+                updatedEventIds = updatedIds,
+                orderChanged = orderChanged,
+                recomputedNodes = addedIds.size + updatedIds.size,
+                reusedNodes = reused,
+            ),
+        )
+        _snapshot = next
+        return next
+    }
+
+    /**
+     * Incrementally synchronizes the trigger event list while reusing exact object identity
+     * for every unchanged [EventProjectionNode].
+     */
+    fun syncTriggerEvents(newEvents: List<TriggerEvent>): EditorProjectionSnapshot {
+        val current = snapshot
+        val newOrder = newEvents.map { it.id }
+        val newIdSet = newOrder.toHashSet()
+        val oldIds = current.triggerEventOrder
+
+        var eventsById: Map<Identifier, EventProjectionNode> = current.eventsById
+        var reverse = current.referencedByEventId
+        var dirtyCount = current.dirtyEventCount
+        var invalidCount = current.invalidEventCount
+
+        val removedIds = HashSet<Identifier>()
+        val addedIds = HashSet<Identifier>()
+        val updatedIds = HashSet<Identifier>()
+        var reused = current.screenEventOrder.size
+
+        for (oldId in oldIds) {
+            if (oldId !in newIdSet) {
+                val removed = eventsById[oldId] ?: continue
+                eventsById = PersistentOverlayMap.remove(eventsById, oldId)
+                if (removed.isDirty) dirtyCount--
+                if (!removed.isValid) invalidCount--
+                reverse = updateReverseIndex(reverse, oldId, removed.outgoingToggleTargets, emptySet())
+                removedIds.add(oldId)
+            }
+        }
+
+        for ((index, event) in newEvents.withIndex()) {
+            val id = event.id
+            val existing = eventsById[id]
+            if (existing == null) {
+                val node = buildNode(event, index, referenceEventsById[id], current.version + 1L)
+                eventsById = PersistentOverlayMap.put(eventsById, id, node)
+                if (node.isDirty) dirtyCount++
+                if (!node.isValid) invalidCount++
+                reverse = updateReverseIndex(reverse, id, emptySet(), node.outgoingToggleTargets)
+                addedIds.add(id)
+            } else if (existing.priority != index || existing.event != event) {
+                val node = buildNode(event, index, referenceEventsById[id], current.version + 1L)
+                dirtyCount += (if (node.isDirty) 1 else 0) - (if (existing.isDirty) 1 else 0)
+                invalidCount += (if (!node.isValid) 1 else 0) - (if (!existing.isValid) 1 else 0)
+                eventsById = PersistentOverlayMap.put(eventsById, id, node)
+                reverse = updateReverseIndex(reverse, id, existing.outgoingToggleTargets, node.outgoingToggleTargets)
+                updatedIds.add(id)
+            } else {
+                reused++
+            }
+        }
+
+        val orderChanged = newOrder != current.triggerEventOrder
+        if (!orderChanged && addedIds.isEmpty() && removedIds.isEmpty() && updatedIds.isEmpty()) {
+            return current
+        }
+
+        val structureDirty = current.screenEventOrder != referenceScreenOrder || newOrder != referenceTriggerOrder
+        val next = EditorProjectionSnapshot(
+            version = current.version + 1L,
+            scenario = current.scenario,
+            scenarioValid = current.scenarioValid,
+            scenarioDirty = current.scenarioDirty,
+            structureDirty = structureDirty,
+            screenEventOrder = current.screenEventOrder,
+            triggerEventOrder = newOrder,
+            eventsById = eventsById,
+            referencedByEventId = reverse,
+            dirtyEventCount = dirtyCount,
+            invalidEventCount = invalidCount,
+            lastDelta = EditorGraphDelta(
+                fromVersion = current.version,
+                toVersion = current.version + 1L,
+                addedEventIds = addedIds,
+                removedEventIds = removedIds,
+                updatedEventIds = updatedIds,
+                orderChanged = orderChanged,
+                recomputedNodes = addedIds.size + updatedIds.size,
+                reusedNodes = reused,
+            ),
+        )
+        _snapshot = next
+        return next
+    }
+
+    /**
+     * Reorders screen events by [Identifier], recomputing ONLY the nodes whose priority changed.
+     */
+    fun reorderScreenEvents(newOrder: List<Identifier>): EditorProjectionSnapshot {
         val current = snapshot
         if (newOrder == current.screenEventOrder) return current
         require(newOrder.size == current.screenEventOrder.size && newOrder.toSet() == current.screenEventOrder.toSet()) {
             "Reorder IDs must be a permutation of the current screen events"
         }
 
-        val oldPositions = HashMap<Long, Int>(current.screenEventOrder.size)
+        val oldPositions = HashMap<Identifier, Int>(current.screenEventOrder.size)
         for ((idx, id) in current.screenEventOrder.withIndex()) oldPositions[id] = idx
 
-        var newEventsById: Map<Long, EventProjectionNode> = current.eventsById
-        val updatedIds = HashSet<Long>()
+        var newEventsById: Map<Identifier, EventProjectionNode> = current.eventsById
+        val updatedIds = HashSet<Identifier>()
         var dirtyDelta = 0
         var reused = current.triggerEventOrder.size
 
@@ -440,8 +616,7 @@ class IncrementalEditorSession {
 
         val next = EditorProjectionSnapshot(
             version = current.version + 1L,
-            scenarioId = current.scenarioId,
-            scenarioName = current.scenarioName,
+            scenario = current.scenario,
             scenarioValid = current.scenarioValid,
             scenarioDirty = current.scenarioDirty,
             structureDirty = structureDirty,
@@ -459,14 +634,13 @@ class IncrementalEditorSession {
 
     /**
      * Deletes [eventId] and cleans up dangling [ToggleEvent] references using the inverted
-     * adjacency index — patching ONLY events that actually reference [eventId], instead of
-     * copying every event and action in the scenario.
+     * adjacency index — patching ONLY events that actually reference [eventId].
      */
-    fun deleteEvent(eventId: Long): EditorProjectionSnapshot {
+    fun deleteEvent(eventId: Identifier): EditorProjectionSnapshot {
         val current = snapshot
         val removed = current.eventsById[eventId] ?: return current
 
-        var newEventsById: Map<Long, EventProjectionNode> = PersistentOverlayMap.remove(current.eventsById, eventId)
+        var newEventsById: Map<Identifier, EventProjectionNode> = PersistentOverlayMap.remove(current.eventsById, eventId)
 
         var dirtyDelta = if (removed.isDirty) -1 else 0
         var invalidDelta = if (!removed.isValid) -1 else 0
@@ -477,7 +651,7 @@ class IncrementalEditorSession {
             newTargets = emptySet(),
         )
 
-        val updatedIds = HashSet<Long>()
+        val updatedIds = HashSet<Identifier>()
         val directReferrers = current.referencedByEventId[eventId].orEmpty().toList()
         for (referrerId in directReferrers) {
             if (referrerId == eventId) continue
@@ -525,8 +699,7 @@ class IncrementalEditorSession {
 
         val next = EditorProjectionSnapshot(
             version = current.version + 1L,
-            scenarioId = current.scenarioId,
-            scenarioName = current.scenarioName,
+            scenario = current.scenario,
             scenarioValid = current.scenarioValid,
             scenarioDirty = current.scenarioDirty,
             structureDirty = newScreenOrder != referenceScreenOrder || newTriggerOrder != referenceTriggerOrder,
@@ -542,16 +715,15 @@ class IncrementalEditorSession {
         return next
     }
 
-    /** Renames the scenario in O(1) without touching a single event node. */
-    fun updateScenarioName(name: String): EditorProjectionSnapshot {
+    /** Updates the scenario metadata (including folders) in O(1) without touching a single event node. */
+    fun updateScenario(scenario: Scenario): EditorProjectionSnapshot {
         val current = snapshot
         val ref = referenceScenario ?: return current
         val next = EditorProjectionSnapshot(
             version = current.version + 1L,
-            scenarioId = current.scenarioId,
-            scenarioName = name,
-            scenarioValid = name.isNotBlank(),
-            scenarioDirty = name != ref.name,
+            scenario = scenario,
+            scenarioValid = scenario.name.isNotBlank(),
+            scenarioDirty = scenario != ref,
             structureDirty = current.structureDirty,
             screenEventOrder = current.screenEventOrder,
             triggerEventOrder = current.triggerEventOrder,
@@ -574,24 +746,27 @@ class IncrementalEditorSession {
         return next
     }
 
-    /** Resets the reference baseline to the current snapshot in O(1) after a commit. */
+    /** Convenience rename helper delegating to [updateScenario]. */
+    fun updateScenarioName(name: String): EditorProjectionSnapshot =
+        updateScenario(snapshot.scenario.copy(name = name))
+
+    /** Resets the reference baseline to the current snapshot after a commit. */
     fun markCommitted(): EditorProjectionSnapshot {
         val current = snapshot
-        val newRefEvents = HashMap<Long, Event>(current.eventsById.size)
-        val cleanNodes = HashMap<Long, EventProjectionNode>(current.eventsById.size)
+        val newRefEvents = HashMap<Identifier, Event>(current.eventsById.size)
+        val cleanNodes = HashMap<Identifier, EventProjectionNode>(current.eventsById.size)
         for ((id, node) in current.eventsById) {
             newRefEvents[id] = node.event
             cleanNodes[id] = if (node.isDirty) node.copy(isDirty = false) else node
         }
-        referenceScenario = referenceScenario?.copy(name = current.scenarioName)
+        referenceScenario = current.scenario
         referenceEventsById = newRefEvents
         referenceScreenOrder = current.screenEventOrder
         referenceTriggerOrder = current.triggerEventOrder
 
         val next = EditorProjectionSnapshot(
             version = current.version + 1L,
-            scenarioId = current.scenarioId,
-            scenarioName = current.scenarioName,
+            scenario = current.scenario,
             scenarioValid = current.scenarioValid,
             scenarioDirty = false,
             structureDirty = false,
@@ -607,7 +782,7 @@ class IncrementalEditorSession {
         return next
     }
 
-    /** Discards all uncommitted edits by restoring the reference snapshot. */
+    /** Discards all uncommitted edits by restoring the exact reference snapshot (including folders). */
     fun discardDraft(): EditorProjectionSnapshot {
         val refScenario = checkNotNull(referenceScenario)
         val screens = referenceScreenOrder.mapNotNull { referenceEventsById[it] as? ScreenEvent }
@@ -624,7 +799,7 @@ class IncrementalEditorSession {
         val toggleTargets = extractToggleTargets(event.actions)
         val previewRefs = extractPreviewRefs(event.conditions)
         return EventProjectionNode(
-            eventId = event.id.databaseId,
+            eventId = event.id,
             isScreenEvent = event is ScreenEvent,
             priority = priority,
             event = event,
@@ -636,12 +811,12 @@ class IncrementalEditorSession {
         )
     }
 
-    private fun extractToggleTargets(actions: List<Action>): Set<Long> {
-        var targets: MutableSet<Long>? = null
+    private fun extractToggleTargets(actions: List<Action>): Set<Identifier> {
+        var targets: MutableSet<Identifier>? = null
         for (action in actions) {
             if (action is ToggleEvent && !action.toggleAll) {
                 for (toggle in action.eventToggles) {
-                    val targetId = toggle.targetEventId?.databaseId ?: continue
+                    val targetId = toggle.targetEventId ?: continue
                     if (targets == null) targets = HashSet(4)
                     targets.add(targetId)
                 }
@@ -657,7 +832,7 @@ class IncrementalEditorSession {
                 if (condition is ScreenCondition.Image) {
                     add(
                         ConditionPreviewRef(
-                            conditionId = condition.id.databaseId,
+                            conditionId = condition.id,
                             assetKey = condition.path,
                             fullWidth = condition.area.width(),
                             fullHeight = condition.area.height(),
@@ -668,7 +843,7 @@ class IncrementalEditorSession {
                 } else {
                     add(
                         ConditionPreviewRef(
-                            conditionId = condition.id.databaseId,
+                            conditionId = condition.id,
                             assetKey = null,
                             fullWidth = 0,
                             fullHeight = 0,
@@ -681,10 +856,10 @@ class IncrementalEditorSession {
         }
     }
 
-    private fun stripToggleTarget(event: Event, targetEventId: Long): Event {
+    private fun stripToggleTarget(event: Event, targetEventId: Identifier): Event {
         val newActions = event.actions.map { action ->
             if (action is ToggleEvent && !action.toggleAll) {
-                val filtered = action.eventToggles.filter { it.targetEventId?.databaseId != targetEventId }
+                val filtered = action.eventToggles.filter { it.targetEventId != targetEventId }
                 if (filtered.size == action.eventToggles.size) action
                 else action.copy(eventToggles = filtered)
             } else {
@@ -698,9 +873,9 @@ class IncrementalEditorSession {
     }
 
     private fun addReverseRefs(
-        index: MutableMap<Long, MutableSet<Long>>,
-        sourceEventId: Long,
-        targets: Set<Long>,
+        index: MutableMap<Identifier, MutableSet<Identifier>>,
+        sourceEventId: Identifier,
+        targets: Set<Identifier>,
     ) {
         for (target in targets) {
             index.getOrPut(target) { HashSet() }.add(sourceEventId)
@@ -708,10 +883,10 @@ class IncrementalEditorSession {
     }
 
     private fun freezeReverseIndex(
-        index: Map<Long, MutableSet<Long>>,
-    ): Map<Long, Set<Long>> {
+        index: Map<Identifier, MutableSet<Identifier>>,
+    ): Map<Identifier, Set<Identifier>> {
         if (index.isEmpty()) return emptyMap()
-        val frozen = HashMap<Long, Set<Long>>(index.size)
+        val frozen = HashMap<Identifier, Set<Identifier>>(index.size)
         for ((target, referrers) in index) {
             frozen[target] = referrers.toSet()
         }
@@ -719,11 +894,11 @@ class IncrementalEditorSession {
     }
 
     private fun updateReverseIndex(
-        base: Map<Long, Set<Long>>,
-        sourceEventId: Long,
-        oldTargets: Set<Long>,
-        newTargets: Set<Long>,
-    ): Map<Long, Set<Long>> {
+        base: Map<Identifier, Set<Identifier>>,
+        sourceEventId: Identifier,
+        oldTargets: Set<Identifier>,
+        newTargets: Set<Identifier>,
+    ): Map<Identifier, Set<Identifier>> {
         if (oldTargets == newTargets) return base
         val copy = HashMap(base)
         for (removed in oldTargets) {

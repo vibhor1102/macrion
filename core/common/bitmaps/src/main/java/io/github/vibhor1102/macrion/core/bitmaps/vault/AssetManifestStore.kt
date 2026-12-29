@@ -42,6 +42,8 @@ data class AssetManifestIntegrity(
     val blobCount: Int,
     val ownerCount: Int,
     val driftedRefCountBlobs: List<String>,
+    val negativeCountRows: Int,
+    val emptyOwnerRows: Int,
     val isHealthy: Boolean,
 )
 
@@ -54,9 +56,12 @@ class UnsupportedAssetVaultVersionException(
 /**
  * Transaction-safe SQLite (WAL) manifest for content-addressed condition assets.
  *
- * Tracks exact per-owner claims ([AssetOwnerState.STAGED] vs [AssetOwnerState.COMMITTED])
- * so deduplicated blobs are never deleted while any draft, import, or scenario still
- * references them, and aborted transactions roll back cleanly.
+ * Schema v2 tracks exact per-owner multiplicities (`committed_count`, `staged_count`)
+ * keyed by `(owner_key, digest)`. This guarantees:
+ * - Multiple conditions under the same owner sharing identical bytes are counted accurately.
+ * - Staging/rollback never decrements or deletes committed claims (even from the same owner).
+ * - `asset_blob.ref_count` always equals `SUM(asset_owner.committed_count)`.
+ * - Schema v1 manifests migrate losslessly in place; newer unsupported schemas fail closed.
  */
 class AssetManifestStore(
     private val dbFile: File,
@@ -86,56 +91,11 @@ class AssetManifestStore(
         if (currentVersion < SCHEMA_VERSION) {
             db.beginTransactionNonExclusive()
             try {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS asset_blob (
-                        digest TEXT PRIMARY KEY NOT NULL,
-                        version INTEGER NOT NULL,
-                        width INTEGER NOT NULL,
-                        height INTEGER NOT NULL,
-                        byte_size INTEGER NOT NULL,
-                        crc32 INTEGER NOT NULL,
-                        file_name TEXT NOT NULL,
-                        ref_count INTEGER NOT NULL,
-                        atlas_slot INTEGER NOT NULL DEFAULT -1,
-                        atlas_tier_px INTEGER NOT NULL DEFAULT 0,
-                        atlas_gen INTEGER NOT NULL DEFAULT 0,
-                        created_at_ms INTEGER NOT NULL
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS asset_owner (
-                        owner_key TEXT NOT NULL,
-                        digest TEXT NOT NULL,
-                        orientation_deg INTEGER NOT NULL DEFAULT 0,
-                        state TEXT NOT NULL,
-                        PRIMARY KEY (owner_key, digest),
-                        FOREIGN KEY (digest) REFERENCES asset_blob(digest) ON DELETE CASCADE
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS idx_asset_owner_digest ON asset_owner(digest)"
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS idx_asset_owner_state ON asset_owner(owner_key, state)"
-                )
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS atlas_meta (
-                        id INTEGER PRIMARY KEY CHECK (id = 1),
-                        generation INTEGER NOT NULL,
-                        tier_px INTEGER NOT NULL,
-                        live_slots INTEGER NOT NULL,
-                        dead_slots INTEGER NOT NULL
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    "INSERT OR IGNORE INTO atlas_meta (id, generation, tier_px, live_slots, dead_slots) VALUES (1, 0, 0, 0, 0)"
-                )
+                if (currentVersion == 0) {
+                    createSchemaV2Tables()
+                } else if (currentVersion == 1) {
+                    migrateV1ToV2()
+                }
                 db.version = SCHEMA_VERSION
                 db.setTransactionSuccessful()
             } finally {
@@ -144,9 +104,108 @@ class AssetManifestStore(
         }
     }
 
+    private fun createSchemaV2Tables() {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS asset_blob (
+                digest TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                byte_size INTEGER NOT NULL,
+                crc32 INTEGER NOT NULL,
+                file_name TEXT NOT NULL,
+                ref_count INTEGER NOT NULL CHECK (ref_count >= 0),
+                atlas_slot INTEGER NOT NULL DEFAULT -1,
+                atlas_tier_px INTEGER NOT NULL DEFAULT 0,
+                atlas_gen INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS asset_owner (
+                owner_key TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                orientation_deg INTEGER NOT NULL DEFAULT 0,
+                committed_count INTEGER NOT NULL DEFAULT 0 CHECK (committed_count >= 0),
+                staged_count INTEGER NOT NULL DEFAULT 0 CHECK (staged_count >= 0),
+                PRIMARY KEY (owner_key, digest),
+                FOREIGN KEY (digest) REFERENCES asset_blob(digest) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_asset_owner_digest ON asset_owner(digest)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_asset_owner_staged ON asset_owner(owner_key) WHERE staged_count > 0"
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS atlas_meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                generation INTEGER NOT NULL,
+                tier_px INTEGER NOT NULL,
+                live_slots INTEGER NOT NULL,
+                dead_slots INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO atlas_meta (id, generation, tier_px, live_slots, dead_slots) VALUES (1, 0, 0, 0, 0)"
+        )
+    }
+
+    private fun migrateV1ToV2() {
+        db.execSQL(
+            """
+            CREATE TABLE asset_owner_v2 (
+                owner_key TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                orientation_deg INTEGER NOT NULL DEFAULT 0,
+                committed_count INTEGER NOT NULL DEFAULT 0 CHECK (committed_count >= 0),
+                staged_count INTEGER NOT NULL DEFAULT 0 CHECK (staged_count >= 0),
+                PRIMARY KEY (owner_key, digest),
+                FOREIGN KEY (digest) REFERENCES asset_blob(digest) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            INSERT INTO asset_owner_v2 (owner_key, digest, orientation_deg, committed_count, staged_count)
+            SELECT owner_key,
+                   digest,
+                   orientation_deg,
+                   CASE WHEN state = ? THEN 1 ELSE 0 END,
+                   CASE WHEN state = ? THEN 1 ELSE 0 END
+            FROM asset_owner
+            """.trimIndent(),
+            arrayOf(AssetOwnerState.COMMITTED.dbValue, AssetOwnerState.STAGED.dbValue),
+        )
+        db.execSQL("DROP TABLE asset_owner")
+        db.execSQL("ALTER TABLE asset_owner_v2 RENAME TO asset_owner")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_asset_owner_digest ON asset_owner(digest)")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_asset_owner_staged ON asset_owner(owner_key) WHERE staged_count > 0"
+        )
+        db.execSQL(
+            """
+            UPDATE asset_blob
+            SET ref_count = COALESCE((
+                SELECT SUM(o.committed_count) FROM asset_owner o WHERE o.digest = asset_blob.digest
+            ), 0)
+            """.trimIndent()
+        )
+    }
+
     /**
-     * Registers [digest] for [ownerKey]. If the blob already exists, only the owner claim
-     * is recorded and [AssetRegistrationResult.wasDeduplicated] is `true`.
+     * Registers a new claim on [digest] for [ownerKey].
+     *
+     * If the same owner already holds a claim on [digest], the appropriate counter
+     * (`staged_count` or `committed_count`) is incremented so releasing one claim never
+     * undercounts the remaining claim.
      */
     fun registerOrDeduplicateAsset(
         ownerKey: String,
@@ -160,6 +219,7 @@ class AssetManifestStore(
         state: AssetOwnerState = AssetOwnerState.COMMITTED,
         nowMs: Long = System.currentTimeMillis(),
     ): AssetRegistrationResult = synchronized(lock) {
+        val normRot = normalizeRotation(orientationDeg)
         db.beginTransactionNonExclusive()
         try {
             val existing = queryBlobLocked(digest)
@@ -182,25 +242,22 @@ class AssetManifestStore(
                 db.insertOrThrow("asset_blob", null, values)
             }
 
-            val existingOwnerState = queryOwnerStateLocked(ownerKey, digest)
-            if (existingOwnerState == null) {
+            val existingCounts = queryOwnerCountsLocked(ownerKey, digest)
+            if (existingCounts == null) {
                 val ownerValues = ContentValues().apply {
                     put("owner_key", ownerKey)
                     put("digest", digest)
-                    put("orientation_deg", normalizeRotation(orientationDeg))
-                    put("state", state.dbValue)
+                    put("orientation_deg", normRot)
+                    put("committed_count", if (state == AssetOwnerState.COMMITTED) 1 else 0)
+                    put("staged_count", if (state == AssetOwnerState.STAGED) 1 else 0)
                 }
                 db.insertOrThrow("asset_owner", null, ownerValues)
-                if (state == AssetOwnerState.COMMITTED) {
-                    db.execSQL(
-                        "UPDATE asset_blob SET ref_count = ref_count + 1 WHERE digest = ?",
-                        arrayOf(digest),
-                    )
-                }
-            } else if (existingOwnerState == AssetOwnerState.STAGED.dbValue && state == AssetOwnerState.COMMITTED) {
+            } else {
+                val (committed, staged) = existingCounts
                 val ownerValues = ContentValues().apply {
-                    put("orientation_deg", normalizeRotation(orientationDeg))
-                    put("state", AssetOwnerState.COMMITTED.dbValue)
+                    put("orientation_deg", normRot)
+                    put("committed_count", committed + if (state == AssetOwnerState.COMMITTED) 1 else 0)
+                    put("staged_count", staged + if (state == AssetOwnerState.STAGED) 1 else 0)
                 }
                 db.update(
                     "asset_owner",
@@ -208,19 +265,12 @@ class AssetManifestStore(
                     "owner_key = ? AND digest = ?",
                     arrayOf(ownerKey, digest),
                 )
+            }
+
+            if (state == AssetOwnerState.COMMITTED) {
                 db.execSQL(
                     "UPDATE asset_blob SET ref_count = ref_count + 1 WHERE digest = ?",
                     arrayOf(digest),
-                )
-            } else {
-                val ownerValues = ContentValues().apply {
-                    put("orientation_deg", normalizeRotation(orientationDeg))
-                }
-                db.update(
-                    "asset_owner",
-                    ownerValues,
-                    "owner_key = ? AND digest = ?",
-                    arrayOf(ownerKey, digest),
                 )
             }
 
@@ -236,61 +286,70 @@ class AssetManifestStore(
         }
     }
 
-    /** Atomically promotes all [AssetOwnerState.STAGED] claims for [ownerKey] to [AssetOwnerState.COMMITTED]. */
+    /** Atomically promotes all staged claims for [ownerKey] to committed and returns total promoted count. */
     fun commitOwner(ownerKey: String): Int = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
-            val stagedDigests = ArrayList<String>()
+            val stagedRows = ArrayList<Pair<String, Int>>()
+            var totalPromoted = 0
             db.rawQuery(
-                "SELECT digest FROM asset_owner WHERE owner_key = ? AND state = ?",
-                arrayOf(ownerKey, AssetOwnerState.STAGED.dbValue),
+                "SELECT digest, staged_count FROM asset_owner WHERE owner_key = ? AND staged_count > 0",
+                arrayOf(ownerKey),
             ).use { cursor ->
-                while (cursor.moveToNext()) stagedDigests.add(cursor.getString(0))
+                while (cursor.moveToNext()) {
+                    val digest = cursor.getString(0)
+                    val count = cursor.getInt(1)
+                    stagedRows.add(digest to count)
+                    totalPromoted += count
+                }
             }
 
-            if (stagedDigests.isNotEmpty()) {
-                val values = ContentValues().apply {
-                    put("state", AssetOwnerState.COMMITTED.dbValue)
-                }
-                db.update(
-                    "asset_owner",
-                    values,
-                    "owner_key = ? AND state = ?",
-                    arrayOf(ownerKey, AssetOwnerState.STAGED.dbValue),
+            if (stagedRows.isNotEmpty()) {
+                db.execSQL(
+                    """
+                    UPDATE asset_owner
+                    SET committed_count = committed_count + staged_count,
+                        staged_count = 0
+                    WHERE owner_key = ? AND staged_count > 0
+                    """.trimIndent(),
+                    arrayOf(ownerKey),
                 )
-                for (digest in stagedDigests) {
+                for ((digest, count) in stagedRows) {
                     db.execSQL(
-                        "UPDATE asset_blob SET ref_count = ref_count + 1 WHERE digest = ?",
-                        arrayOf(digest),
+                        "UPDATE asset_blob SET ref_count = ref_count + ? WHERE digest = ?",
+                        arrayOf<Any>(count, digest),
                     )
                 }
             }
             db.setTransactionSuccessful()
-            stagedDigests.size
+            totalPromoted
         } finally {
             db.endTransaction()
         }
     }
 
     /**
-     * Removes only [AssetOwnerState.STAGED] claims for [ownerKey]. Committed owners
-     * (including other scenarios sharing the same digest) are never touched.
+     * Removes only staged claims for [ownerKey]. Committed claims (from this owner or any
+     * other owner sharing the same digest) are never touched.
      */
     fun rollbackOwner(ownerKey: String): List<String> = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
             val stagedDigests = ArrayList<String>()
             db.rawQuery(
-                "SELECT digest FROM asset_owner WHERE owner_key = ? AND state = ?",
-                arrayOf(ownerKey, AssetOwnerState.STAGED.dbValue),
+                "SELECT digest FROM asset_owner WHERE owner_key = ? AND staged_count > 0",
+                arrayOf(ownerKey),
             ).use { cursor ->
                 while (cursor.moveToNext()) stagedDigests.add(cursor.getString(0))
             }
             if (stagedDigests.isNotEmpty()) {
-                db.delete(
-                    "asset_owner",
-                    "owner_key = ? AND state = ?",
-                    arrayOf(ownerKey, AssetOwnerState.STAGED.dbValue),
+                db.execSQL(
+                    "UPDATE asset_owner SET staged_count = 0 WHERE owner_key = ? AND staged_count > 0",
+                    arrayOf(ownerKey),
+                )
+                db.execSQL(
+                    "DELETE FROM asset_owner WHERE owner_key = ? AND committed_count = 0 AND staged_count = 0",
+                    arrayOf(ownerKey),
                 )
             }
             db.setTransactionSuccessful()
@@ -300,23 +359,23 @@ class AssetManifestStore(
         }
     }
 
-    /** Releases all claims (staged and committed) for [ownerKey], decrementing ref-counts atomically. */
+    /** Releases all claims (staged and committed) for [ownerKey], decrementing ref-counts by exact committed counts. */
     fun releaseOwner(ownerKey: String): List<String> = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
             val affected = ArrayList<String>()
             db.rawQuery(
-                "SELECT digest, state FROM asset_owner WHERE owner_key = ?",
+                "SELECT digest, committed_count FROM asset_owner WHERE owner_key = ?",
                 arrayOf(ownerKey),
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val digest = cursor.getString(0)
-                    val state = cursor.getString(1)
+                    val committed = cursor.getInt(1)
                     affected.add(digest)
-                    if (state == AssetOwnerState.COMMITTED.dbValue) {
+                    if (committed > 0) {
                         db.execSQL(
-                            "UPDATE asset_blob SET ref_count = MAX(0, ref_count - 1) WHERE digest = ?",
-                            arrayOf(digest),
+                            "UPDATE asset_blob SET ref_count = MAX(0, ref_count - ?) WHERE digest = ?",
+                            arrayOf<Any>(committed, digest),
                         )
                     }
                 }
@@ -331,20 +390,60 @@ class AssetManifestStore(
         }
     }
 
-    /** Releases one specific `(ownerKey, digest)` claim. */
-    fun releaseOwnerAsset(ownerKey: String, digest: String): Boolean = synchronized(lock) {
+    /**
+     * Releases one committed claim (or one staged claim if no committed claim exists)
+     * for `(ownerKey, digest)`. Returns `true` if a claim was released.
+     */
+    fun releaseOwnerAsset(
+        ownerKey: String,
+        digest: String,
+        state: AssetOwnerState = AssetOwnerState.COMMITTED,
+    ): Boolean = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
-            val state = queryOwnerStateLocked(ownerKey, digest) ?: return false
-            db.delete(
-                "asset_owner",
-                "owner_key = ? AND digest = ?",
-                arrayOf(ownerKey, digest),
-            )
-            if (state == AssetOwnerState.COMMITTED.dbValue) {
+            val counts = queryOwnerCountsLocked(ownerKey, digest) ?: return false
+            val (committed, staged) = counts
+            val nextCommitted: Int
+            val nextStaged: Int
+            val decrementedCommitted: Int
+
+            when (state) {
+                AssetOwnerState.COMMITTED -> {
+                    if (committed <= 0) return false
+                    nextCommitted = committed - 1
+                    nextStaged = staged
+                    decrementedCommitted = 1
+                }
+                AssetOwnerState.STAGED -> {
+                    if (staged <= 0) return false
+                    nextCommitted = committed
+                    nextStaged = staged - 1
+                    decrementedCommitted = 0
+                }
+            }
+
+            if (nextCommitted == 0 && nextStaged == 0) {
+                db.delete(
+                    "asset_owner",
+                    "owner_key = ? AND digest = ?",
+                    arrayOf(ownerKey, digest),
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("committed_count", nextCommitted)
+                    put("staged_count", nextStaged)
+                }
+                db.update(
+                    "asset_owner",
+                    values,
+                    "owner_key = ? AND digest = ?",
+                    arrayOf(ownerKey, digest),
+                )
+            }
+            if (decrementedCommitted > 0) {
                 db.execSQL(
-                    "UPDATE asset_blob SET ref_count = MAX(0, ref_count - 1) WHERE digest = ?",
-                    arrayOf(digest),
+                    "UPDATE asset_blob SET ref_count = MAX(0, ref_count - ?) WHERE digest = ?",
+                    arrayOf<Any>(decrementedCommitted, digest),
                 )
             }
             db.setTransactionSuccessful()
@@ -357,6 +456,15 @@ class AssetManifestStore(
     /** Returns the blob record for [digest], or `null` if unknown. */
     fun getBlob(digest: String): AssetBlobRecord? = synchronized(lock) {
         queryBlobLocked(digest)
+    }
+
+    /** Returns all digests currently tracked by the manifest as a fast set. */
+    fun getAllBlobDigests(): Set<String> = synchronized(lock) {
+        val result = HashSet<String>()
+        db.rawQuery("SELECT digest FROM asset_blob", null).use { cursor ->
+            while (cursor.moveToNext()) result.add(cursor.getString(0))
+        }
+        result
     }
 
     /** Returns all blobs currently tracked by the manifest. */
@@ -376,7 +484,7 @@ class AssetManifestStore(
         result
     }
 
-    /** Returns all digests that have zero STAGED and zero COMMITTED owners. */
+    /** Returns all blobs that have zero staged AND zero committed claims. */
     fun findGarbageCandidates(): List<AssetBlobRecord> = synchronized(lock) {
         val result = ArrayList<AssetBlobRecord>()
         db.rawQuery(
@@ -385,7 +493,8 @@ class AssetManifestStore(
                    b.ref_count, b.atlas_slot, b.atlas_tier_px, b.atlas_gen, b.created_at_ms
             FROM asset_blob b
             WHERE NOT EXISTS (
-                SELECT 1 FROM asset_owner o WHERE o.digest = b.digest
+                SELECT 1 FROM asset_owner o
+                WHERE o.digest = b.digest AND (o.committed_count > 0 OR o.staged_count > 0)
             )
             """.trimIndent(),
             null,
@@ -393,6 +502,30 @@ class AssetManifestStore(
             while (cursor.moveToNext()) result.add(cursorToBlob(cursor))
         }
         result
+    }
+
+    /**
+     * Atomically deletes a single blob row ONLY if it has zero staged and zero committed claims.
+     * Returns the deleted [AssetBlobRecord], or `null` if it is missing or still referenced.
+     *
+     * Callers must hold the vault's per-digest stripe lock across this call and the subsequent
+     * file unlink to prevent manifest-to-unlink races with concurrent ingestion.
+     */
+    fun deleteBlobIfUnreferenced(digest: String): AssetBlobRecord? = synchronized(lock) {
+        db.beginTransactionNonExclusive()
+        try {
+            val hasOwners = db.rawQuery(
+                "SELECT 1 FROM asset_owner WHERE digest = ? AND (committed_count > 0 OR staged_count > 0) LIMIT 1",
+                arrayOf(digest),
+            ).use { it.moveToFirst() }
+            if (hasOwners) return null
+            val blob = queryBlobLocked(digest) ?: return null
+            db.delete("asset_blob", "digest = ?", arrayOf(digest))
+            db.setTransactionSuccessful()
+            blob
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /** Deletes a list of unreferenced blob rows. Guards against deleting any row with owners. */
@@ -403,7 +536,7 @@ class AssetManifestStore(
             val deleted = ArrayList<AssetBlobRecord>()
             for (digest in digests) {
                 val hasOwners = db.rawQuery(
-                    "SELECT 1 FROM asset_owner WHERE digest = ? LIMIT 1",
+                    "SELECT 1 FROM asset_owner WHERE digest = ? AND (committed_count > 0 OR staged_count > 0) LIMIT 1",
                     arrayOf(digest),
                 ).use { it.moveToFirst() }
                 if (!hasOwners) {
@@ -428,7 +561,10 @@ class AssetManifestStore(
     ) = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
-            db.execSQL("UPDATE asset_blob SET atlas_slot = ?, atlas_tier_px = 0, atlas_gen = ?", arrayOf<Any>(NO_ATLAS_SLOT, 0L))
+            db.execSQL(
+                "UPDATE asset_blob SET atlas_slot = ?, atlas_tier_px = 0, atlas_gen = ?",
+                arrayOf<Any>(NO_ATLAS_SLOT, 0L),
+            )
             val stmt = db.compileStatement(
                 "UPDATE asset_blob SET atlas_slot = ?, atlas_tier_px = ?, atlas_gen = ? WHERE digest = ?"
             )
@@ -464,10 +600,15 @@ class AssetManifestStore(
         }
     }
 
-    /** Returns the number of committed + staged owners referencing [digest]. */
+    /** Returns total claim multiplicity (committed + staged) for `(ownerKey, digest)`. */
+    fun getOwnerClaimCount(ownerKey: String, digest: String): Pair<Int, Int> = synchronized(lock) {
+        queryOwnerCountsLocked(ownerKey, digest) ?: (0 to 0)
+    }
+
+    /** Returns the number of distinct owners referencing [digest] with positive counts. */
     fun countOwners(digest: String): Int = synchronized(lock) {
         db.rawQuery(
-            "SELECT COUNT(*) FROM asset_owner WHERE digest = ?",
+            "SELECT COUNT(*) FROM asset_owner WHERE digest = ? AND (committed_count > 0 OR staged_count > 0)",
             arrayOf(digest),
         ).use { cursor ->
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
@@ -481,17 +622,16 @@ class AssetManifestStore(
         }
     }
 
-    /** Verifies schema integrity and detects any drift between `ref_count` and committed owners. */
+    /** Verifies schema integrity, ref-count parity, and absence of negative or dangling owner rows. */
     fun verifyIntegrity(): AssetManifestIntegrity = synchronized(lock) {
         val drifted = ArrayList<String>()
         db.rawQuery(
             """
             SELECT b.digest, b.ref_count,
-                   (SELECT COUNT(*) FROM asset_owner o
-                    WHERE o.digest = b.digest AND o.state = ?) AS actual_refs
+                   COALESCE((SELECT SUM(o.committed_count) FROM asset_owner o WHERE o.digest = b.digest), 0) AS actual_refs
             FROM asset_blob b
             """.trimIndent(),
-            arrayOf(AssetOwnerState.COMMITTED.dbValue),
+            null,
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val digest = cursor.getString(0)
@@ -500,6 +640,14 @@ class AssetManifestStore(
                 if (stored != actual) drifted.add(digest)
             }
         }
+        val negativeRows = db.rawQuery(
+            "SELECT COUNT(*) FROM asset_owner WHERE committed_count < 0 OR staged_count < 0",
+            null,
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val emptyRows = db.rawQuery(
+            "SELECT COUNT(*) FROM asset_owner WHERE committed_count = 0 AND staged_count = 0",
+            null,
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         val blobCount = db.rawQuery("SELECT COUNT(*) FROM asset_blob", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
@@ -511,24 +659,25 @@ class AssetManifestStore(
             blobCount = blobCount,
             ownerCount = ownerCount,
             driftedRefCountBlobs = drifted,
-            isHealthy = drifted.isEmpty(),
+            negativeCountRows = negativeRows,
+            emptyOwnerRows = emptyRows,
+            isHealthy = drifted.isEmpty() && negativeRows == 0 && emptyRows == 0,
         )
     }
 
-    /** Recomputes `asset_blob.ref_count` from authoritative `asset_owner` rows. */
+    /** Recomputes `asset_blob.ref_count` from authoritative `SUM(asset_owner.committed_count)` rows. */
     fun reconcileRefCounts(): Int = synchronized(lock) {
         db.beginTransactionNonExclusive()
         try {
             val before = verifyIntegrity().driftedRefCountBlobs.size
+            db.execSQL("DELETE FROM asset_owner WHERE committed_count = 0 AND staged_count = 0")
             db.execSQL(
                 """
                 UPDATE asset_blob
-                SET ref_count = (
-                    SELECT COUNT(*) FROM asset_owner o
-                    WHERE o.digest = asset_blob.digest AND o.state = ?
-                )
+                SET ref_count = COALESCE((
+                    SELECT SUM(o.committed_count) FROM asset_owner o WHERE o.digest = asset_blob.digest
+                ), 0)
                 """.trimIndent(),
-                arrayOf(AssetOwnerState.COMMITTED.dbValue),
             )
             db.setTransactionSuccessful()
             before
@@ -553,12 +702,12 @@ class AssetManifestStore(
             if (cursor.moveToFirst()) cursorToBlob(cursor) else null
         }
 
-    private fun queryOwnerStateLocked(ownerKey: String, digest: String): String? =
+    private fun queryOwnerCountsLocked(ownerKey: String, digest: String): Pair<Int, Int>? =
         db.rawQuery(
-            "SELECT state FROM asset_owner WHERE owner_key = ? AND digest = ?",
+            "SELECT committed_count, staged_count FROM asset_owner WHERE owner_key = ? AND digest = ?",
             arrayOf(ownerKey, digest),
         ).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
+            if (cursor.moveToFirst()) cursor.getInt(0) to cursor.getInt(1) else null
         }
 
     private fun cursorToBlob(cursor: android.database.Cursor): AssetBlobRecord = AssetBlobRecord(
@@ -577,7 +726,7 @@ class AssetManifestStore(
     )
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         const val ASSET_RECORD_VERSION = 1
         const val NO_ATLAS_SLOT = -1
 

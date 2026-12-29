@@ -27,8 +27,8 @@ data class CasBackupAssetEntry(
 
 /**
  * Isolated bridge connecting [ContentAddressedAssetVault] to:
- * - **#124 CAS v2 backup archives** (exact original PNG bytes, single-pass export & staged import)
- * - **#133 `CSG-v1` scenario graph store** (authoritative ref-count manifest export)
+ * - **#124 CAS v2 backup archives** (exact original PNG bytes, fail-closed export & strict entry parsing)
+ * - **#133 `CSG-v1` scenario graph store** (authoritative committed ref-count manifest export)
  *
  * Neither #124 nor #133 branches/defaults are modified by this bridge.
  */
@@ -37,15 +37,20 @@ class AssetVaultBackupBridge(
 ) {
 
     /**
-     * Exports every unique live asset once with verified SHA-256 + CRC32 integrity.
-     * Caller writes each [CasBackupAssetEntry.originalBytes] straight into the archive
-     * without re-encoding or duplicating shared condition images.
+     * Exports every unique requested asset once with verified SHA-256 + CRC32 integrity.
+     *
+     * **Fails closed:** throws [IOException] if any digest is invalid, missing from the manifest,
+     * or missing/corrupt on disk so backup archives are never silently incomplete.
      */
     suspend fun exportUniqueAssets(digests: Collection<String>): List<CasBackupAssetEntry> {
         val unique = LinkedHashSet(digests)
         val entries = ArrayList<CasBackupAssetEntry>(unique.size)
         for (digest in unique) {
-            val record = vault.manifest.getBlob(digest) ?: continue
+            if (!ContentAddressedAssetVault.isValidSha256Hex(digest)) {
+                throw IOException("Invalid SHA-256 digest for export: $digest")
+            }
+            val record = vault.manifest.getBlob(digest)
+                ?: throw IOException("Missing manifest record for export digest $digest")
             val bytes = vault.exportOriginalBytes(digest)
                 ?: throw IOException("Missing original blob for export digest $digest")
             entries.add(
@@ -62,6 +67,7 @@ class AssetVaultBackupBridge(
 
     /**
      * Imports a single CAS v2 archive entry into the vault in `STAGED` state under [transactionId].
+     * Validates entry name format and SHA-256 digest before touching the vault.
      * Caller calls [commitImport] after database commit or [rollbackImport] on error/cancellation;
      * rollback never deletes pre-existing committed shared assets.
      */
@@ -70,7 +76,18 @@ class AssetVaultBackupBridge(
         expectedDigest: String,
         pngBytes: ByteArray,
         orientationDeg: Int = 0,
+        archiveEntryName: String? = null,
     ): IngestedAsset {
+        if (!ContentAddressedAssetVault.isValidSha256Hex(expectedDigest)) {
+            throw IOException("Invalid expected CAS digest: $expectedDigest")
+        }
+        if (archiveEntryName != null) {
+            val parsed = parseCasArchiveEntryName(archiveEntryName)
+                ?: throw IOException("Invalid CAS archive entry name: $archiveEntryName")
+            if (parsed != expectedDigest) {
+                throw IOException("CAS archive entry digest mismatch: entry=$parsed expected=$expectedDigest")
+            }
+        }
         val actualDigest = ContentAddressedAssetVault.sha256Hex(pngBytes)
         if (actualDigest != expectedDigest) {
             throw IOException("CAS digest mismatch: expected=$expectedDigest actual=$actualDigest")
@@ -105,8 +122,19 @@ class AssetVaultBackupBridge(
         }
 
     companion object {
-        fun casArchiveEntryName(digest: String): String =
-            "assets/sha256_$digest.macrion.png"
+        private val CAS_ARCHIVE_ENTRY_REGEX =
+            Regex("""^assets/sha256_([0-9a-f]{64})\.macrion\.png$""")
+
+        fun casArchiveEntryName(digest: String): String {
+            require(ContentAddressedAssetVault.isValidSha256Hex(digest)) {
+                "Expected lowercase 64-hex SHA-256 digest, got: $digest"
+            }
+            return "assets/sha256_$digest.macrion.png"
+        }
+
+        /** Parses a #124 CAS v2 archive entry path and returns its lowercase SHA-256 digest, or `null`. */
+        fun parseCasArchiveEntryName(entryName: String): String? =
+            CAS_ARCHIVE_ENTRY_REGEX.matchEntire(entryName)?.groupValues?.get(1)
 
         fun importOwnerKey(transactionId: String): String =
             "import:$transactionId"

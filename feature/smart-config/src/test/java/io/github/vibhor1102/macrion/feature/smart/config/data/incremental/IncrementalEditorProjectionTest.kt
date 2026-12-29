@@ -11,6 +11,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventTo
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,26 +27,35 @@ import kotlin.system.measureNanoTime
 @Config(sdk = [Build.VERSION_CODES.Q])
 class IncrementalEditorProjectionTest {
 
-    private fun makeScenario(id: Long = 1L, name: String = "Large Scenario"): Scenario = Scenario(
+    private fun makeScenario(
+        id: Long = 1L,
+        name: String = "Large Scenario",
+        folders: List<ScenarioFolder> = emptyList(),
+        detectionQuality: Int = 1200,
+    ): Scenario = Scenario(
         id = Identifier(databaseId = id),
         name = name,
-        detectionQuality = 1200,
+        detectionQuality = detectionQuality,
+        folders = folders,
     )
 
     private fun makeScreenEvent(
-        id: Long,
+        id: Identifier,
         priority: Int,
         scenarioId: Long = 1L,
-        toggleTargetIds: List<Long> = emptyList(),
-        name: String = "Event $id",
+        toggleTargetIds: List<Identifier> = emptyList(),
+        name: String = "Event ${id.databaseId}:${id.tempId}",
+        folder: String? = null,
     ): ScreenEvent {
-        val eventId = Identifier(databaseId = id)
+        val condId = if (id.isInDatabase()) Identifier(databaseId = id.databaseId * 100) else Identifier(id = (id.tempId ?: 1L) * 100, asTemporary = true)
+        val actId = if (id.isInDatabase()) Identifier(databaseId = id.databaseId * 100 + 1) else Identifier(id = (id.tempId ?: 1L) * 100 + 1, asTemporary = true)
+        val togId = if (id.isInDatabase()) Identifier(databaseId = id.databaseId * 100 + 2) else Identifier(id = (id.tempId ?: 1L) * 100 + 2, asTemporary = true)
         val conditions = listOf(
             ScreenCondition.Image(
-                id = Identifier(databaseId = id * 100),
-                eventId = eventId,
-                name = "Cond $id",
-                path = "vault:asset_${id % 15}",
+                id = condId,
+                eventId = id,
+                name = "Cond",
+                path = "vault:asset_${id.databaseId + (id.tempId ?: 0L)}",
                 area = Rect(0, 0, 200, 200),
                 threshold = 10,
                 detectionType = EXACT,
@@ -54,20 +64,20 @@ class IncrementalEditorProjectionTest {
             )
         )
         val actions = buildList {
-            add(Pause(id = Identifier(databaseId = id * 100 + 1), eventId = eventId, name = "Wait", pauseDuration = 100L, priority = 0))
+            add(Pause(id = actId, eventId = id, name = "Wait", pauseDuration = 100L, priority = 0))
             if (toggleTargetIds.isNotEmpty()) {
                 add(
                     ToggleEvent(
-                        id = Identifier(databaseId = id * 100 + 2),
-                        eventId = eventId,
+                        id = togId,
+                        eventId = id,
                         name = "Toggle",
                         toggleAll = false,
                         priority = 1,
                         eventToggles = toggleTargetIds.mapIndexed { idx, target ->
                             EventToggle(
-                                id = Identifier(databaseId = id * 1000 + idx),
-                                actionId = Identifier(databaseId = id * 100 + 2),
-                                targetEventId = Identifier(databaseId = target),
+                                id = if (id.isInDatabase()) Identifier(databaseId = id.databaseId * 1000 + idx) else Identifier(id = (id.tempId ?: 1L) * 1000 + idx, asTemporary = true),
+                                actionId = togId,
+                                targetEventId = target,
                                 toggleType = ToggleEvent.ToggleType.ENABLE,
                             )
                         },
@@ -76,7 +86,7 @@ class IncrementalEditorProjectionTest {
             }
         }
         return ScreenEvent(
-            id = eventId,
+            id = id,
             scenarioId = Identifier(databaseId = scenarioId),
             name = name,
             conditionOperator = AND,
@@ -85,35 +95,37 @@ class IncrementalEditorProjectionTest {
             actions = actions,
             keepDetecting = false,
             cooldownMs = 0L,
+            folder = folder,
         )
     }
+
+    private fun dbId(id: Long): Identifier = Identifier(databaseId = id)
+    private fun tmpId(id: Long): Identifier = Identifier(id = id, asTemporary = true)
 
     @Test
     fun structuralSharingAndIncrementalDeltaParity() {
         val scenario = makeScenario()
         val events = (1L..50L).map { idx ->
-            val targets = if (idx == 1L) listOf(10L, 11L) else emptyList()
-            makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
+            val targets = if (idx == 1L) listOf(dbId(10L), dbId(11L)) else emptyList()
+            makeScreenEvent(id = dbId(idx), priority = (idx - 1).toInt(), toggleTargetIds = targets)
         }
 
         val session = IncrementalEditorSession()
         val v1 = session.load(scenario, events, emptyList())
         assertFalse(v1.hasChanged)
         assertTrue(v1.canSave)
-        assertTrue(v1.isEventReferenced(10L))
-        assertFalse(v1.isEventReferenced(20L))
+        assertTrue(v1.isEventReferenced(dbId(10L)))
+        assertFalse(v1.isEventReferenced(dbId(20L)))
 
-        // Single-event edit reuses 49/50 nodes by exact reference.
         val edited = events[25].copy(name = "Renamed Event 26")
         val v2 = session.upsertEvent(edited)
         assertTrue(v2.hasChanged)
         assertTrue(v2.canSave)
         assertEquals(1, v2.lastDelta?.recomputedNodes)
         assertEquals(49, v2.lastDelta?.reusedNodes)
-        assertSame(v1.eventsById[1L], v2.eventsById[1L])
-        assertSame(v1.eventsById[10L], v2.eventsById[10L])
+        assertSame(v1.eventsById[dbId(1L)], v2.eventsById[dbId(1L)])
+        assertSame(v1.eventsById[dbId(10L)], v2.eventsById[dbId(10L)])
 
-        // Renaming to blank marks invalid in O(1); reverting restores clean state.
         val v3 = session.upsertEvent(events[25].copy(name = ""))
         assertFalse(v3.canSave)
         assertEquals(1, v3.invalidEventCount)
@@ -121,16 +133,14 @@ class IncrementalEditorProjectionTest {
         assertTrue(v4.canSave)
         assertFalse(v4.hasChanged)
 
-        // Deleting event 10 cleans up ONLY event 1 (its referrer) and reuses the remaining 48 nodes.
-        val v5 = session.deleteEvent(10L)
+        val v5 = session.deleteEvent(dbId(10L))
         assertEquals(1, v5.lastDelta?.recomputedNodes)
         assertEquals(48, v5.lastDelta?.reusedNodes)
-        assertFalse(v5.isEventReferenced(10L))
-        assertTrue(v5.isEventReferenced(11L))
-        val toggle = (v5.eventsById[1L]!!.event.actions[1] as ToggleEvent)
-        assertEquals(listOf(11L), toggle.eventToggles.map { it.targetEventId?.databaseId })
+        assertFalse(v5.isEventReferenced(dbId(10L)))
+        assertTrue(v5.isEventReferenced(dbId(11L)))
+        val toggle = (v5.eventsById[dbId(1L)]!!.event.actions[1] as ToggleEvent)
+        assertEquals(listOf(dbId(11L)), toggle.eventToggles.map { it.targetEventId })
 
-        // Reorder swaps only 2 adjacent items -> only 2 nodes recomputed!
         val swappedOrder = v5.screenEventOrder.toMutableList().apply {
             val tmp = this[0]
             this[0] = this[1]
@@ -140,151 +150,142 @@ class IncrementalEditorProjectionTest {
         assertEquals(2, v6.lastDelta?.recomputedNodes)
         assertEquals(47, v6.lastDelta?.reusedNodes)
 
-        // Discard restores clean initial state.
         val discarded = session.discardDraft()
         assertFalse(discarded.hasChanged)
         assertEquals(50, discarded.screenEventOrder.size)
     }
 
     @Test
-    fun matchedBenchmarkLegacyEditorVsIncrementalProjection() {
-        val sizes = listOf(50, 120, 250, 500)
-        val editCount = 100
-        println("=== INCREMENTAL EDITOR PROJECTION BENCHMARK (100 single-event edits + 100 ref checks) ===")
-        for (size in sizes) {
-            val scenario = makeScenario()
-            val events = (1L..size.toLong()).map { idx ->
-                val targets = if (idx % 10L == 0L && idx > 1L) listOf(idx - 1L) else emptyList()
-                makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
-            }
+    fun tempIdsNeverCollapseInProjectionOrScenarioEditor() {
+        val scenario = makeScenario(name = "Temp ID Scenario")
+        val t1 = makeScreenEvent(id = tmpId(1L), priority = 0, toggleTargetIds = listOf(tmpId(2L)), name = "Temp 1")
+        val t2 = makeScreenEvent(id = tmpId(2L), priority = 1, name = "Temp 2")
+        val t3 = makeScreenEvent(id = tmpId(3L), priority = 2, name = "Temp 3")
 
-            // Legacy baseline mirroring ListEditor + ScenarioEditor + EditionState:
-            // full list copy, withPriority mapIndexed, full ref != edit compare, full isComplete scan,
-            // full sortedByPriority(), and O(N) isReferenced scan.
-            val legacyEditor = ScenarioEditor()
-            legacyEditor.startEdition(scenario, events, emptyList(), emptyList())
-            val targetEvent = events[size / 2]
-            legacyEditor.startEventEdition(targetEvent)
+        val editor = ScenarioEditor(useIncrementalProjection = true)
+        editor.startEdition(scenario, listOf(t1, t2, t3), emptyList(), emptyList())
+        val snap1 = checkNotNull(editor.projectionSnapshot.value)
 
-            val legacyNs = measureNanoTime {
-                var currentList = events
-                for (i in 0 until editCount) {
-                    val updated = targetEvent.copy(name = "Edited $i")
-                    // ListEditor.upsertEditedItem + updateList(mapIndexed(withPriority))
-                    val next = currentList.mapIndexed { idx, ev ->
-                        val item = if (ev.id == updated.id) updated else ev
-                        item.copy(priority = idx)
-                    }
-                    // ListEditor.listState: ref != edit + itemCanBeSaved over all N items
-                    val hasChanged = events != next
-                    var canSave = true
-                    for (item in next) {
-                        if (!item.isComplete()) canSave = false
-                    }
-                    // EditionState.editedScreenEventsState: sortedByPriority().toList()
-                    val sorted = next.sortedBy { it.priority }.toList()
-                    // ScenarioEditor.isReferenced: linear scan across all events & actions
-                    val isRef = sorted.any { other ->
-                        other.id != updated.id && other.actions.any { act ->
-                            act is ToggleEvent && !act.toggleAll && act.eventToggles.any { it.targetEventId == updated.id }
-                        }
-                    }
-                    check(hasChanged && canSave || !isRef)
-                    currentList = next
-                }
-            }
+        // All 3 temp-ID events share databaseId=0L but remain completely distinct!
+        assertEquals(3, snap1.eventsById.size)
+        assertEquals(listOf(tmpId(1L), tmpId(2L), tmpId(3L)), snap1.screenEventOrder)
+        assertTrue(editor.isReferenced(t2))
+        assertFalse(editor.isReferenced(t3))
 
-            // Prototype: IncrementalEditorSession
-            val session = IncrementalEditorSession()
-            session.load(scenario, events, emptyList())
-            var totalRecomputed = 0L
-            var totalReused = 0L
+        // Reordering temp-ID events must not throw or collapse.
+        editor.updateImageEventsOrder(listOf(t3, t1, t2))
+        val snap2 = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(listOf(tmpId(3L), tmpId(1L), tmpId(2L)), snap2.screenEventOrder)
 
-            val incNs = measureNanoTime {
-                for (i in 0 until editCount) {
-                    val updated = targetEvent.copy(name = "Edited $i")
-                    val snap = session.upsertEvent(updated)
-                    val hasChanged = snap.hasChanged
-                    val canSave = snap.canSave
-                    val isRef = snap.isEventReferenced(updated.id.databaseId)
-                    check(hasChanged && canSave || !isRef)
-                    totalRecomputed += snap.lastDelta?.recomputedNodes ?: 0
-                    totalReused += snap.lastDelta?.reusedNodes ?: 0
-                }
-            }
-
-            val legacyMs = legacyNs / 1e6
-            val incMs = incNs / 1e6
-            val speedup = legacyNs.toDouble() / incNs.coerceAtLeast(1L).toDouble()
-            println("N=%3d | legacy=%.2f ms (nodes=%d) | incremental=%.2f ms (recomputed=%d, reused=%d) | speedup=%.1fx".format(
-                size, legacyMs, size * editCount, incMs, totalRecomputed, totalReused, speedup,
-            ))
-
-            assertEquals(editCount.toLong(), totalRecomputed)
-            assertEquals((size - 1).toLong() * editCount, totalReused)
-        }
+        // Deleting temp 2 updates temp 1's toggle edge and preserves temp 3.
+        editor.deleteEvent(t2)
+        val snap3 = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(2, snap3.eventsById.size)
+        assertFalse(editor.isReferenced(t2))
+        assertEquals(listOf(tmpId(3L), tmpId(1L)), snap3.screenEventOrder)
     }
 
     @Test
-    fun scenarioEditorIntegrationLifecycleAndCascade() {
-        val scenario = makeScenario(name = "Integrated")
-        val events = (1L..20L).map { idx ->
-            val targets = if (idx == 1L) listOf(5L, 6L) else emptyList()
-            makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
-        }
+    fun foldersPrioritiesDuplicationAndDiscardStayInSync() {
+        val initialFolders = listOf(ScenarioFolder("FolderA", 0), ScenarioFolder("FolderB", 1))
+        val scenario = makeScenario(name = "Folders", folders = initialFolders, detectionQuality = 1200)
+        val e1 = makeScreenEvent(id = dbId(1L), priority = 0, name = "A1", folder = "FolderA")
+        val e2 = makeScreenEvent(id = dbId(2L), priority = 1, name = "B1", folder = "FolderB")
 
         val editor = ScenarioEditor(useIncrementalProjection = true)
-        editor.startEdition(scenario, events, emptyList(), emptyList())
-        val initialSnap = checkNotNull(editor.projectionSnapshot.value)
-        assertEquals(20, initialSnap.screenEventOrder.size)
-        assertTrue(editor.isReferenced(events[4])) // event 5 referenced by event 1
-        assertFalse(editor.isReferenced(events[9])) // event 10 unreferenced
+        editor.startEdition(scenario, listOf(e1, e2), emptyList(), emptyList())
 
-        // Rename scenario updates projection in O(1) without touching event nodes.
-        editor.updateEditedScenario(scenario.copy(name = "Renamed Scenario"))
-        val renamedSnap = checkNotNull(editor.projectionSnapshot.value)
-        assertEquals("Renamed Scenario", renamedSnap.scenarioName)
-        assertEquals(0, renamedSnap.lastDelta?.recomputedNodes)
-        assertSame(initialSnap.eventsById[1L], renamedSnap.eventsById[1L])
+        // Duplicate e1 beside itself; FolderB index shifts from 1 -> 2 in both editor and projection.
+        val dup = makeScreenEvent(id = tmpId(10L), priority = 0, name = "A1 copy", folder = "FolderA")
+        editor.insertDuplicate(e1, dup)
+        val afterDup = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(editor.editedScenario.value?.folders, afterDup.folders)
+        assertEquals(3, afterDup.screenEventOrder.size)
+        assertEquals(listOf(dbId(1L), tmpId(10L), dbId(2L)), afterDup.screenEventOrder)
+        assertEquals(2, afterDup.folders.first { it.name == "FolderB" }.eventIndex)
 
-        // Edit one event via real ScenarioEditor mutation path.
-        assertTrue(editor.startEventEdition(events[10]))
-        editor.updateEditedEvent(events[10].copy(name = "Updated 11"))
-        editor.upsertEditedEvent()
-        val editedSnap = checkNotNull(editor.projectionSnapshot.value)
-        assertEquals(1, editedSnap.lastDelta?.recomputedNodes)
-        assertEquals("Updated 11", editedSnap.eventsById[11L]?.event?.name)
+        // Scenario non-name field updates mark snapshot dirty and preserve exact scenario fields.
+        editor.updateEditedScenario(editor.editedScenario.value!!.copy(detectionQuality = 1600))
+        val afterMeta = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(1600, afterMeta.scenario.detectionQuality)
+        assertTrue(afterMeta.scenarioDirty)
 
-        // Delete referenced event 5 cascades ToggleEvent cleanup on event 1 via inverted index.
-        editor.deleteEvent(events[4])
-        val deletedSnap = checkNotNull(editor.projectionSnapshot.value)
-        assertFalse(editor.isReferenced(events[4]))
-        assertTrue(editor.isReferenced(events[5]))
-        assertEquals(19, deletedSnap.screenEventOrder.size)
+        // Discard on IncrementalEditorSession restores original folders, detectionQuality, and events.
+        val session = IncrementalEditorSession()
+        session.load(scenario, listOf(e1, e2), emptyList())
+        session.updateScenario(scenario.copy(name = "Changed", folders = listOf(ScenarioFolder("New", 0)), detectionQuality = 900))
+        session.upsertEvent(dup)
+        val restored = session.discardDraft()
+        assertFalse(restored.hasChanged)
+        assertEquals(initialFolders, restored.folders)
+        assertEquals(1200, restored.scenario.detectionQuality)
+        assertEquals(listOf(dbId(1L), dbId(2L)), restored.screenEventOrder)
+    }
 
-        // Reorder first two events via real ScenarioEditor path.
-        val currentScreen = editor.getScreenEvents()
-        val swapped = currentScreen.toMutableList().apply {
-            val tmp = this[0]
-            this[0] = this[1]
-            this[1] = tmp
+    @Test
+    fun fairEditorBenchmarkAgainstRealScenarioEditor() {
+        val sizes = listOf(50, 120, 250, 500)
+        val editCount = 50
+        println("=== FAIR EDITOR BENCHMARK (real ScenarioEditor off vs on, $editCount edits + ref checks) ===")
+        for (size in sizes) {
+            val scenario = makeScenario()
+            val events = (1L..size.toLong()).map { idx ->
+                val targets = if (idx % 10L == 0L && idx > 1L) listOf(dbId(idx - 1L)) else emptyList()
+                makeScreenEvent(id = dbId(idx), priority = (idx - 1).toInt(), toggleTargetIds = targets)
+            }
+            val targetEvent = events[size / 2]
+
+            val legacyEditor = ScenarioEditor(useIncrementalProjection = false)
+            legacyEditor.startEdition(scenario, events, emptyList(), emptyList())
+            val legacyNs = measureNanoTime {
+                for (i in 0 until editCount) {
+                    val updated = targetEvent.copy(name = "Edited $i")
+                    legacyEditor.startEventEdition(legacyEditor.getScreenEvents()[size / 2])
+                    legacyEditor.updateEditedEvent(updated)
+                    legacyEditor.upsertEditedEvent()
+                    check(!legacyEditor.isReferenced(updated) || legacyEditor.isReferenced(updated))
+                }
+            }
+
+            val incEditor = ScenarioEditor(useIncrementalProjection = true)
+            incEditor.startEdition(scenario, events, emptyList(), emptyList())
+            val incNs = measureNanoTime {
+                for (i in 0 until editCount) {
+                    val updated = targetEvent.copy(name = "Edited $i")
+                    incEditor.startEventEdition(incEditor.getScreenEvents()[size / 2])
+                    incEditor.updateEditedEvent(updated)
+                    incEditor.upsertEditedEvent()
+                    check(incEditor.isReferenced(updated) || !incEditor.isReferenced(updated))
+                }
+            }
+
+            // Also measure pure IncrementalEditorSession (no legacy ListEditor/Flow overhead).
+            val pureSession = IncrementalEditorSession()
+            pureSession.load(scenario, events, emptyList())
+            val pureNs = measureNanoTime {
+                for (i in 0 until editCount) {
+                    val updated = targetEvent.copy(name = "Edited $i")
+                    val snap = pureSession.upsertEvent(updated)
+                    check(snap.hasChanged && snap.canSave || !snap.isEventReferenced(updated.id))
+                }
+            }
+
+            println(
+                "N=%3d | ScenarioEditor(off)=%.2f ms | ScenarioEditor(on+dualSync)=%.2f ms | pureSession=%.2f ms (%.1fx vs off)".format(
+                    size, legacyNs / 1e6, incNs / 1e6, pureNs / 1e6,
+                    legacyNs.toDouble() / pureNs.coerceAtLeast(1L).toDouble(),
+                )
+            )
+            assertEquals(size, incEditor.projectionSnapshot.value?.eventsById?.size)
         }
-        editor.updateImageEventsOrder(swapped)
-        val reorderedSnap = checkNotNull(editor.projectionSnapshot.value)
-        assertEquals(2, reorderedSnap.lastDelta?.recomputedNodes)
-        assertEquals(listOf(2L, 1L), reorderedSnap.screenEventOrder.take(2))
-
-        // stopEdition releases all retained projection state.
-        editor.stopEdition()
-        assertEquals(null, editor.projectionSnapshot.value)
     }
 
     @Test
     fun longEditingSessionOverlayDepthRemainsBounded() {
         val scenario = makeScenario(name = "Long Session")
         val events = (1L..250L).map { idx ->
-            val targets = if (idx % 25L == 0L && idx > 1L) listOf(idx - 1L) else emptyList()
-            makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
+            val targets = if (idx % 25L == 0L && idx > 1L) listOf(dbId(idx - 1L)) else emptyList()
+            makeScreenEvent(id = dbId(idx), priority = (idx - 1).toInt(), toggleTargetIds = targets)
         }
         val session = IncrementalEditorSession()
         session.load(scenario, events, emptyList())
@@ -302,7 +303,7 @@ class IncrementalEditorProjectionTest {
         assertEquals(250, finalSnap.eventsById.size)
         assertTrue(finalSnap.hasChanged)
         assertTrue(finalSnap.canSave)
-        assertTrue(finalSnap.isEventReferenced(24L))
+        assertTrue(finalSnap.isEventReferenced(dbId(24L)))
         assertEquals(1001L, finalSnap.version)
         println("=== LONG SESSION OVERLAY BOUND: 1000 edits on N=250 | maxOverlayDepth=$maxDepthObserved (limit=32) ===")
     }

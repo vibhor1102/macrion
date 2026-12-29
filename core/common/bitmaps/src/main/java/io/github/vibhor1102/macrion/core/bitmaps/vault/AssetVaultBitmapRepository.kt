@@ -4,16 +4,27 @@ import android.graphics.Bitmap
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.bitmaps.MigratedConditionBitmap
 import java.io.PrintWriter
-import kotlin.math.max
+
+/**
+ * Explicit opt-in interface for UI preview callers that can safely accept a thumbnail-tier bitmap
+ * served from the read-only `mmap` atlas (possibly `RGB_565` if configured).
+ *
+ * Detection and full-resolution callers MUST continue calling [BitmapRepository.getImageConditionBitmap],
+ * which always decodes from the immutable original PNG blob.
+ */
+interface ConditionPreviewBitmapProvider {
+    suspend fun getConditionPreviewFromAtlas(path: String, maxDimensionPx: Int): Bitmap?
+}
 
 /**
  * Opt-in [BitmapRepository] facade backed by [ContentAddressedAssetVault].
  *
- * Routing contract:
- * - `vault:<sha256>` with positive target dimensions fitting within `atlasSlotSizePx` ->
- *   **zero-decode `mmap` atlas read** (no full-resolution bitmap allocation).
- * - `vault:<sha256>` with `(0, 0)` or target dimensions exceeding `atlasSlotSizePx` ->
- *   **exact original PNG decode** (detection & full-res fidelity guaranteed).
+ * Routing contract (fidelity-safe):
+ * - [getImageConditionBitmap] for `vault:<sha256>` -> **ALWAYS** decodes from the immutable
+ *   original ARGB_8888 PNG blob, even when positive scaled `(width, height)` dimensions are
+ *   requested (so small button templates used in detection never receive lossy preview atlas pixels).
+ * - [getConditionPreviewFromAtlas] for `vault:<sha256>` -> serves directly from the `mmap`
+ *   packed atlas when `maxDimensionPx` fits inside `atlasSlotSizePx` (zero PNG decode).
  * - Legacy non-vault paths -> delegated transparently to [fallback].
  *
  * Production defaults remain unchanged unless explicitly opted in.
@@ -22,7 +33,7 @@ class AssetVaultBitmapRepository(
     private val vault: ContentAddressedAssetVault,
     private val fallback: BitmapRepository,
     private val defaultOwnerKey: String = "default",
-) : BitmapRepository {
+) : BitmapRepository, ConditionPreviewBitmapProvider {
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
         vault.ingestBitmap(defaultOwnerKey, bitmap).uri
@@ -40,17 +51,28 @@ class AssetVaultBitmapRepository(
         return legacy.isEmpty() || fallback.conditionImageFilesExist(legacy)
     }
 
+    /**
+     * Always decodes from the immutable original PNG blob so detection callers requesting
+     * positive scaled dimensions never receive a lossy or pre-scaled preview atlas bitmap.
+     */
     override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? {
         if (width < 0 || height < 0) return null
         val digest = ContentAddressedAssetVault.parseDigestOrNull(path)
             ?: return fallback.getImageConditionBitmap(path, width, height)
 
-        val maxRequested = max(width, height)
-        return if (width > 0 && height > 0 && maxRequested <= vault.atlasSlotSizePx) {
-            vault.loadThumbnail(digest, requestedMaxPx = maxRequested)
-        } else {
-            vault.loadForDetection(digest, targetWidth = width, targetHeight = height)
-        }
+        return vault.loadForDetection(digest, targetWidth = width, targetHeight = height)
+    }
+
+    /**
+     * Explicit preview-only fast path that reads from the `mmap` thumbnail atlas when
+     * `maxDimensionPx` fits within the atlas tier.
+     */
+    override suspend fun getConditionPreviewFromAtlas(path: String, maxDimensionPx: Int): Bitmap? {
+        if (maxDimensionPx <= 0) return null
+        val digest = ContentAddressedAssetVault.parseDigestOrNull(path)
+            ?: return fallback.getImageConditionBitmap(path, maxDimensionPx, maxDimensionPx)
+
+        return vault.loadThumbnail(digest, requestedMaxPx = maxDimensionPx)
     }
 
     override fun getDisplayRecorderBitmap(width: Int, height: Int): Bitmap =
@@ -92,7 +114,8 @@ class AssetVaultBitmapRepository(
         writer.println(
             "$prefix* AssetVaultBitmapRepository: atlas=${m.atlasEntryCount} slots (gen=${m.atlasGeneration}), " +
                 "hits=${m.atlasHits}, misses=${m.atlasMisses}, dedup=${m.deduplicatedAssets}, " +
-                "fullDecodes=${m.fullResolutionDecodes}, peakBytes=${m.peakActiveDecodeBytes}"
+                "fullDecodes=${m.fullResolutionDecodes}, orphansRemoved=${m.orphanFilesRemoved}, " +
+                "peakBytes=${m.peakActiveDecodeBytes}"
         )
         fallback.dump(writer, prefix)
     }

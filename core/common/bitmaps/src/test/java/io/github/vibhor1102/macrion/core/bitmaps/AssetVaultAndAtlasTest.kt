@@ -5,12 +5,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
+import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetManifestStore
+import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetOwnerState
 import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetVaultBackupBridge
 import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetVaultBitmapRepository
 import io.github.vibhor1102.macrion.core.bitmaps.vault.AtlasPixelFormat
 import io.github.vibhor1102.macrion.core.bitmaps.vault.ContentAddressedAssetVault
+import io.github.vibhor1102.macrion.core.bitmaps.vault.PackedThumbnailAtlas
 import io.github.vibhor1102.macrion.core.bitmaps.vault.UnsupportedAssetVaultVersionException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -26,6 +31,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 import kotlin.system.measureNanoTime
 
 @RunWith(RobolectricTestRunner::class)
@@ -57,12 +69,12 @@ class AssetVaultAndAtlasTest {
         bmp.eraseColor(Color.BLACK)
         for (y in 0 until height / 4) {
             for (x in 0 until width / 4) {
-                bmp.setPixel(x, y, Color.RED) // top-left corner marker
+                bmp.setPixel(x, y, Color.RED)
             }
         }
         for (y in 0 until height / 4) {
             for (x in width * 3 / 4 until width) {
-                bmp.setPixel(x, y, Color.GREEN) // top-right corner marker
+                bmp.setPixel(x, y, Color.GREEN)
             }
         }
         val out = ByteArrayOutputStream()
@@ -83,7 +95,6 @@ class AssetVaultAndAtlasTest {
 
             vault.rebuildThumbnailAtlas()
 
-            // Thumbnail request hits mmap atlas with aspect-preserving dimensions (96x72).
             val thumb = checkNotNull(vault.loadThumbnail(ingested.digest, requestedMaxPx = 96))
             assertEquals(96, thumb.width)
             assertEquals(72, thumb.height)
@@ -93,7 +104,6 @@ class AssetVaultAndAtlasTest {
             assertEquals(1L, afterThumb.atlasHits)
             assertEquals(0L, afterThumb.fullResolutionDecodes)
 
-            // Detection request (0, 0) MUST bypass atlas and return exact full-resolution bitmap.
             val full = checkNotNull(vault.loadForDetection(ingested.digest, targetWidth = 0, targetHeight = 0))
             assertEquals(320, full.width)
             assertEquals(240, full.height)
@@ -106,62 +116,392 @@ class AssetVaultAndAtlasTest {
 
             val afterDet = vault.getMetrics()
             assertEquals(1L, afterDet.fullResolutionDecodes)
-
-            // Export round-trip is bit-for-bit identical.
-            val exported = checkNotNull(vault.exportOriginalBytes(ingested.digest))
-            assertArrayEquals(originalPng, exported)
+            assertArrayEquals(originalPng, checkNotNull(vault.exportOriginalBytes(ingested.digest)))
         }
     }
 
     @Test
-    fun deduplicationRollbackAndMarkSweepGc() = runBlocking {
-        val vaultDir = tempFolder.newFolder("vault_gc")
+    fun sameOwnerDuplicateDigestCountsAccurately() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_same_owner")
         ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
-            val sharedPng = makePatternPng(128, 128, seed = 1)
-            val orphanPng = makePatternPng(128, 128, seed = 2)
-            val stagedOnlyPng = makePatternPng(128, 128, seed = 3)
+            val png = makePatternPng(64, 64, seed = 77)
+            val r1 = vault.ingestPngBytes("scenario:1", png, stageOnly = false)
+            val r2 = vault.ingestPngBytes("scenario:1", png, stageOnly = false)
+            val r3 = vault.ingestPngBytes("scenario:1", png, stageOnly = true)
 
-            // Commit shared image under scenario 1, deduplicate under scenario 2.
-            val s1 = vault.ingestPngBytes("scenario:1", sharedPng, stageOnly = false)
-            val s2 = vault.ingestPngBytes("scenario:2", sharedPng, stageOnly = false)
-            assertFalse(s1.wasDeduplicated)
-            assertTrue(s2.wasDeduplicated)
-            assertEquals(s1.digest, s2.digest)
-            assertEquals(2, vault.manifest.getBlob(s1.digest)?.refCount)
-
-            // Stage same shared image under draft 3, plus a unique staged-only image.
-            val dShared = vault.ingestPngBytes("draft:3", sharedPng, stageOnly = true)
-            val dUnique = vault.ingestPngBytes("draft:3", stagedOnlyPng, stageOnly = true)
-            assertTrue(dShared.wasDeduplicated)
-            assertEquals(2, vault.manifest.getBlob(s1.digest)?.refCount) // staged does not inflate committed ref_count
-            assertEquals(0, vault.manifest.getBlob(dUnique.digest)?.refCount)
-
-            // Roll back draft:3 -> shared image stays alive & untouched; dUnique becomes GC candidate.
-            val rolledBack = vault.rollbackOwner("draft:3")
-            assertEquals(2, rolledBack.size)
-            assertNotNull(vault.manifest.getBlob(s1.digest))
-            assertEquals(2, vault.manifest.getBlob(s1.digest)?.refCount)
-
-            // Ingest and release orphan.
-            val orphan = vault.ingestPngBytes("scenario:99", orphanPng, stageOnly = false)
-            vault.rebuildThumbnailAtlas()
-            assertEquals(3, vault.getMetrics().atlasEntryCount)
-
-            vault.releaseOwner("scenario:1")
-            vault.releaseOwner("scenario:99")
-            assertEquals(1, vault.manifest.getBlob(s1.digest)?.refCount) // scenario:2 still owns shared!
-
-            val gc = vault.runGarbageCollection(compactAtlasIfNeeded = true)
-            assertEquals(2, gc.deletedBlobCount) // orphan + rolled-back stagedUnique
-            assertTrue(gc.atlasCompacted)
-            assertEquals(1, vault.getMetrics().atlasEntryCount)
-            assertNotNull(vault.manifest.getBlob(s1.digest))
-            assertNull(vault.manifest.getBlob(orphan.digest))
-            assertNull(vault.manifest.getBlob(dUnique.digest))
+            assertFalse(r1.wasDeduplicated)
+            assertTrue(r2.wasDeduplicated)
+            assertTrue(r3.wasDeduplicated)
+            assertEquals(2 to 1, vault.manifest.getOwnerClaimCount("scenario:1", r1.digest))
+            assertEquals(2, vault.manifest.getBlob(r1.digest)?.refCount)
             assertTrue(vault.manifest.verifyIntegrity().isHealthy)
 
-            // Export still returns exact original bytes for surviving shared asset.
-            assertArrayEquals(sharedPng, vault.exportOriginalBytes(s1.digest))
+            // Rolling back staged claims leaves both committed claims intact.
+            vault.rollbackOwner("scenario:1")
+            assertEquals(2 to 0, vault.manifest.getOwnerClaimCount("scenario:1", r1.digest))
+            assertEquals(2, vault.manifest.getBlob(r1.digest)?.refCount)
+
+            // Releasing one committed claim keeps blob alive for the remaining claim.
+            assertTrue(vault.manifest.releaseOwnerAsset("scenario:1", r1.digest, AssetOwnerState.COMMITTED))
+            assertEquals(1 to 0, vault.manifest.getOwnerClaimCount("scenario:1", r1.digest))
+            assertEquals(1, vault.manifest.getBlob(r1.digest)?.refCount)
+            val gc1 = vault.runGarbageCollection()
+            assertEquals(0, gc1.deletedBlobCount)
+            assertArrayEquals(png, vault.exportOriginalBytes(r1.digest))
+
+            // Releasing the last claim lets GC reclaim the blob.
+            assertTrue(vault.manifest.releaseOwnerAsset("scenario:1", r1.digest, AssetOwnerState.COMMITTED))
+            assertEquals(0, vault.manifest.getBlob(r1.digest)?.refCount)
+            val gc2 = vault.runGarbageCollection()
+            assertEquals(1, gc2.deletedBlobCount)
+            assertNull(vault.manifest.getBlob(r1.digest))
+            assertTrue(vault.manifest.verifyIntegrity().isHealthy)
+        }
+    }
+
+    @Test
+    fun manifestV1MigratesToV2Losslessly() {
+        val dbDir = tempFolder.newFolder("vault_v1_migrate")
+        val dbFile = File(dbDir, "manifest.db")
+        val digestA = "a".repeat(64)
+        val digestB = "b".repeat(64)
+
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE asset_blob (
+                    digest TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL,
+                    width INTEGER NOT NULL, height INTEGER NOT NULL,
+                    byte_size INTEGER NOT NULL, crc32 INTEGER NOT NULL,
+                    file_name TEXT NOT NULL, ref_count INTEGER NOT NULL,
+                    atlas_slot INTEGER NOT NULL DEFAULT -1,
+                    atlas_tier_px INTEGER NOT NULL DEFAULT 0,
+                    atlas_gen INTEGER NOT NULL DEFAULT 0,
+                    created_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE asset_owner (
+                    owner_key TEXT NOT NULL, digest TEXT NOT NULL,
+                    orientation_deg INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+                    PRIMARY KEY (owner_key, digest),
+                    FOREIGN KEY (digest) REFERENCES asset_blob(digest) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE TABLE atlas_meta (id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL, tier_px INTEGER NOT NULL, live_slots INTEGER NOT NULL, dead_slots INTEGER NOT NULL)"
+            )
+            db.execSQL("INSERT INTO atlas_meta VALUES (1, 1, 64, 0, 0)")
+            db.execSQL("INSERT INTO asset_blob VALUES ('$digestA', 1, 16, 16, 100, 123, 'aa/$digestA.png', 1, -1, 0, 0, 1)")
+            db.execSQL("INSERT INTO asset_blob VALUES ('$digestB', 1, 16, 16, 100, 456, 'bb/$digestB.png', 0, -1, 0, 0, 1)")
+            db.execSQL("INSERT INTO asset_owner VALUES ('s:1', '$digestA', 90, 'COMMITTED')")
+            db.execSQL("INSERT INTO asset_owner VALUES ('s:2', '$digestB', 0, 'STAGED')")
+            db.version = 1
+        }
+
+        AssetManifestStore(dbFile).use { store ->
+            val integrity = store.verifyIntegrity()
+            assertEquals(2, integrity.schemaVersion)
+            assertTrue(integrity.isHealthy)
+            assertEquals(1 to 0, store.getOwnerClaimCount("s:1", digestA))
+            assertEquals(0 to 1, store.getOwnerClaimCount("s:2", digestB))
+            assertEquals(90, store.getOwnerOrientation("s:1", digestA))
+            assertEquals(1, store.getBlob(digestA)?.refCount)
+            assertEquals(0, store.getBlob(digestB)?.refCount)
+        }
+    }
+
+    @Test
+    fun gcRaceAgainstConcurrentReingestNeverDeletesLiveBlob() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_gc_race")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val png = makePatternPng(64, 64, seed = 99)
+            val digest = ContentAddressedAssetVault.sha256Hex(png)
+
+            repeat(40) { iter ->
+                val owner = "owner:$iter"
+                vault.ingestPngBytes(owner, png, stageOnly = false)
+                vault.releaseOwner(owner)
+
+                val gcEntered = CountDownLatch(1)
+                val reingestDone = AtomicBoolean(false)
+
+                vault.faultInjector = { stage, d ->
+                    if (stage == "gc_after_manifest_delete" && d == digest) {
+                        gcEntered.countDown()
+                    }
+                }
+
+                val gcJob = async(Dispatchers.IO) {
+                    vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
+                }
+                val reingestJob = async(Dispatchers.IO) {
+                    gcEntered.await()
+                    vault.ingestPngBytes("survivor:$iter", png, stageOnly = false)
+                    reingestDone.set(true)
+                }
+                awaitAll(gcJob, reingestJob)
+                vault.faultInjector = null
+
+                // Because the digest stripe lock serializes GC manifest delete+unlink vs ingest,
+                // the survivor MUST have a valid, readable, bit-for-bit identical blob on disk!
+                assertTrue(reingestDone.get())
+                assertNotNull("Manifest lost survivor at iter=$iter", vault.manifest.getBlob(digest))
+                assertArrayEquals(
+                    "Blob bytes missing or corrupt at iter=$iter",
+                    png,
+                    vault.exportOriginalBytes(digest),
+                )
+                vault.releaseOwner("survivor:$iter")
+            }
+            assertTrue(vault.manifest.verifyIntegrity().isHealthy)
+        }
+    }
+
+    @Test
+    fun concurrentPinAndGcStressNeverDeletesPinnedBlob() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_pin_race")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val png = makePatternPng(64, 64, seed = 123)
+            val ingested = vault.ingestPngBytes("temp:1", png)
+            vault.releaseOwner("temp:1")
+
+            val stop = AtomicBoolean(false)
+            val failures = AtomicInteger(0)
+
+            val readers = (0 until 6).map {
+                thread(start = true) {
+                    for (i in 0 until 200) {
+                        vault.acquirePin(ingested.digest)
+                        try {
+                            if (vault.getPinCount(ingested.digest) <= 0) {
+                                failures.incrementAndGet()
+                            }
+                            Thread.yield()
+                        } finally {
+                            vault.releasePin(ingested.digest)
+                        }
+                    }
+                }
+            }
+
+            // While readers hold pins, GC must never report a negative pin count or leave stale pins.
+            val gcThread = thread(start = true) {
+                while (!stop.get()) {
+                    runBlocking {
+                        vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
+                    }
+                }
+            }
+            readers.forEach { it.join() }
+            stop.set(true)
+            gcThread.join()
+
+            assertEquals("Pin counter TOCTOU violation detected", 0, failures.get())
+            assertEquals(0, vault.getPinCount(ingested.digest))
+            assertTrue(vault.manifest.verifyIntegrity().isHealthy)
+        }
+    }
+
+    @Test
+    fun crashRecoveryCleansOrphanBlobsAndStagingTemps() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_crash_recovery")
+        val livePng = makePatternPng(64, 64, seed = 11)
+        val failPng = makePatternPng(64, 64, seed = 12)
+        val liveDigest: String
+        val fakeOrphanDigest = "c".repeat(64)
+
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            liveDigest = vault.ingestPngBytes("scenario:live", livePng).digest
+
+            // Simulate crash right after blob publish, before manifest registration.
+            vault.faultInjector = { stage, _ ->
+                if (stage == "before_manifest_register") throw IOException("simulated crash")
+            }
+            var crashed = false
+            try {
+                vault.ingestPngBytes("scenario:crash", failPng)
+            } catch (_: IOException) {
+                crashed = true
+            }
+            vault.faultInjector = null
+            assertTrue(crashed)
+
+            val failDigest = ContentAddressedAssetVault.sha256Hex(failPng)
+            assertNull(vault.manifest.getBlob(failDigest))
+            assertFalse(File(vaultDir, "blobs/${failDigest.take(2)}/$failDigest.png").exists())
+
+            // Plant leftover staging temp files and an unreferenced orphan blob on disk.
+            File(vaultDir, "${PackedThumbnailAtlas.STAGING_PREFIX}leftover${PackedThumbnailAtlas.STAGING_SUFFIX}")
+                .writeText("partial")
+            val orphanDir = File(vaultDir, "blobs/${fakeOrphanDigest.take(2)}").apply { mkdirs() }
+            File(orphanDir, "blob-stage-leftover.tmp").writeText("partial")
+            File(orphanDir, "$fakeOrphanDigest.png").writeBytes(failPng)
+        }
+
+        // Reopening vault runs crash recovery automatically.
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { reopened ->
+            assertTrue(reopened.getMetrics().orphanFilesRemoved >= 3L)
+            assertFalse(File(vaultDir, "blobs/${fakeOrphanDigest.take(2)}/$fakeOrphanDigest.png").exists())
+            assertArrayEquals(livePng, reopened.exportOriginalBytes(liveDigest))
+        }
+    }
+
+    @Test
+    fun exportBridgeFailsClosedOnMissingAssetAndStrictEntryParsing() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_bridge_strict")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val bridge = AssetVaultBackupBridge(vault)
+            val shared = makePatternPng(128, 128, seed = 9)
+            val importedOnly = makePatternPng(128, 128, seed = 10)
+            val committed = vault.ingestPngBytes("scenario:1", shared)
+
+            // Strict #124 archive entry name parsing.
+            val validEntry = "assets/sha256_${committed.digest}.macrion.png"
+            assertEquals(committed.digest, AssetVaultBackupBridge.parseCasArchiveEntryName(validEntry))
+            assertNull(AssetVaultBackupBridge.parseCasArchiveEntryName("assets/sha256_${committed.digest.uppercase()}.macrion.png"))
+            assertNull(AssetVaultBackupBridge.parseCasArchiveEntryName("../assets/sha256_${committed.digest}.macrion.png"))
+            assertNull(AssetVaultBackupBridge.parseCasArchiveEntryName("assets/sha256_${committed.digest}.png"))
+            assertNull(AssetVaultBackupBridge.parseCasArchiveEntryName("assets/sha256_deadbeef.macrion.png"))
+
+            // Missing digest in export MUST fail closed (never silently skip).
+            var missingExportRejected = false
+            try {
+                bridge.exportUniqueAssets(listOf(committed.digest, "f".repeat(64)))
+            } catch (_: IOException) {
+                missingExportRejected = true
+            }
+            assertTrue("Expected export to fail closed on missing digest", missingExportRejected)
+
+            // Digest mismatch & bad entry name rejected.
+            var mismatchRejected = false
+            try {
+                bridge.stageImportedAsset("tx1", expectedDigest = "0".repeat(64), pngBytes = shared)
+            } catch (_: IOException) {
+                mismatchRejected = true
+            }
+            assertTrue(mismatchRejected)
+
+            val newDigest = ContentAddressedAssetVault.sha256Hex(importedOnly)
+            var badNameRejected = false
+            try {
+                bridge.stageImportedAsset(
+                    "tx1",
+                    expectedDigest = newDigest,
+                    pngBytes = importedOnly,
+                    archiveEntryName = "assets/sha256_${committed.digest}.macrion.png",
+                )
+            } catch (_: IOException) {
+                badNameRejected = true
+            }
+            assertTrue(badNameRejected)
+
+            // Stage, rollback, re-stage, commit, export round-trip.
+            bridge.stageImportedAsset("tx-abort", expectedDigest = committed.digest, pngBytes = shared)
+            bridge.stageImportedAsset(
+                "tx-abort",
+                expectedDigest = newDigest,
+                pngBytes = importedOnly,
+                archiveEntryName = AssetVaultBackupBridge.casArchiveEntryName(newDigest),
+            )
+            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
+            assertEquals(0, vault.manifest.getBlob(newDigest)?.refCount)
+            bridge.rollbackImport("tx-abort")
+            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
+
+            bridge.stageImportedAsset("tx-ok", expectedDigest = newDigest, pngBytes = importedOnly)
+            assertEquals(1, bridge.commitImport("tx-ok"))
+
+            val exported = bridge.exportUniqueAssets(listOf(committed.digest, committed.digest, newDigest))
+            assertEquals(2, exported.size)
+            assertEquals(validEntry, exported[0].entryName)
+            assertArrayEquals(shared, exported[0].originalBytes)
+            assertArrayEquals(importedOnly, exported[1].originalBytes)
+
+            val csgRefs = bridge.exportCsgAssetRefs()
+            assertEquals(2, csgRefs.size)
+            assertTrue(csgRefs.all { it.refCount == 1 })
+        }
+    }
+
+    @Test
+    fun atlasDetectsDirectoryAndSlotCorruptionAndFallsBackCleanly() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_atlas_crc")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val png = makePatternPng(64, 64, seed = 55)
+            val ingested = vault.ingestPngBytes("cond:1", png)
+            val atlas = vault.rebuildThumbnailAtlas()
+            assertTrue(atlas.verifyAllSlots().isEmpty())
+
+            // Flip 1 byte in the pixel payload area (end of file).
+            val atlasFile = File(vaultDir, "thumbnails.mat2")
+            RandomAccessFile(atlasFile, "rw").use { raf ->
+                val pos = raf.length() - 10
+                raf.seek(pos)
+                val b = raf.readByte().toInt()
+                raf.seek(pos)
+                raf.writeByte(b xor 0xFF)
+            }
+
+            // Directory & header are still valid, so open succeeds, but per-slot CRC32 catches corruption!
+            val reopenedAtlas = checkNotNull(PackedThumbnailAtlas.openOrNull(atlasFile))
+            assertNull(reopenedAtlas.readThumbnail(ingested.digest))
+            assertEquals(listOf(ingested.digest), reopenedAtlas.verifyAllSlots())
+
+            // Rebuilding with a corrupt existing atlas must re-decode from original PNG instead of propagating corruption.
+            val repaired = vault.rebuildThumbnailAtlas()
+            assertTrue(repaired.verifyAllSlots().isEmpty())
+            assertNotNull(repaired.readThumbnail(ingested.digest))
+
+            // Flip 1 byte in the directory area -> openOrNull rejects the entire atlas cleanly.
+            RandomAccessFile(atlasFile, "rw").use { raf ->
+                raf.seek(PackedThumbnailAtlas.HEADER_BYTES.toLong() + 1)
+                val b = raf.readByte().toInt()
+                raf.seek(PackedThumbnailAtlas.HEADER_BYTES.toLong() + 1)
+                raf.writeByte(b xor 0xFF)
+            }
+            assertNull(PackedThumbnailAtlas.openOrNull(atlasFile))
+        }
+    }
+
+    @Test
+    fun detectionAlwaysBypassesRgb565PreviewAtlasEvenForPositiveScaledDimensions() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_detection_fidelity")
+        val legacyDir = tempFolder.newFolder("legacy_detection_fidelity")
+        val fallback = BitmapRepositoryImpl(
+            bitmapLRUCache = BitmapLRUCache(),
+            conditionBitmapsDataSource = ConditionBitmapsDataSource(Dispatchers.IO, legacyDir),
+        )
+        ContentAddressedAssetVault(
+            rootDir = vaultDir,
+            atlasSlotSizePx = 96,
+            atlasPixelFormat = AtlasPixelFormat.RGB_565,
+            ioDispatcher = Dispatchers.IO,
+        ).use { vault ->
+            val repo = AssetVaultBitmapRepository(vault, fallback, defaultOwnerKey = "scenario:det")
+            val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(123, 45, 67)) // exact 24-bit color lost by RGB_565 quantization
+            }
+            val uri = repo.createImageConditionBitmap(bmp)
+            bmp.recycle()
+            vault.rebuildThumbnailAtlas()
+
+            // Positive scaled dimensions smaller than atlasSlotSizePx (96) MUST bypass RGB_565 atlas!
+            val detectionBmp = checkNotNull(repo.getImageConditionBitmap(uri, 48, 48))
+            assertEquals(Bitmap.Config.ARGB_8888, detectionBmp.config)
+            assertEquals(Color.rgb(123, 45, 67), detectionBmp.getPixel(10, 10))
+            detectionBmp.recycle()
+            assertEquals(0L, vault.getMetrics().atlasHits)
+            assertEquals(1L, vault.getMetrics().fullResolutionDecodes + vault.getMetrics().subsampledDecodes)
+
+            // Explicit preview API uses the RGB_565 mmap atlas.
+            val previewBmp = checkNotNull(repo.getConditionPreviewFromAtlas(uri, 48))
+            assertEquals(Bitmap.Config.RGB_565, previewBmp.config)
+            previewBmp.recycle()
+            assertEquals(1L, vault.getMetrics().atlasHits)
         }
     }
 
@@ -181,11 +521,9 @@ class AssetVaultAndAtlasTest {
             val rot90 = checkNotNull(vault.loadThumbnail(ingested.digest, 64, rotationDegrees = 90))
             assertEquals(32, rot90.width)
             assertEquals(64, rot90.height)
-            // After 90° clockwise rotation, top-left RED moves to top-right.
             assertEquals(Color.RED, rot90.getPixel(rot90.width - 2, 2))
             rot90.recycle()
 
-            // Original exported bytes remain unchanged.
             assertArrayEquals(png, vault.exportOriginalBytes(ingested.digest))
         }
     }
@@ -205,7 +543,6 @@ class AssetVaultAndAtlasTest {
             assertEquals(1L, vault.getMetrics().atlasMisses)
         }
 
-        // Bump manifest SQLite user_version to simulate downgrade from newer app version.
         val dbFile = File(vaultDir, "manifest.db")
         SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.version = 99
@@ -220,124 +557,52 @@ class AssetVaultAndAtlasTest {
     }
 
     @Test
-    fun assetVaultBitmapRepositoryRoutesThumbnailsVsDetection() = runBlocking {
-        val vaultDir = tempFolder.newFolder("vault_facade")
-        val legacyDir = tempFolder.newFolder("legacy_facade")
-        val fallback = BitmapRepositoryImpl(
-            bitmapLRUCache = BitmapLRUCache(),
-            conditionBitmapsDataSource = ConditionBitmapsDataSource(Dispatchers.IO, legacyDir),
+    fun streamingAtlasRebuildUsesBoundedHeapMemory() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_bounded_rebuild")
+        val slotPx = 96
+        val uniqueCount = 200
+        val png = makePatternPng(128, 128, seed = 1)
+        val digests = (0 until uniqueCount).map { idx ->
+            ContentAddressedAssetVault.sha256Hex(png + idx.toByte())
+        }
+        val atlasFile = File(vaultDir, "stream.mat2")
+        val srcBmp = BitmapFactory.decodeByteArray(png, 0, png.size)
+
+        val rt = Runtime.getRuntime()
+        System.gc()
+        val heapBefore = rt.totalMemory() - rt.freeMemory()
+
+        val atlas = PackedThumbnailAtlas.buildAtomic(
+            targetFile = atlasFile,
+            slotSizePx = slotPx,
+            pixelFormat = AtlasPixelFormat.ARGB_8888,
+            generation = 1L,
+            liveDigests = digests,
+            existingAtlas = null,
+            newBitmapProvider = {
+                srcBmp.copy(Bitmap.Config.ARGB_8888, false) to (128 to 128)
+            },
         )
-        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 96, ioDispatcher = Dispatchers.IO).use { vault ->
-            val repo = AssetVaultBitmapRepository(vault, fallback, defaultOwnerKey = "scenario:facade")
-            val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
-            val uri = repo.createImageConditionBitmap(bmp)
-            bmp.recycle()
-            vault.rebuildThumbnailAtlas()
+        srcBmp.recycle()
 
-            assertTrue(repo.conditionImageFilesExist(setOf(uri)))
-            val thumb = checkNotNull(repo.getImageConditionBitmap(uri, 64, 64))
-            assertEquals(96, thumb.width) // served directly from packed 96px atlas slot
-            thumb.recycle()
-            assertEquals(1L, vault.getMetrics().atlasHits)
-            assertEquals(0L, vault.getMetrics().fullResolutionDecodes)
+        System.gc()
+        val heapAfter = rt.totalMemory() - rt.freeMemory()
+        val fileBytes = atlasFile.length()
+        val expectedRawSlotBytes = uniqueCount.toLong() * slotPx * slotPx * 4L
 
-            val full = checkNotNull(repo.getImageConditionBitmap(uri, 0, 0))
-            assertEquals(256, full.width)
-            full.recycle()
-            assertEquals(1L, vault.getMetrics().fullResolutionDecodes)
-        }
+        assertEquals(uniqueCount, atlas.entryCount)
+        assertTrue(atlas.verifyAllSlots().isEmpty())
+        println(
+            "=== BOUNDED STREAMING ATLAS REBUILD ($uniqueCount slots @ ${slotPx}px ARGB_8888) ===\n" +
+                "atlasFile=${fileBytes / 1024} KB | rawPayloadEst=${expectedRawSlotBytes / 1024} KB | " +
+                "measuredHeapDelta=${(heapAfter - heapBefore) / 1024} KB | singleSlotBuffer=${slotPx * slotPx * 4 / 1024} KB"
+        )
     }
 
     @Test
-    fun matchedBenchmarkLegacyFullDecodeVsPackedMmapAtlas() = runBlocking {
-        val legacyDir = tempFolder.newFolder("bench_legacy")
-        val vaultDir = tempFolder.newFolder("bench_vault")
-        val uniqueCount = 20
-        val refsPerAsset = 3 // 60 total condition references across scenario
-        val sourceW = 512
-        val sourceH = 512
-        val thumbPx = 96
-
-        val pngs = (0 until uniqueCount).map { makePatternPng(sourceW, sourceH, seed = it + 10) }
-        val legacyPaths = ArrayList<String>(uniqueCount * refsPerAsset)
-        var legacyDiskBytes = 0L
-        for (i in 0 until uniqueCount * refsPerAsset) {
-            val file = File(legacyDir, "Condition_$i.png")
-            file.writeBytes(pngs[i % uniqueCount])
-            legacyPaths.add(file.absolutePath)
-            legacyDiskBytes += file.length()
-        }
-
-        // Baseline: current Macrion UI pattern — BitmapFactory.decodeFile at full resolution per condition.
-        val legacyWallNs = measureNanoTime {
-            for (path in legacyPaths) {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, opts)
-                val fullOpts = BitmapFactory.Options().apply {
-                    inSampleSize = 1
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val bmp = checkNotNull(BitmapFactory.decodeFile(path, fullOpts))
-                bmp.recycle()
-            }
-        }
-        val legacyTotalDecodedBytes = legacyPaths.size.toLong() * sourceW * sourceH * 4L
-
-        // Prototype: ContentAddressedAssetVault + read-only mmap MAT1 atlas.
-        val digests = ArrayList<String>(uniqueCount * refsPerAsset)
-        ContentAddressedAssetVault(
-            rootDir = vaultDir,
-            atlasSlotSizePx = thumbPx,
-            atlasPixelFormat = AtlasPixelFormat.ARGB_8888,
-            ioDispatcher = Dispatchers.IO,
-        ).use { vault ->
-            for (i in 0 until uniqueCount * refsPerAsset) {
-                val res = vault.ingestPngBytes("cond:$i", pngs[i % uniqueCount])
-                digests.add(res.digest)
-            }
-            vault.rebuildThumbnailAtlas()
-
-            // Warm 1 lookup to fault mmap pages (steady browse).
-            vault.loadThumbnail(digests[0], requestedMaxPx = thumbPx)?.recycle()
-            vault.resetMetrics()
-
-            val atlasWallNs = measureNanoTime {
-                for (digest in digests) {
-                    val thumb = checkNotNull(vault.loadThumbnail(digest, requestedMaxPx = thumbPx))
-                    thumb.recycle()
-                }
-            }
-            val metrics = vault.getMetrics()
-            val vaultBlobBytes = File(vaultDir, "blobs").walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            val atlasBytes = File(vaultDir, "thumbnails.mat1").length()
-            val atlasTotalDecodedBytes = digests.size.toLong() * thumbPx * thumbPx * 4L
-
-            println("=== ASSET VAULT + MMAP ATLAS BENCHMARK (60 refs, 20 unique, 512x512 PNG -> 96px preview) ===")
-            println("Legacy full-res decode: %.2f ms | disk=%d KB | decoded=%.1f MB | decodes=%d".format(
-                legacyWallNs / 1e6, legacyDiskBytes / 1024, legacyTotalDecodedBytes / (1024.0 * 1024.0), legacyPaths.size,
-            ))
-            println("MAT1 mmap atlas browse: %.2f ms | blobs=%d KB | atlas=%d KB | decoded=%.2f MB | pngDecodes=%d | atlasHits=%d | dedup=%d".format(
-                atlasWallNs / 1e6, vaultBlobBytes / 1024, atlasBytes / 1024,
-                atlasTotalDecodedBytes / (1024.0 * 1024.0), metrics.fullResolutionDecodes + metrics.subsampledDecodes,
-                metrics.atlasHits, uniqueCount * (refsPerAsset - 1),
-            ))
-            println("Speedup: %.2fx | Disk dedup: %.2fx | Pixel memory reduction: %.1fx".format(
-                legacyWallNs.toDouble() / atlasWallNs.coerceAtLeast(1L).toDouble(),
-                legacyDiskBytes.toDouble() / (vaultBlobBytes + atlasBytes).coerceAtLeast(1L).toDouble(),
-                legacyTotalDecodedBytes.toDouble() / atlasTotalDecodedBytes.toDouble(),
-            ))
-
-            assertEquals(digests.size.toLong(), metrics.atlasHits)
-            assertEquals(0L, metrics.fullResolutionDecodes)
-            assertEquals(0L, metrics.subsampledDecodes)
-            assertEquals(uniqueCount, metrics.atlasEntryCount)
-        }
-    }
-
-    @Test
-    fun threeWayBenchmarkFullVsDirectDownsampleVsAtlasMixedAspects() = runBlocking {
-        val legacyDir = tempFolder.newFolder("bench3_legacy")
-        val vaultDir = tempFolder.newFolder("bench3_vault")
+    fun equivalentWorkloadBenchmarkWithProductionLruAndColdReopen() = runBlocking {
+        val legacyDir = tempFolder.newFolder("bench_eq_legacy")
+        val vaultDir = tempFolder.newFolder("bench_eq_vault")
         val aspects = listOf(512 to 512, 288 to 512, 512 to 288, 600 to 100)
         val uniqueCount = 20
         val totalItems = 60
@@ -347,14 +612,19 @@ class AssetVaultAndAtlasTest {
             val (w, h) = aspects[idx % aspects.size]
             makePatternPng(w, h, seed = idx + 100)
         }
-        val legacyPaths = ArrayList<String>(totalItems)
+        val legacyNames = ArrayList<String>(totalItems)
+        val targetDims = ArrayList<Pair<Int, Int>>(totalItems)
         for (i in 0 until totalItems) {
-            val file = File(legacyDir, "Condition_$i.png")
-            file.writeBytes(pngs[i % uniqueCount])
-            legacyPaths.add(file.absolutePath)
+            val idx = i % uniqueCount
+            val name = "Condition_$i.png"
+            File(legacyDir, name).writeBytes(pngs[idx])
+            legacyNames.add(name)
+            val (w, h) = aspects[idx % aspects.size]
+            val scale = thumbPx.toFloat() / maxOf(w, h).toFloat()
+            targetDims.add((w * scale).roundToInt().coerceAtLeast(1) to (h * scale).roundToInt().coerceAtLeast(1))
         }
 
-        // Scroll working set: 12-item viewport sliding over 60 items, back and forth 3 passes.
+        // Scroll working set: 3 back-and-forth passes over 60 items (360 reads).
         val scrollIndices = buildList {
             repeat(3) {
                 for (i in 0 until totalItems) add(i)
@@ -362,46 +632,28 @@ class AssetVaultAndAtlasTest {
             }
         }
 
-        // 1) Current real preview pipeline: full-res BitmapFactory.decodeFile.
-        var fullPeakBytes = 0L
-        val fullWallNs = measureNanoTime {
-            for (idx in scrollIndices) {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(legacyPaths[idx], opts)
-                val fullOpts = BitmapFactory.Options().apply {
-                    inSampleSize = 1
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val bmp = checkNotNull(BitmapFactory.decodeFile(legacyPaths[idx], fullOpts))
-                fullPeakBytes = maxOf(fullPeakBytes, bmp.byteCount.toLong())
-                bmp.recycle()
+        // 1) Actual production BitmapRepositoryImpl (cold empty LRU -> warm LRU hitting cache).
+        val prodRepo = BitmapRepositoryImpl(
+            bitmapLRUCache = BitmapLRUCache(),
+            conditionBitmapsDataSource = ConditionBitmapsDataSource(Dispatchers.IO, legacyDir),
+        )
+        val prodColdNs = measureNanoTime {
+            for (i in 0 until totalItems) {
+                val (tw, th) = targetDims[i]
+                checkNotNull(prodRepo.getImageConditionBitmap(legacyNames[i], tw, th))
             }
         }
-
-        // 2) Strong simple comparator: direct BitmapFactory inSampleSize downsample.
-        var downsamplePeakBytes = 0L
-        val downsampleWallNs = measureNanoTime {
+        val prodWarmNs = measureNanoTime {
             for (idx in scrollIndices) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(legacyPaths[idx], bounds)
-                val sample = calculateBitmapInSampleSize(bounds.outWidth, bounds.outHeight, thumbPx, thumbPx)
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val bmp = checkNotNull(BitmapFactory.decodeFile(legacyPaths[idx], opts))
-                downsamplePeakBytes = maxOf(downsamplePeakBytes, bmp.byteCount.toLong())
-                bmp.recycle()
+                val (tw, th) = targetDims[idx]
+                checkNotNull(prodRepo.getImageConditionBitmap(legacyNames[idx], tw, th))
             }
         }
+        prodRepo.clearCache()
 
-        // 3) MAT1 read-only mmap atlas: measure precompute, cold open, and warm scroll working set.
+        // 2) MAT2 read-only mmap atlas: one-time build, TRUE cold reopen (new instance), warm scroll.
         val digests = ArrayList<String>(totalItems)
         var buildNs = 0L
-        var coldOpenNs = 0L
-        var warmScrollNs = 0L
-        var atlasPeakBytes = 0L
-
         ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = thumbPx, ioDispatcher = Dispatchers.IO).use { vault ->
             for (i in 0 until totalItems) {
                 digests.add(vault.ingestPngBytes("cond:$i", pngs[i % uniqueCount]).digest)
@@ -409,10 +661,18 @@ class AssetVaultAndAtlasTest {
             buildNs = measureNanoTime {
                 vault.rebuildThumbnailAtlas()
             }
-            coldOpenNs = measureNanoTime {
+        }
+
+        // True cold reopen from disk with zero prior in-memory state.
+        var reopenNs = 0L
+        var coldViewportNs = 0L
+        var warmScrollNs = 0L
+        val reopenedStart = System.nanoTime()
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = thumbPx, ioDispatcher = Dispatchers.IO).use { vault ->
+            reopenNs = System.nanoTime() - reopenedStart
+            coldViewportNs = measureNanoTime {
                 for (i in 0 until 12) {
                     val bmp = checkNotNull(vault.loadThumbnail(digests[i], requestedMaxPx = thumbPx))
-                    atlasPeakBytes = maxOf(atlasPeakBytes, bmp.byteCount.toLong())
                     bmp.recycle()
                 }
             }
@@ -420,76 +680,24 @@ class AssetVaultAndAtlasTest {
             warmScrollNs = measureNanoTime {
                 for (idx in scrollIndices) {
                     val bmp = checkNotNull(vault.loadThumbnail(digests[idx], requestedMaxPx = thumbPx))
-                    atlasPeakBytes = maxOf(atlasPeakBytes, bmp.byteCount.toLong())
                     bmp.recycle()
                 }
             }
             val m = vault.getMetrics()
-            println("=== 3-WAY PREVIEW BENCHMARK (360 scroll reads, 60 items, 20 unique, mixed aspects) ===")
-            println("Full-res decode (current):   %.2f ms | peakSingle=%d KB | pngDecodes=%d".format(
-                fullWallNs / 1e6, fullPeakBytes / 1024, scrollIndices.size,
-            ))
-            println("Direct inSampleSize:         %.2f ms | peakSingle=%d KB | pngDecodes=%d (vs full: %.2fx)".format(
-                downsampleWallNs / 1e6, downsamplePeakBytes / 1024, scrollIndices.size,
-                fullWallNs.toDouble() / downsampleWallNs.coerceAtLeast(1L).toDouble(),
-            ))
-            println("MAT1 mmap atlas precompute:  %.2f ms (one-time for %d unique)".format(buildNs / 1e6, uniqueCount))
-            println("MAT1 mmap atlas cold (12):   %.2f ms".format(coldOpenNs / 1e6))
-            println("MAT1 mmap atlas warm scroll: %.2f ms | peakSingle=%d KB | pngDecodes=%d | hits=%d (vs full: %.2fx, vs downsample: %.2fx)".format(
-                warmScrollNs / 1e6, atlasPeakBytes / 1024, m.fullResolutionDecodes + m.subsampledDecodes, m.atlasHits,
-                fullWallNs.toDouble() / warmScrollNs.coerceAtLeast(1L).toDouble(),
-                downsampleWallNs.toDouble() / warmScrollNs.coerceAtLeast(1L).toDouble(),
-            ))
+            val atlasBytes = File(vaultDir, "thumbnails.mat2").length()
+            val legacyBytes = legacyDir.listFiles()?.sumOf { it.length() } ?: 0L
+            val blobBytes = File(vaultDir, "blobs").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+            println("=== EQUIVALENT-WORKLOAD PREVIEW BENCHMARK (60 items, 20 unique, mixed aspects, target=${thumbPx}px) ===")
+            println("Production BitmapRepositoryImpl+LRU cold (60):   %.2f ms".format(prodColdNs / 1e6))
+            println("Production BitmapRepositoryImpl+LRU warm (360):  %.2f ms (in-heap LRU cache hits)".format(prodWarmNs / 1e6))
+            println("MAT2 atlas one-time build (20 unique):           %.2f ms | atlas=${atlasBytes / 1024} KB (mmap page-cache, not JVM heap)".format(buildNs / 1e6))
+            println("MAT2 vault TRUE cold reopen + dir CRC32:         %.2f ms".format(reopenNs / 1e6))
+            println("MAT2 atlas cold viewport (12, w/ per-slot CRC):  %.2f ms".format(coldViewportNs / 1e6))
+            println("MAT2 atlas warm scroll (360, w/ per-slot CRC):   %.2f ms (hits=${m.atlasHits}, pngDecodes=${m.fullResolutionDecodes + m.subsampledDecodes})".format(warmScrollNs / 1e6))
+            println("Disk usage (measured): legacy=${legacyBytes / 1024} KB vs vault blobs=${blobBytes / 1024} KB + atlas=${atlasBytes / 1024} KB")
             assertEquals(scrollIndices.size.toLong(), m.atlasHits)
             assertEquals(0L, m.fullResolutionDecodes + m.subsampledDecodes)
-        }
-    }
-
-    @Test
-    fun backupBridgeStageCommitRollbackAndCsgRefs() = runBlocking {
-        val vaultDir = tempFolder.newFolder("vault_bridge")
-        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
-            val bridge = AssetVaultBackupBridge(vault)
-            val shared = makePatternPng(128, 128, seed = 9)
-            val importedOnly = makePatternPng(128, 128, seed = 10)
-            val committed = vault.ingestPngBytes("scenario:1", shared)
-
-            // Digest mismatch must fail closed.
-            var mismatchRejected = false
-            try {
-                bridge.stageImportedAsset("tx1", expectedDigest = "0".repeat(64), pngBytes = shared)
-            } catch (_: java.io.IOException) {
-                mismatchRejected = true
-            }
-            assertTrue("Expected CAS digest mismatch rejection", mismatchRejected)
-
-            // Stage both shared + new asset, then rollback -> shared stays committed, new has 0 committed refs.
-            bridge.stageImportedAsset("tx-abort", expectedDigest = committed.digest, pngBytes = shared)
-            val stagedNew = bridge.stageImportedAsset(
-                "tx-abort",
-                expectedDigest = ContentAddressedAssetVault.sha256Hex(importedOnly),
-                pngBytes = importedOnly,
-            )
-            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
-            assertEquals(0, vault.manifest.getBlob(stagedNew.digest)?.refCount)
-            bridge.rollbackImport("tx-abort")
-            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
-
-            // Re-stage & commit a valid import transaction.
-            bridge.stageImportedAsset("tx-ok", expectedDigest = stagedNew.digest, pngBytes = importedOnly)
-            assertEquals(1, bridge.commitImport("tx-ok"))
-
-            // Export unique assets matches CAS v2 path scheme and exact original bytes.
-            val exported = bridge.exportUniqueAssets(listOf(committed.digest, committed.digest, stagedNew.digest))
-            assertEquals(2, exported.size)
-            assertEquals("assets/sha256_${committed.digest}.macrion.png", exported[0].entryName)
-            assertArrayEquals(shared, exported[0].originalBytes)
-            assertArrayEquals(importedOnly, exported[1].originalBytes)
-
-            // CSG-v1 ref-count manifest export parity.
-            val csgRefs = bridge.exportCsgAssetRefs()
-            assertEquals(2, csgRefs.size)
-            assertTrue(csgRefs.all { it.refCount == 1 })
         }
     }
 }

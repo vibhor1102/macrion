@@ -162,8 +162,11 @@ internal class ScenarioEditor(
     }
 
     fun replaceEventReferences(events: List<Event>) {
-        imageEventsEditor.replaceItems(events.filterIsInstance<ScreenEvent>())
-        triggerEventsEditor.replaceItems(events.filterIsInstance<TriggerEvent>())
+        val screens = events.filterIsInstance<ScreenEvent>()
+        val triggers = events.filterIsInstance<TriggerEvent>()
+        imageEventsEditor.replaceItems(screens)
+        triggerEventsEditor.replaceItems(triggers)
+        syncProjectionFromEditors()
     }
 
     /** Apply the reviewed child lists without replacing the parent's draft fields. */
@@ -188,25 +191,13 @@ internal class ScenarioEditor(
     }
 
     fun upsertEditedEvent() = preservingFolderPositions {
-        val editedEvent = currentEventEditor.value?.editedItem?.value
         currentEventDraft = null
         currentEventEditor.value?.upsertEditedItem()
-        if (editedEvent != null) {
-            incrementalSession?.let { session ->
-                if (session.isLoaded()) _projectionSnapshot.value = session.upsertEvent(editedEvent)
-            }
-        }
     }
 
     fun deleteEditedEvent() = preservingFolderPositions {
-        val deletedId = currentEventEditor.value?.editedItem?.value?.id?.databaseId
         currentEventDraft = null
         currentEventEditor.value?.deleteEditedItem()
-        if (deletedId != null) {
-            incrementalSession?.let { session ->
-                if (session.isLoaded()) _projectionSnapshot.value = session.deleteEvent(deletedId)
-            }
-        }
     }
 
     private inline fun preservingFolderPositions(update: () -> Unit) {
@@ -215,12 +206,25 @@ internal class ScenarioEditor(
         val scenario = _editedScenario.value ?: return
         val layout = reconcileEventLayout(before, scenario.folders, getScreenEvents())
         imageEventsEditor.updateList(layout.events)
-        _editedScenario.value = scenario.copy(folders = layout.folders)
+        val updatedScenario = scenario.copy(folders = layout.folders)
+        _editedScenario.value = updatedScenario
+        syncProjectionFromEditors(updatedScenario)
+    }
+
+    private fun syncProjectionFromEditors(scenario: Scenario? = _editedScenario.value) {
+        val session = incrementalSession ?: return
+        if (!session.isLoaded()) return
+        if (scenario != null && scenario != session.snapshot.scenario) {
+            session.updateScenario(scenario)
+        }
+        imageEventsEditor.editedList.value?.let(session::syncScreenEvents)
+        triggerEventsEditor.editedList.value?.let(session::syncTriggerEvents)
+        _projectionSnapshot.value = session.snapshot
     }
 
     fun isReferenced(event: Event): Boolean {
         val snapshot = _projectionSnapshot.value
-        if (snapshot != null) return snapshot.isEventReferenced(event.id.databaseId)
+        if (snapshot != null) return snapshot.isEventReferenced(event.id)
         return getAllEditedEvents().any { other ->
             other.id != event.id && other.actions.any { action ->
                 action is ToggleEvent && !action.toggleAll && action.eventToggles.any { it.targetEventId == event.id }
@@ -239,14 +243,17 @@ internal class ScenarioEditor(
                 val folders = completeFolders(events, scenario.folders).map {
                     if (it.eventIndex > index) it.copy(eventIndex = it.eventIndex + 1) else it
                 }
-                imageEventsEditor.updateList(events.toMutableList().apply { add(index + 1, copy) })
+                val updatedEvents = events.toMutableList().apply { add(index + 1, copy) }
+                imageEventsEditor.updateList(updatedEvents)
                 updateEditedScenario(scenario.copy(folders = folders))
+                syncProjectionFromEditors(_editedScenario.value)
             }
             is TriggerEvent -> {
                 val events = triggerEventsEditor.editedList.value ?: return
                 val index = events.indexOfFirst { it.id == source.id }
                 if (index < 0) return
                 triggerEventsEditor.updateList(events.toMutableList().apply { add(index + 1, copy) })
+                syncProjectionFromEditors(_editedScenario.value)
             }
         }
     }
@@ -256,22 +263,13 @@ internal class ScenarioEditor(
             is ScreenEvent -> deleteScreenEvents(listOf(event))
             is TriggerEvent -> {
                 deleteAllReferencesToEvent(event)
-                incrementalSession?.let { session ->
-                    if (session.isLoaded()) _projectionSnapshot.value = session.deleteEvent(event.id.databaseId)
-                }
+                syncProjectionFromEditors()
             }
         }
     }
 
     fun deleteScreenEvents(events: List<ScreenEvent>) = preservingFolderPositions {
         events.forEach(::deleteAllReferencesToEvent)
-        incrementalSession?.let { session ->
-            if (session.isLoaded()) {
-                var snap = session.snapshot
-                for (event in events) snap = session.deleteEvent(event.id.databaseId)
-                _projectionSnapshot.value = snap
-            }
-        }
     }
 
     fun stopEventEdition() {
@@ -298,7 +296,7 @@ internal class ScenarioEditor(
         if (_editedScenario.value?.id != item.id) return
         _editedScenario.value = item
         incrementalSession?.let { session ->
-            if (session.isLoaded()) _projectionSnapshot.value = session.updateScenarioName(item.name)
+            if (session.isLoaded()) _projectionSnapshot.value = session.updateScenario(item)
         }
     }
 
@@ -325,7 +323,7 @@ internal class ScenarioEditor(
         imageEventsEditor.updateList(newEvents)
         incrementalSession?.let { session ->
             if (session.isLoaded()) {
-                _projectionSnapshot.value = session.reorderScreenEvents(newEvents.map { it.id.databaseId })
+                _projectionSnapshot.value = session.syncScreenEvents(imageEventsEditor.editedList.value ?: newEvents)
             }
         }
     }
