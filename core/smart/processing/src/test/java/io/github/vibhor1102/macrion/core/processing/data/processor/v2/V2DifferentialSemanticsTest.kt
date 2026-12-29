@@ -1,9 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.processing.data.processor.v2
 
+import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.OcrRuntimeFlags
 import io.github.vibhor1102.macrion.core.domain.graph.ReactiveGraphDescriptor
 import io.github.vibhor1102.macrion.core.domain.graph.V2CompiledDescriptor
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -240,9 +245,9 @@ class V2DifferentialSemanticsTest {
         assertTrue("Expected CSE dedup >= 2, got ${programExact.deduplicatedQueries}", programExact.deduplicatedQueries >= 2)
         assertEquals(0, programExact.domainObjectsAllocated)
 
-        val interpBase = V2Interpreter(programBase, V2RuntimeConfig(mode = V2ExecutionMode.BASELINE, enableDirtyTileSkip = false, enableGroupedTierWaves = false))
-        val interpExact = V2Interpreter(programExact, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true, enableGroupedTierWaves = true))
-        val interpFast = V2Interpreter(programFast, V2RuntimeConfig(mode = V2ExecutionMode.FAST_V2, enableDirtyTileSkip = true, enableGroupedTierWaves = true))
+        val interpBase = V2Interpreter(programBase, V2RuntimeConfig(mode = V2ExecutionMode.BASELINE, enableDirtyTileSkip = false))
+        val interpExact = V2Interpreter(programExact, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true))
+        val interpFast = V2Interpreter(programFast, V2RuntimeConfig(mode = V2ExecutionMode.FAST_V2, enableDirtyTileSkip = true))
 
         val oracleFn: (Long, Byte, Int, Int, Int, Int, Int, Int, String?) -> Triple<Boolean, Int, Double> = { f, type, l, _, _, _, _, _, _ ->
             when {
@@ -295,7 +300,7 @@ class V2DifferentialSemanticsTest {
     fun staticFramesSkipUnchangedQueriesViaDirtyTileGrid() {
         val desc = buildRichDescriptor()
         val program = V2BytecodeProgram.compileFromDescriptor(desc, 1080, 1920)
-        val interp = V2Interpreter(program, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true, enableGroupedTierWaves = true))
+        val interp = V2Interpreter(program, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true))
         val backend = OracleBackend { _, _, _, _, _, _, _, _, _ -> Triple(false, 0, 0.0) }
 
         val versions = LongArray(17 * 30) { 1L }
@@ -305,5 +310,300 @@ class V2DifferentialSemanticsTest {
         interp.evaluateFrame(2L, 16L, ScriptedDirtyTiles(17, 30, 2L, allDirty = false, versions), backend)
         assertEquals("Frame 2 static screen must execute 0 new queries", execAfterFrame1, interp.telemetry.querySlotsExecuted)
         assertTrue(interp.telemetry.querySlotsDirtySkipped > 0L)
+    }
+
+    @Test
+    fun exactV2ExcludesUnprovenOcrFlags() {
+        val exactFlags = V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2).nativeOcrFlags
+        assertEquals(0, exactFlags and OcrRuntimeFlags.FLAT_ROI_SKIP)
+        assertEquals(0, exactFlags and OcrRuntimeFlags.DIRECT_PLANE_PREPROCESS)
+        assertEquals(0, exactFlags and OcrRuntimeFlags.FAST_POSTPROC)
+        assertEquals(0, exactFlags and OcrRuntimeFlags.DBNET_ATLAS)
+        assertEquals(0, exactFlags and OcrRuntimeFlags.SVTR_DYNAMIC_WIDTH)
+        assertEquals(0, exactFlags and OcrRuntimeFlags.ADAPTIVE_HUD_GLYPH_BANK)
+    }
+
+    @Test
+    fun nativeBackendTranslatesVisualTypesAndLeavesIncompleteSlotsInvalid() {
+        val program = V2BytecodeProgram.compileFromDescriptor(buildRichDescriptor(), 1080, 1920)
+        val capturedTypes = ArrayList<Int>()
+        val detector = mockk<ImageDetector>(relaxed = true)
+        every { detector.evaluateConditionsBatch(any(), any(), any(), any()) } answers {
+            val d = arg<IntArray>(1)
+            val c = arg<Int>(2)
+            val out = arg<DoubleArray>(3)
+            for (i in 0 until c) capturedTypes.add(d[i * NativeV2DetectionBackend.DESC_STRIDE])
+            // Return only 1 evaluated slot for a 2-slot batch; slot 1 must stay invalidated.
+            out[0] = NativeV2DetectionBackend.STATUS_EVALUATED.toDouble()
+            out[1] = 1.0
+            1
+        }
+        val backend = NativeV2DetectionBackend(detector)
+        val qColor = (0 until program.queryCount).first { program.queryType[it] == V2BytecodeProgram.QTYPE_COLOR }
+        val qImage = (0 until program.queryCount).first { program.queryType[it] == V2BytecodeProgram.QTYPE_IMAGE }
+        val slots = intArrayOf(qColor, qImage)
+        backend.evaluateVisualBatch(program, slots, 2, V2ExecutionMode.EXACT_V2, V2Telemetry())
+
+        assertEquals(
+            listOf(NativeV2DetectionBackend.NATIVE_TYPE_COLOR, NativeV2DetectionBackend.NATIVE_TYPE_IMAGE),
+            capturedTypes,
+        )
+        assertFalse(program.queryInvalidated[qColor])
+        assertTrue(program.queryInvalidated[qImage])
+    }
+
+    @Test
+    fun orEventPreservesOriginalConditionOrderAndCoordinatesAcrossTiers() {
+        val reactive = ReactiveGraphDescriptor(
+            screenCount = 1,
+            triggerCount = 0,
+            counterCount = 0,
+            broadcastCount = 0,
+            screenSlotToEventIndex = intArrayOf(0),
+            triggerSlotToEventIndex = IntArray(0),
+            triggerDbIdToSlot = emptyMap(),
+            screenDbIdToSlot = mapOf(10L to 0),
+            counterNameIdToSlot = emptyMap(),
+            broadcastActionStringIdToSlot = emptyMap(),
+            counterToTriggerSlots = emptyArray(),
+            broadcastToTriggerSlots = emptyArray(),
+            counterToNumberScreenSlots = emptyArray(),
+            timerConditionDbIdToTriggerSlot = emptyMap(),
+            triggerHasCounter = BooleanArray(0),
+            triggerHasBroadcast = BooleanArray(0),
+            triggerHasTimer = BooleanArray(0),
+            triggerCanSelfRepeat = BooleanArray(0),
+            screenHasCounterOperand = booleanArrayOf(false),
+            hasAnyTimers = false,
+            hasAnyBroadcasts = false,
+            hasAnyCounters = false,
+            reachableTriggerBits = LongArray(0),
+            reachableScreenBits = longArrayOf(1L),
+        )
+        val desc = V2CompiledDescriptor(
+            scenarioId = 1L,
+            scenarioVersion = 1L,
+            screenEventCount = 1,
+            triggerEventCount = 0,
+            counterCount = 0,
+            broadcastCount = 0,
+            counterNames = emptyArray(),
+            counterStartingValues = DoubleArray(0),
+            reactive = reactive,
+            screenEventDbId = longArrayOf(10L),
+            screenEventOperator = byteArrayOf(V2BytecodeProgram.OP_OR),
+            screenEventEnabledOnStart = booleanArrayOf(true),
+            screenEventKeepDetecting = booleanArrayOf(false),
+            screenEventCooldownMs = longArrayOf(0L),
+            screenCondStart = intArrayOf(0, 2),
+            screenActionStart = intArrayOf(0, 1),
+            // Condition 0 is IMAGE (tier 2), Condition 1 is COLOR (tier 1).
+            condType = byteArrayOf(V2CompiledDescriptor.QTYPE_IMAGE, V2CompiledDescriptor.QTYPE_COLOR),
+            condShouldBeDetected = booleanArrayOf(true, true),
+            condThreshold = intArrayOf(80, 10),
+            condLeft = intArrayOf(100, 300),
+            condTop = intArrayOf(100, 300),
+            condRight = intArrayOf(200, 400),
+            condBottom = intArrayOf(200, 400),
+            condColor = intArrayOf(0, 0xFF0000),
+            condImgSrcW = intArrayOf(100, 0),
+            condImgSrcH = intArrayOf(100, 0),
+            condImgPathId = intArrayOf(1, -1),
+            condImgPath = arrayOf("img.png", null),
+            condTextId = intArrayOf(-1, -1),
+            condText = arrayOf(null, null),
+            condAlphabetId = intArrayOf(-1, -1),
+            condAlphabet = arrayOf(null, null),
+            condNumFormat = intArrayOf(0, 0),
+            condHasCounterOp = booleanArrayOf(false, false),
+            condCounterOp = byteArrayOf(0, 0),
+            condCounterValType = byteArrayOf(0, 0),
+            condCounterConstVal = doubleArrayOf(0.0, 0.0),
+            condCounterOperandSlot = intArrayOf(-1, -1),
+            triggerEventDbId = LongArray(0),
+            triggerEventOperator = ByteArray(0),
+            triggerEventEnabledOnStart = BooleanArray(0),
+            triggerCondStart = intArrayOf(0),
+            triggerActionStart = intArrayOf(0),
+            trigCondType = ByteArray(0),
+            trigCondCounterSlot = IntArray(0),
+            trigCondOp = ByteArray(0),
+            trigCondValType = ByteArray(0),
+            trigCondConstVal = DoubleArray(0),
+            trigCondOperandSlot = IntArray(0),
+            trigCondBroadcastSlot = IntArray(0),
+            trigCondTimerCondId = LongArray(0),
+            trigCondTimerMs = LongArray(0),
+            trigCondTimerRestart = BooleanArray(0),
+            actType = byteArrayOf(V2CompiledDescriptor.ACT_CLICK),
+            actCounterSlot = intArrayOf(-1),
+            actCounterOp = byteArrayOf(0),
+            actCounterValType = byteArrayOf(0),
+            actCounterConstVal = doubleArrayOf(0.0),
+            actCounterOperandSlot = intArrayOf(-1),
+            actToggleStart = intArrayOf(0, 0),
+            actToggleTargets = IntArray(0),
+            actToggleAll = booleanArrayOf(false),
+            actToggleAllType = byteArrayOf(0),
+            actParam0 = longArrayOf(0L),
+            actParam1 = longArrayOf(0L),
+            actDbId = longArrayOf(99L),
+            trigActType = ByteArray(0),
+            trigActCounterSlot = IntArray(0),
+            trigActCounterOp = ByteArray(0),
+            trigActCounterValType = ByteArray(0),
+            trigActCounterConstVal = DoubleArray(0),
+            trigActCounterOperandSlot = IntArray(0),
+            trigActToggleStart = intArrayOf(0),
+            trigActToggleTargets = IntArray(0),
+            trigActToggleAll = BooleanArray(0),
+            trigActToggleAllType = ByteArray(0),
+            trigActParam0 = LongArray(0),
+            trigActParam1 = LongArray(0),
+            trigActDbId = LongArray(0),
+        )
+        val program = V2BytecodeProgram.compileFromDescriptor(desc, 1080, 1920)
+        val interp = V2Interpreter(program, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2))
+        val backend = OracleBackend { _, _, l, _, r, _, _, _, _ -> Triple(true, (l + r) / 2, 1.0) }
+        val trace = ArrayList<V2ActionTraceEntry>()
+        interp.evaluateFrame(1L, 0L, null, backend, trace)
+
+        assertEquals(1, trace.size)
+        // Must pick Condition 0 (IMAGE centerX=150), NOT Condition 1 (COLOR centerX=350).
+        assertEquals(0, trace[0].matchedOrigCondIndex)
+        assertEquals(150, trace[0].centerX)
+    }
+
+    @Test
+    fun timerTriggerRequiresSignalAndCounterTriggerSeedsAtStart() {
+        val reactive = ReactiveGraphDescriptor(
+            screenCount = 0,
+            triggerCount = 2,
+            counterCount = 1,
+            broadcastCount = 0,
+            screenSlotToEventIndex = IntArray(0),
+            triggerSlotToEventIndex = intArrayOf(0, 1),
+            triggerDbIdToSlot = mapOf(100L to 0, 101L to 1),
+            screenDbIdToSlot = emptyMap(),
+            counterNameIdToSlot = mapOf(1 to 0),
+            broadcastActionStringIdToSlot = emptyMap(),
+            counterToTriggerSlots = arrayOf(intArrayOf(1)),
+            broadcastToTriggerSlots = emptyArray(),
+            counterToNumberScreenSlots = arrayOf(IntArray(0)),
+            timerConditionDbIdToTriggerSlot = mapOf(777L to 0),
+            triggerHasCounter = booleanArrayOf(false, true),
+            triggerHasBroadcast = booleanArrayOf(false, false),
+            triggerHasTimer = booleanArrayOf(true, false),
+            triggerCanSelfRepeat = booleanArrayOf(false, true),
+            screenHasCounterOperand = BooleanArray(0),
+            hasAnyTimers = true,
+            hasAnyBroadcasts = false,
+            hasAnyCounters = true,
+            reachableTriggerBits = longArrayOf(0b11L),
+            reachableScreenBits = LongArray(0),
+        )
+        val desc = V2CompiledDescriptor(
+            scenarioId = 1L,
+            scenarioVersion = 1L,
+            screenEventCount = 0,
+            triggerEventCount = 2,
+            counterCount = 1,
+            broadcastCount = 0,
+            counterNames = arrayOf("c0"),
+            counterStartingValues = doubleArrayOf(5.0),
+            reactive = reactive,
+            screenEventDbId = LongArray(0),
+            screenEventOperator = ByteArray(0),
+            screenEventEnabledOnStart = BooleanArray(0),
+            screenEventKeepDetecting = BooleanArray(0),
+            screenEventCooldownMs = LongArray(0),
+            screenCondStart = intArrayOf(0),
+            screenActionStart = intArrayOf(0),
+            condType = ByteArray(0),
+            condShouldBeDetected = BooleanArray(0),
+            condThreshold = IntArray(0),
+            condLeft = IntArray(0),
+            condTop = IntArray(0),
+            condRight = IntArray(0),
+            condBottom = IntArray(0),
+            condColor = IntArray(0),
+            condImgSrcW = IntArray(0),
+            condImgSrcH = IntArray(0),
+            condImgPathId = IntArray(0),
+            condImgPath = emptyArray(),
+            condTextId = IntArray(0),
+            condText = emptyArray(),
+            condAlphabetId = IntArray(0),
+            condAlphabet = emptyArray(),
+            condNumFormat = IntArray(0),
+            condHasCounterOp = BooleanArray(0),
+            condCounterOp = ByteArray(0),
+            condCounterValType = ByteArray(0),
+            condCounterConstVal = DoubleArray(0),
+            condCounterOperandSlot = IntArray(0),
+            triggerEventDbId = longArrayOf(100L, 101L),
+            triggerEventOperator = byteArrayOf(V2BytecodeProgram.OP_AND, V2BytecodeProgram.OP_AND),
+            triggerEventEnabledOnStart = booleanArrayOf(true, true),
+            triggerCondStart = intArrayOf(0, 1, 2),
+            triggerActionStart = intArrayOf(0, 1, 2),
+            // Trigger 0: timer condition 777L; Trigger 1: counter[0] == 5.0 (initially true!).
+            trigCondType = byteArrayOf(V2CompiledDescriptor.TCOND_TIMER, V2CompiledDescriptor.TCOND_COUNTER),
+            trigCondCounterSlot = intArrayOf(-1, 0),
+            trigCondOp = byteArrayOf(0, V2CompiledDescriptor.CMP_EQUALS),
+            trigCondValType = byteArrayOf(0, V2CompiledDescriptor.VAL_NUMBER),
+            trigCondConstVal = doubleArrayOf(0.0, 5.0),
+            trigCondOperandSlot = intArrayOf(-1, -1),
+            trigCondBroadcastSlot = intArrayOf(-1, -1),
+            trigCondTimerCondId = longArrayOf(777L, 0L),
+            trigCondTimerMs = longArrayOf(1000L, 0L),
+            trigCondTimerRestart = booleanArrayOf(false, false),
+            actType = ByteArray(0),
+            actCounterSlot = IntArray(0),
+            actCounterOp = ByteArray(0),
+            actCounterValType = ByteArray(0),
+            actCounterConstVal = DoubleArray(0),
+            actCounterOperandSlot = IntArray(0),
+            actToggleStart = intArrayOf(0),
+            actToggleTargets = IntArray(0),
+            actToggleAll = BooleanArray(0),
+            actToggleAllType = ByteArray(0),
+            actParam0 = LongArray(0),
+            actParam1 = LongArray(0),
+            actDbId = LongArray(0),
+            // Trigger 0 disables Trigger 0 (target -(0+2) = -2); Trigger 1 sets counter[0] = 6.0.
+            trigActType = byteArrayOf(V2CompiledDescriptor.ACT_TOGGLE_EVENT, V2CompiledDescriptor.ACT_CHANGE_COUNTER),
+            trigActCounterSlot = intArrayOf(-1, 0),
+            trigActCounterOp = byteArrayOf(0, V2CompiledDescriptor.COP_SET),
+            trigActCounterValType = byteArrayOf(0, V2CompiledDescriptor.VAL_NUMBER),
+            trigActCounterConstVal = doubleArrayOf(0.0, 6.0),
+            trigActCounterOperandSlot = intArrayOf(-1, -1),
+            trigActToggleStart = intArrayOf(0, 1, 1),
+            trigActToggleTargets = intArrayOf(-2),
+            trigActToggleAll = booleanArrayOf(false, false),
+            trigActToggleAllType = byteArrayOf(V2CompiledDescriptor.TOGGLE_DISABLE, 0),
+            trigActParam0 = longArrayOf(0L, 0L),
+            trigActParam1 = longArrayOf(0L, 0L),
+            trigActDbId = longArrayOf(200L, 201L),
+        )
+        val program = V2BytecodeProgram.compileFromDescriptor(desc, 1080, 1920)
+        val interp = V2Interpreter(program, V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2))
+        val backend = OracleBackend { _, _, _, _, _, _, _, _, _ -> Triple(false, 0, 0.0) }
+        val trace = ArrayList<V2ActionTraceEntry>()
+
+        // Frame 1: counter-only trigger (101L) must fire; timer trigger (100L) must NOT fire yet.
+        interp.evaluateFrame(1L, 0L, null, backend, trace)
+        assertEquals(listOf(101L), trace.map { it.eventDbId })
+        assertEquals(6.0, interp.counterValues[0], 0.0)
+
+        // Signal timer 777L: trigger 100L fires once and disables slot 0 via encoded target -2.
+        trace.clear()
+        interp.signalTimerFired(777L)
+        interp.evaluateFrame(2L, 1000L, null, backend, trace)
+        assertEquals(listOf(100L), trace.map { it.eventDbId })
+        // Disabled trigger 0 must ignore timer signals so re-enabling does not consume stale fires.
+        trace.clear()
+        interp.signalTimerFired(777L)
+        interp.evaluateFrame(3L, 2000L, null, backend, trace)
+        assertTrue(trace.isEmpty())
     }
 }

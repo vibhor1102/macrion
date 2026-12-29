@@ -22,6 +22,8 @@ import android.graphics.Point
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
@@ -42,8 +44,12 @@ internal class ImageReaderProxy @Inject constructor(
     private var hasAttachedAndroidListener: Boolean = false
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
+    /** Generation ID paired with [lastFrame] so stale bitmaps are never tagged with a newer borrowed generation. */
+    private var lastFrameGeneration: Long = 0L
     /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
     private var frameGeneration: Long = 0L
+    /** Main-looper handler so listener registration works safely from IO worker threads. */
+    private val imageAvailableHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /**
      * Reusable ARGB frame buffer for the pure-JVM fallback when native direct-buffer copy is
@@ -58,7 +64,7 @@ internal class ImageReaderProxy @Inject constructor(
         onFrameAvailableListener = listener
         val reader = imageReader ?: return
         if (listener != null) {
-            reader.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, null)
+            reader.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, imageAvailableHandler)
             hasAttachedAndroidListener = true
         } else if (hasAttachedAndroidListener) {
             reader.setOnImageAvailableListener(null, null)
@@ -71,7 +77,7 @@ internal class ImageReaderProxy @Inject constructor(
         val previous = imageReader
         val previousHadListener = hasAttachedAndroidListener
         if (onFrameAvailableListener != null) {
-            replacement.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, null)
+            replacement.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, imageAvailableHandler)
             hasAttachedAndroidListener = true
         } else {
             hasAttachedAndroidListener = false
@@ -79,6 +85,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = replacement
         fallbackArgbPixels = null
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
         if (previous != null && previousHadListener) {
             previous.setOnImageAvailableListener(null, null)
@@ -92,6 +99,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = null
         hasAttachedAndroidListener = false
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
         fallbackArgbPixels = null
         if (reader != null && hadListener) {
@@ -104,7 +112,7 @@ internal class ImageReaderProxy @Inject constructor(
 
     fun getLastFrameWithGeneration(): CapturedFrame? {
         val bitmap = readLastFrame(reuseRecorderBitmap = true) ?: return null
-        return CapturedFrame(bitmap = bitmap, generation = frameGeneration)
+        return CapturedFrame(bitmap = bitmap, generation = lastFrameGeneration)
     }
 
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
@@ -132,33 +140,44 @@ internal class ImageReaderProxy @Inject constructor(
                 val plane = image.planes[0]
                 val rawBuffer = plane.buffer
                 val rawOffset = rawBuffer.position()
-                val borrowed = borrow(
-                    rawBuffer,
-                    rawOffset,
-                    image.width,
-                    image.height,
-                    plane.rowStride,
-                    plane.pixelStride,
-                )
+                val rowBytes = (image.width - 1L) * plane.pixelStride + BYTES_PER_PIXEL
+                val boundsValid = plane.pixelStride >= BYTES_PER_PIXEL &&
+                    plane.rowStride >= rowBytes &&
+                    (image.height - 1L) * plane.rowStride + rowBytes <= rawBuffer.remaining()
+                val borrowed = if (boundsValid) {
+                    borrow(
+                        rawBuffer,
+                        rawOffset,
+                        image.width,
+                        image.height,
+                        plane.rowStride,
+                        plane.pixelStride,
+                    )
+                } else null
                 if (borrowed != null) {
+                    // Retire any older bitmap fallback so a subsequent empty acquire never returns
+                    // stale pixels tagged with this newer borrowed generation.
+                    lastFrame = null
+                    lastFrameGeneration = 0L
                     frameGeneration++
                     FrameBorrowOutcome.Borrowed(frameGeneration, borrowed)
                 } else {
                     val bitmap = image.toBitmap(reuseRecorderBitmap = true)
-                    unclaimedFallback = bitmap
                     lastFrame = bitmap
                     frameGeneration++
-                    unclaimedFallback = null
-                    FrameBorrowOutcome.Fallback(CapturedFrame(bitmap, frameGeneration))
+                    lastFrameGeneration = frameGeneration
+                    FrameBorrowOutcome.Fallback(CapturedFrame(bitmap, lastFrameGeneration))
                 }
-            } ?: lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, frameGeneration)) }
+            } ?: lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, lastFrameGeneration)) }
                 ?: FrameBorrowOutcome.NoFrame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Unsupported screen format", error)
             return FrameBorrowOutcome.NoFrame
         } catch (error: RuntimeException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {
@@ -183,14 +202,17 @@ internal class ImageReaderProxy @Inject constructor(
             // A frame is usable only after its Image has been closed successfully.
             lastFrame = frame
             frameGeneration++
+            lastFrameGeneration = frameGeneration
             unclaimedScreenshot = null
             return frame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Unsupported screen format", error)
             return null
         } catch (error: RuntimeException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {

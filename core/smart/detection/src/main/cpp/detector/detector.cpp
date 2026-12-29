@@ -295,14 +295,15 @@ int Detector::evaluateConditionsBatch(
             if (TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
                 const bool useSharedTextured =
                         templateMatcher->getSharedTexturedMode() != shared_exp::TexturedSearchMode::Disabled;
-                if (!useSharedTextured && experimentalHaloCacheEnabled && hasActiveTileGrid &&
+                const bool isFlat = conditionImage->hasPreparedMetadata() && conditionImage->isPreparedFlat();
+                if (!useSharedTextured && !isFlat && !conditionImage->getColorMat().empty() &&
+                        experimentalHaloCacheEnabled && hasActiveTileGrid &&
                         activeTileGrid.width == screenImage->getRoi().width &&
                         activeTileGrid.height == screenImage->getRoi().height) {
                     const auto hsvScalar = conditionImage->hasPreparedMetadata()
                             ? conditionImage->getPreparedHsvMean()
                             : conditionImage->getHsvMean();
                     const std::array<double, 3> targetHsv = {hsvScalar.val[0], hsvScalar.val[1], hsvScalar.val[2]};
-                    const bool isFlat = conditionImage->hasPreparedMetadata() && conditionImage->isPreparedFlat();
                     const exp::HaloMatchResult halo = haloCaches[entry.key].match(
                             screenImage->getColorMat(),
                             screenImage->getGrayMat(),

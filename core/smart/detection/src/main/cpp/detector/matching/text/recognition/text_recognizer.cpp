@@ -220,9 +220,16 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
                 if (isRtl) {
                     const int xOff = effectiveWidth - window.width;
                     ocrFillChwRect(chwBuffer, 0, 0, xOff, PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);
-                    ocrFusedResizeNormalizeChw(
-                            crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
-                            chwBuffer, xOff, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                    if (windows.size() == 1) {
+                        ocrFusedResizeNormalizeChw(
+                                crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                                chwBuffer, xOff, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                    } else {
+                        cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
+                        ocrFusedResizeNormalizeChw(
+                                slice.data, slice.step, slice.cols, slice.rows, slice.channels(),
+                                chwBuffer, xOff, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                    }
                 } else {
                     if (padRight > 0) {
                         ocrFillChwRect(chwBuffer, window.width, 0, padRight, PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);
@@ -284,7 +291,9 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
                     fbEx.set_light_mode(true);
                     ncnn::Mat fbOut;
                     if (outStats) ++outStats->svtrCalls;
-                    if (fbEx.input("in0", input) == 0 && fbEx.extract("out0", fbOut) == 0 && !fbOut.empty()) {
+                    if (fbEx.input("in0", input) == 0 && fbEx.extract("out0", fbOut) == 0 &&
+                        !fbOut.empty() && fbOut.c == 1 && fbOut.elempack == 1 &&
+                        fbOut.elemsize == sizeof(float) && (fbOut.dims == 2 || fbOut.dims == 3)) {
                         tokens = decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, fbOut,
                                               PADDLE_CTC_INPUT_WIDTH);
                     }

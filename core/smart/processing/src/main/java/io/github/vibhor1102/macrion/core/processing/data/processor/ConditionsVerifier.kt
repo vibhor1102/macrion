@@ -209,9 +209,9 @@ internal class ConditionsVerifier(
     fun verifyTriggerConditionsSync(
         @ConditionOperator operator: Int,
         conditions: List<Condition>,
+        verificationStartedAtMs: Long = elapsedRealtimeMs(),
     ): ConditionsResults? {
         verificationResults.reset()
-        val verificationStartedAtMs = elapsedRealtimeMs()
         val currentTsNs = elapsedRealtimeNanos()
         var fulfilledState = (operator == AND)
 

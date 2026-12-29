@@ -66,6 +66,10 @@ internal class ProcessingState(
 
     fun snapshotPendingBroadcasts() = broadcastsState.snapshotPendingActions()
 
+    fun preserveBroadcastSnapshotForFallback() = broadcastsState.preserveSnapshotForNextIteration()
+
+    fun clearPreservedBroadcastSnapshot() = broadcastsState.clearPreservedSnapshot()
+
     fun getSnapshotBroadcastActions(): Set<String> = broadcastsState.getSnapshotActions()
 
     private fun onEventEnabled(event: Event) {

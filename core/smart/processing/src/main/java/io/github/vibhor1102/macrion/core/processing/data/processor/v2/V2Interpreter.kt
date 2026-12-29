@@ -78,6 +78,7 @@ class V2Interpreter(
     val enabledScreenBits = LongArray(screenWords)
     val enabledTriggerBits = LongArray(trigWords)
     val dirtyTriggerBits = LongArray(trigWords)
+    private val firedTimerIds = HashSet<Long>()
     val lastScreenFireMs = LongArray(program.screenEventCount) { Long.MIN_VALUE / 4 }
     val pendingBroadcastBits = LongArray((program.broadcastCount + 63) ushr 6)
 
@@ -89,6 +90,8 @@ class V2Interpreter(
 
     // Preallocated wave gather buffers (unique canonical query slots per tier)
     private val queryStamp = IntArray(program.queryCount)
+    private val queryFreshFrameEpoch = LongArray(program.queryCount)
+    private val queryFailedFrameEpoch = LongArray(program.queryCount)
     private var stampGen = 1
     private val colorBatch = IntArray(program.queryCount)
     private val imageBatch = IntArray(program.queryCount)
@@ -112,14 +115,21 @@ class V2Interpreter(
         Arrays.fill(enabledTriggerBits, 0L)
         Arrays.fill(dirtyTriggerBits, 0L)
         Arrays.fill(pendingBroadcastBits, 0L)
+        firedTimerIds.clear()
         Arrays.fill(lastScreenFireMs, Long.MIN_VALUE / 4)
         for (s in 0 until program.screenEventCount) {
             if (program.screenEventEnabledOnStart[s]) setBit(enabledScreenBits, s)
         }
         for (t in 0 until program.triggerEventCount) {
-            if (program.triggerEventEnabledOnStart[t]) setBit(enabledTriggerBits, t)
+            if (program.triggerEventEnabledOnStart[t]) {
+                setBit(enabledTriggerBits, t)
+                // Seed enabled triggers so initially-true counter-only triggers evaluate on frame 1.
+                setBit(dirtyTriggerBits, t)
+            }
         }
         program.invalidateAllQueries()
+        Arrays.fill(queryFreshFrameEpoch, 0L)
+        Arrays.fill(queryFailedFrameEpoch, 0L)
         lastFrameEpoch = 0L
         telemetry.reset()
     }
@@ -158,7 +168,9 @@ class V2Interpreter(
 
     fun signalTimerFired(timerConditionDbId: Long) {
         val t = program.reactive.timerConditionDbIdToTriggerSlot[timerConditionDbId] ?: return
-        if (getBit(enabledTriggerBits, t)) setBit(dirtyTriggerBits, t)
+        if (!getBit(enabledTriggerBits, t)) return
+        firedTimerIds.add(timerConditionDbId)
+        setBit(dirtyTriggerBits, t)
     }
 
     /**
@@ -210,31 +222,29 @@ class V2Interpreter(
 
         // 3. Execute grouped waves COLOR -> IMAGE -> OCR
         val tColorStart = if (recordTiming) System.nanoTime() else 0L
-        if (config.enableGroupedTierWaves) {
-            runTierWave(1, frameEpoch, dirtyTiles, backend, colorBatch)
-        }
+        runTierWave(1, frameEpoch, dirtyTiles, backend, colorBatch)
         val tColorEnd = if (recordTiming) System.nanoTime() else 0L
 
         val tImageStart = if (recordTiming) System.nanoTime() else 0L
-        if (config.enableGroupedTierWaves) {
-            runTierWave(2, frameEpoch, dirtyTiles, backend, imageBatch)
-        }
+        runTierWave(2, frameEpoch, dirtyTiles, backend, imageBatch)
         val tImageEnd = if (recordTiming) System.nanoTime() else 0L
 
         val tOcrStart = if (recordTiming) System.nanoTime() else 0L
-        if (config.enableGroupedTierWaves) {
-            runTierWave(3, frameEpoch, dirtyTiles, backend, ocrBatch)
-        } else {
-            // Ungrouped fallback (evaluates all tiers together in one pass per wave)
-            runTierWave(1, frameEpoch, dirtyTiles, backend, colorBatch)
-            runTierWave(2, frameEpoch, dirtyTiles, backend, imageBatch)
-            runTierWave(3, frameEpoch, dirtyTiles, backend, ocrBatch)
-        }
+        runTierWave(3, frameEpoch, dirtyTiles, backend, ocrBatch)
         val tOcrEnd = if (recordTiming) System.nanoTime() else 0L
 
-        // 4. Fire matched screen events strictly in priority order
+        // 4. Fire matched screen events strictly in priority order, rechecking live eligibility &
+        // counter predicates at each event's turn so earlier actions take effect immediately.
         val tActStart = if (recordTiming) System.nanoTime() else 0L
         for (s in 0 until program.screenEventCount) {
+            if (!getBit(enabledScreenBits, s)) continue
+            val cd = program.screenEventCooldownMs[s]
+            if (cd > 0 && nowMs - lastScreenFireMs[s] < cd) continue
+            // If an earlier keepDetecting event enabled this event mid-frame, evaluate any
+            // queries that were skipped during the initial waves (without retrying failed slots).
+            evaluateMissingEventQueriesOnDemand(s, frameEpoch, dirtyTiles, backend)
+            eventState[s] = 0
+            resolveEventWithCurrentSlots(s, maxTierAvailable = 3, frameEpoch = frameEpoch)
             if (eventState[s].toInt() != 1) continue
             telemetry.screenEventsEvaluated++
             lastScreenFireMs[s] = nowMs
@@ -307,12 +317,14 @@ class V2Interpreter(
                         prevEpoch,
                     )
                 ) {
+                    queryFreshFrameEpoch[q] = frameEpoch
                     telemetry.querySlotsDirtySkipped++
                     continue
                 }
 
                 // Already computed in this same frame epoch (CSE)
                 if (config.enableCrossFrameCse && !program.queryInvalidated[q] && prevEpoch == frameEpoch) {
+                    queryFreshFrameEpoch[q] = frameEpoch
                     telemetry.querySlotsCseReused++
                     continue
                 }
@@ -322,36 +334,104 @@ class V2Interpreter(
         }
 
         if (batchCount > 0) {
-            when (tier) {
-                1 -> {
-                    telemetry.batchCallsColor++
-                    backend.evaluateVisualBatch(program, batchBuf, batchCount, config.mode, telemetry)
-                }
-                2 -> {
-                    telemetry.batchCallsImage++
-                    backend.evaluateVisualBatch(program, batchBuf, batchCount, config.mode, telemetry)
-                }
-                3 -> {
-                    telemetry.batchCallsOcr++
-                    backend.evaluateOcrBatch(program, batchBuf, batchCount, config.mode, telemetry)
-                }
-            }
-            for (i in 0 until batchCount) {
-                val q = batchBuf[i]
-                program.queryResultEpoch[q] = frameEpoch
-                program.queryInvalidated[q] = false
-                telemetry.querySlotsExecuted++
-            }
+            dispatchTierBatch(tier, frameEpoch, backend, batchBuf, batchCount)
         }
 
         // Resolve any screen events whose outcome is now completely determined
         for (s in 0 until program.screenEventCount) {
             if (eventState[s].toInt() != 0) continue
-            resolveEventWithCurrentSlots(s, maxTierAvailable = tier)
+            resolveEventWithCurrentSlots(s, maxTierAvailable = tier, frameEpoch = frameEpoch)
         }
     }
 
-    private fun resolveEventWithCurrentSlots(s: Int, maxTierAvailable: Int) {
+    private fun dispatchTierBatch(
+        tier: Int,
+        frameEpoch: Long,
+        backend: V2DetectionBackend,
+        batchBuf: IntArray,
+        batchCount: Int,
+    ) {
+        // Clear invalidated before dispatch so mock/oracle backends default to completed;
+        // NativeV2DetectionBackend re-marks slots invalidated unless native confirms completion.
+        for (i in 0 until batchCount) {
+            program.queryInvalidated[batchBuf[i]] = false
+        }
+        when (tier) {
+            1 -> {
+                telemetry.batchCallsColor++
+                backend.evaluateVisualBatch(program, batchBuf, batchCount, config.mode, telemetry)
+            }
+            2 -> {
+                telemetry.batchCallsImage++
+                backend.evaluateVisualBatch(program, batchBuf, batchCount, config.mode, telemetry)
+            }
+            3 -> {
+                telemetry.batchCallsOcr++
+                backend.evaluateOcrBatch(program, batchBuf, batchCount, config.mode, telemetry)
+            }
+        }
+        for (i in 0 until batchCount) {
+            val q = batchBuf[i]
+            if (!program.queryInvalidated[q]) {
+                program.queryResultEpoch[q] = frameEpoch
+                queryFreshFrameEpoch[q] = frameEpoch
+            } else {
+                queryFailedFrameEpoch[q] = frameEpoch
+            }
+            telemetry.querySlotsExecuted++
+        }
+    }
+
+    private fun evaluateMissingEventQueriesOnDemand(
+        s: Int,
+        frameEpoch: Long,
+        dirtyTiles: V2DirtyTileView?,
+        backend: V2DetectionBackend,
+    ) {
+        val cStart = program.screenCondStart[s]
+        val cEnd = program.screenCondStart[s + 1]
+        for (tier in 1..3) {
+            val stamp = nextStamp()
+            var batchCount = 0
+            val batchBuf = when (tier) {
+                1 -> colorBatch
+                2 -> imageBatch
+                else -> ocrBatch
+            }
+            for (ci in cStart until cEnd) {
+                val q = program.condQuerySlot[ci]
+                if (q < 0 || program.queryCostTier[q].toInt() != tier) continue
+                if (queryStamp[q] == stamp) continue
+                queryStamp[q] = stamp
+                if (!program.queryInvalidated[q] && queryFreshFrameEpoch[q] == frameEpoch) continue
+                if (queryFailedFrameEpoch[q] == frameEpoch) continue
+                val prevEpoch = program.queryResultEpoch[q]
+                if (config.enableDirtyTileSkip &&
+                    !program.queryInvalidated[q] &&
+                    prevEpoch > 0L &&
+                    dirtyTiles != null &&
+                    !dirtyTiles.allDirty &&
+                    !dirtyTiles.isTileBboxDirty(
+                        program.queryTileColLo[q],
+                        program.queryTileColHi[q],
+                        program.queryTileRowLo[q],
+                        program.queryTileRowHi[q],
+                        prevEpoch,
+                    )
+                ) {
+                    queryFreshFrameEpoch[q] = frameEpoch
+                    telemetry.querySlotsDirtySkipped++
+                    continue
+                }
+                batchBuf[batchCount++] = q
+            }
+            if (batchCount > 0) {
+                dispatchTierBatch(tier, frameEpoch, backend, batchBuf, batchCount)
+            }
+        }
+    }
+
+    private fun resolveEventWithCurrentSlots(s: Int, maxTierAvailable: Int, frameEpoch: Long) {
         val op = program.screenEventOperator[s]
         val isAnd = op == V2BytecodeProgram.OP_AND
         val cStart = program.screenCondStart[s]
@@ -362,6 +442,7 @@ class V2Interpreter(
         }
 
         var hasUndecided = false
+        var minUndecidedOrigIdx = Int.MAX_VALUE
         var matchedAny = false
         var bestOrigIdx = Int.MAX_VALUE
         var bestX = 0
@@ -371,8 +452,10 @@ class V2Interpreter(
             val q = program.condQuerySlot[ci]
             if (q < 0) continue
             val qTier = program.queryCostTier[q].toInt()
-            if (qTier > maxTierAvailable) {
+            if (qTier > maxTierAvailable || program.queryInvalidated[q] || queryFreshFrameEpoch[q] != frameEpoch) {
                 hasUndecided = true
+                val orig = program.condOrigIndex[ci]
+                if (orig < minUndecidedOrigIdx) minUndecidedOrigIdx = orig
                 continue
             }
 
@@ -422,13 +505,15 @@ class V2Interpreter(
             }
         } else {
             if (matchedAny) {
-                // Note: keep scanning if an earlier-orig-index condition at a higher tier could match?
-                // For exact boolean match parity, resolve immediately on OR match!
-                eventState[s] = 1
-                eventFirstMatchOrigIdx[s] = bestOrigIdx
-                eventFirstMatchX[s] = bestX
-                eventFirstMatchY[s] = bestY
-                if (hasUndecided) telemetry.screenEventsShortCircuited++
+                // Preserve original-order short-circuit semantics: only finalize once no earlier
+                // original-order condition at a higher tier remains undecided.
+                if (minUndecidedOrigIdx > bestOrigIdx) {
+                    eventState[s] = 1
+                    eventFirstMatchOrigIdx[s] = bestOrigIdx
+                    eventFirstMatchX[s] = bestX
+                    eventFirstMatchY[s] = bestY
+                    if (hasUndecided) telemetry.screenEventsShortCircuited++
+                }
             } else if (!hasUndecided) {
                 eventState[s] = -1
             }
@@ -486,7 +571,11 @@ class V2Interpreter(
                     val bs = program.trigCondBroadcastSlot[ci]
                     bs >= 0 && getBit(pendingBroadcastBits, bs)
                 }
-                else -> true
+                V2BytecodeProgram.TCOND_TIMER -> {
+                    val timerId = program.trigCondTimerCondId[ci]
+                    firedTimerIds.remove(timerId)
+                }
+                else -> false
             }
             if (isAnd && !ok) return false
             if (!isAnd && ok) return true
@@ -533,8 +622,16 @@ class V2Interpreter(
                     actionDbId = program.actDbId[ai],
                     actionType = type,
                     matchedOrigCondIndex = eventFirstMatchOrigIdx[s],
-                    centerX = if (type == actClickOrd || type == actSwipeOrd) eventFirstMatchX[s] else program.actParam0[ai].toInt(),
-                    centerY = if (type == actClickOrd || type == actSwipeOrd) eventFirstMatchY[s] else program.actParam1[ai].toInt(),
+                    centerX = if ((type == actClickOrd || type == actSwipeOrd) && program.actParam0[ai] == 0L && program.actParam1[ai] == 0L) {
+                        eventFirstMatchX[s]
+                    } else {
+                        program.actParam0[ai].toInt()
+                    },
+                    centerY = if ((type == actClickOrd || type == actSwipeOrd) && program.actParam0[ai] == 0L && program.actParam1[ai] == 0L) {
+                        eventFirstMatchY[s]
+                    } else {
+                        program.actParam1[ai].toInt()
+                    },
                     counterSlot = cSlot,
                     counterAfter = afterVal,
                 )
@@ -614,13 +711,14 @@ class V2Interpreter(
     private fun applyToggleAction(toggleAll: Boolean, toggleTypeOrd: Byte, start: Int, end: Int, targets: IntArray) {
         if (toggleAll) {
             for (s in 0 until program.screenEventCount) toggleSlot(s, toggleTypeOrd)
-            for (t in 0 until program.triggerEventCount) toggleSlot(-(t + 1), toggleTypeOrd)
+            for (t in 0 until program.triggerEventCount) toggleSlot(-(t + 2), toggleTypeOrd)
             return
         }
         for (i in start until end) toggleSlot(targets[i], toggleTypeOrd)
     }
 
     private fun toggleSlot(packed: Int, toggleTypeOrd: Byte) {
+        if (packed == V2CompiledDescriptor.NO_SLOT) return
         if (packed >= 0) {
             val cur = getBit(enabledScreenBits, packed)
             val next = when (toggleTypeOrd) {
@@ -630,14 +728,25 @@ class V2Interpreter(
             }
             if (next) setBit(enabledScreenBits, packed) else clearBit(enabledScreenBits, packed)
         } else {
-            val t = -packed - 1
+            val t = -packed - 2
+            if (t !in 0 until program.triggerEventCount) return
             val cur = getBit(enabledTriggerBits, t)
             val next = when (toggleTypeOrd) {
                 V2CompiledDescriptor.TOGGLE_ENABLE -> true
                 V2CompiledDescriptor.TOGGLE_DISABLE -> false
                 else -> !cur
             }
-            if (next) setBit(enabledTriggerBits, t) else clearBit(enabledTriggerBits, t)
+            if (next) {
+                setBit(enabledTriggerBits, t)
+            } else {
+                clearBit(enabledTriggerBits, t)
+                // Clear any pending timer signals belonging to this disabled trigger.
+                for (ci in program.triggerCondStart[t] until program.triggerCondStart[t + 1]) {
+                    if (program.trigCondType[ci] == V2BytecodeProgram.TCOND_TIMER) {
+                        firedTimerIds.remove(program.trigCondTimerCondId[ci])
+                    }
+                }
+            }
         }
     }
 

@@ -144,7 +144,9 @@ std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
         ++stats.dbnetCalls;
         ++stats.dbnetAtlasBatches;
         if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0 ||
-            output.empty() || output.w < batch.canvasWidth || output.h < batch.canvasHeight) {
+            output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
+            (output.dims != 2 && output.dims != 3) ||
+            output.w < batch.canvasWidth || output.h < batch.canvasHeight) {
             // Fail closed: run isolated DBNet for every ROI in this batch.
             for (const auto& p : batch.placements) {
                 ++stats.dbnetAtlasFallbacks;

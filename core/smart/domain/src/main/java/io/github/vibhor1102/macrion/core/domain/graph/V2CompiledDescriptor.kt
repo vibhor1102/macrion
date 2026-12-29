@@ -181,7 +181,8 @@ class V2CompiledDescriptor(
 
             val eventIdxToToggleTarget = IntArray(events.size) { NO_SLOT }
             for (s in 0 until screenCount) eventIdxToToggleTarget[reactive.screenSlotToEventIndex[s]] = s
-            for (t in 0 until triggerCount) eventIdxToToggleTarget[reactive.triggerSlotToEventIndex[t]] = -(t + 1)
+            // Encode trigger slot t as -(t + 2) so slot 0 (-2) never collides with NO_SLOT (-1).
+            for (t in 0 until triggerCount) eventIdxToToggleTarget[reactive.triggerSlotToEventIndex[t]] = -(t + 2)
 
             val condImgOrd = ConditionType.ON_IMAGE_DETECTED.ordinal.toByte()
             val condColorOrd = ConditionType.ON_COLOR_DETECTED.ordinal.toByte()

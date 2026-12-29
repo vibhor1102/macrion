@@ -204,10 +204,17 @@ internal class ScenarioProcessor(
 
         val reactive = reactiveState
         processingState.snapshotPendingBroadcasts()
+        val nowMs = elapsedRealtimeMs()
         if (reactive != null) {
             reactive.onBroadcastSnapshot(processingState.getSnapshotBroadcastActions())
-            reactive.markExpiredTimersDirty(processingState.timersState, elapsedRealtimeMs())
+            reactive.markExpiredTimersDirty(processingState.timersState, nowMs)
         }
+
+        fun hasExpiredTimerWithoutConsuming(triggerEvent: TriggerEvent): Boolean =
+            triggerEvent.conditions.any { cond ->
+                cond is io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition.OnTimerReached &&
+                    (processingState.timersState.getTimerEndMs(cond.id)?.let { nowMs > it } == true)
+            }
 
         // 1. Evaluate triggers synchronously without bailing out to a Bitmap copy!
         if (!processingState.areAllTriggerEventsDisabled()) {
@@ -220,18 +227,24 @@ internal class ScenarioProcessor(
                         reactive.recordTriggerEvaluated(slot, fulfilled = false)
                         continue
                     }
+                    // Never consume/reschedule one-shot or repeating timers during the borrowed probe.
+                    if (hasExpiredTimerWithoutConsuming(triggerEvent)) {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
                     val results = conditionsVerifier.verifyTriggerConditionsSync(
                         operator = triggerEvent.conditionOperator,
                         conditions = triggerEvent.conditions,
-                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                        verificationStartedAtMs = nowMs,
+                    ) ?: run {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
                     if (results.fulfilled == true) {
-                        return BorrowedFrameEvaluation.Matched(
-                            event = triggerEvent,
-                            results = results,
-                            detectedAtNs = getReportSessionTimestampNs(),
-                            isTrigger = true,
-                            reactiveSlot = slot,
-                        )
+                        // Continue on the owned bitmap path so recurring triggers never starve
+                        // subsequent triggers or screen events.
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
                     }
                     reactive.recordTriggerEvaluated(slot, fulfilled = false)
                 }
@@ -239,17 +252,21 @@ internal class ScenarioProcessor(
                 for (triggerEvent in processingState.getTriggerEvents()) {
                     if (!processingState.isEventEnabled(triggerEvent.id)) continue
                     if (triggerEvent.conditions.isEmpty()) continue
+                    if (hasExpiredTimerWithoutConsuming(triggerEvent)) {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
                     val results = conditionsVerifier.verifyTriggerConditionsSync(
                         operator = triggerEvent.conditionOperator,
                         conditions = triggerEvent.conditions,
-                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                        verificationStartedAtMs = nowMs,
+                    ) ?: run {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
                     if (results.fulfilled == true) {
-                        return BorrowedFrameEvaluation.Matched(
-                            event = triggerEvent,
-                            results = results,
-                            detectedAtNs = getReportSessionTimestampNs(),
-                            isTrigger = true,
-                        )
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
                     }
                 }
             }
@@ -281,9 +298,17 @@ internal class ScenarioProcessor(
                         operator = screenEvent.conditionOperator,
                         conditions = screenEvent.conditions,
                         eventPlan = compiledPlan.eventPlan(screenEvent.id),
-                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                    ) ?: run {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
 
                     if (results.fulfilled == true) {
+                        if (screenEvent.keepDetecting) {
+                            // Owned bitmap path preserves full keepDetecting continuation across actions.
+                            processingState.preserveBroadcastSnapshotForFallback()
+                            return BorrowedFrameEvaluation.NeedsFallback
+                        }
                         return BorrowedFrameEvaluation.Matched(
                             event = screenEvent,
                             results = results,
@@ -311,9 +336,16 @@ internal class ScenarioProcessor(
                         operator = screenEvent.conditionOperator,
                         conditions = screenEvent.conditions,
                         eventPlan = compiledPlan.eventPlan(screenEvent.id),
-                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                    ) ?: run {
+                        processingState.preserveBroadcastSnapshotForFallback()
+                        return BorrowedFrameEvaluation.NeedsFallback
+                    }
 
                     if (results.fulfilled == true) {
+                        if (screenEvent.keepDetecting) {
+                            processingState.preserveBroadcastSnapshotForFallback()
+                            return BorrowedFrameEvaluation.NeedsFallback
+                        }
                         return BorrowedFrameEvaluation.Matched(
                             event = screenEvent,
                             results = results,

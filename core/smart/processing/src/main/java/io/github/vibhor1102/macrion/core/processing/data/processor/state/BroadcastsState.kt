@@ -46,6 +46,7 @@ internal class BroadcastsState(
     private val pendingLock = Any()
     private var pendingActions = mutableSetOf<String>()
     private var actionsForIteration = emptySet<String>()
+    private var preserveSnapshotOnce = false
 
     private val broadcastFilter: IntentFilter = IntentFilter().apply {
         monitoredActions.forEach(::addAction)
@@ -70,6 +71,7 @@ internal class BroadcastsState(
         broadcastReceiver.unregister()
         synchronized(pendingLock) { pendingActions.clear() }
         actionsForIteration = emptySet()
+        preserveSnapshotOnce = false
     }
 
     override fun isBroadcastReceived(condition: TriggerCondition.OnBroadcastReceived): Boolean =
@@ -78,9 +80,24 @@ internal class BroadcastsState(
     /** Actions snapshotted for the current iteration (empty when no broadcasts arrived). */
     fun getSnapshotActions(): Set<String> = actionsForIteration
 
+    /** Preserve the already-taken snapshot for one immediate same-frame fallback pass. */
+    fun preserveSnapshotForNextIteration() {
+        if (monitoredActions.isEmpty()) return
+        preserveSnapshotOnce = true
+    }
+
+    /** Discard a preserved fallback snapshot if the fallback frame is dropped before processing. */
+    fun clearPreservedSnapshot() {
+        preserveSnapshotOnce = false
+    }
+
     /** All triggers in one iteration see the same broadcasts. New arrivals are held for the next iteration. */
     fun snapshotPendingActions() {
         if (monitoredActions.isEmpty()) return
+        if (preserveSnapshotOnce) {
+            preserveSnapshotOnce = false
+            return
+        }
         actionsForIteration = synchronized(pendingLock) {
             if (pendingActions.isEmpty()) emptySet()
             else pendingActions.also { pendingActions = mutableSetOf() }

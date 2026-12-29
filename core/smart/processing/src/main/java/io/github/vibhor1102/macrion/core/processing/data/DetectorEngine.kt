@@ -645,7 +645,15 @@ class DetectorEngine @Inject constructor(
                         return@withBorrowedFrame null
                     }
                     try {
-                        processor.evaluateBorrowedFrame(borrowedGen)
+                        val eval = processor.evaluateBorrowedFrame(borrowedGen)
+                        // Returning null converts this exact still-open Image to an owned Bitmap
+                        // fallback so cold cache misses or keepDetecting/trigger continuations never
+                        // drop the frame or lose snapshotted broadcasts.
+                        if (eval is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback) {
+                            null
+                        } else {
+                            eval
+                        }
                     } finally {
                         detector.clearScreenImage()
                     }
@@ -730,9 +738,15 @@ class DetectorEngine @Inject constructor(
                                     nowNs = elapsedRealtimeNanos,
                                 )
                             }
+                        } else {
+                            // Geometry or readiness changed after borrow; do not carry a stale snapshot.
+                            processor.processingState.clearPreservedBroadcastSnapshot()
                         }
                     }
-                    is FrameBorrowOutcome.NoFrame -> delay(NO_IMAGE_DELAY_MS.milliseconds)
+                    is FrameBorrowOutcome.NoFrame -> {
+                        processor.processingState.clearPreservedBroadcastSnapshot()
+                        delay(NO_IMAGE_DELAY_MS.milliseconds)
+                    }
                 }
                 continue
             }

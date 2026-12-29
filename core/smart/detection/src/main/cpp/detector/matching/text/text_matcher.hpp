@@ -83,8 +83,9 @@ namespace smartautoclicker {
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
 
-        /** Exact shared cross-frame & cross-ROI LRU keyed by (digest128, w, h, modelId). */
-        OcrSharedLruCache<std::vector<TextRecognizerResult>> sharedRoiCache{32};
+        /** Byte-budgeted, pixel-verified cross-frame & cross-ROI LRU keyed by (digest128, w, h, modelId). */
+        OcrPixelVerifiedCropCache<std::vector<TextRecognizerResult>> sharedRoiCache{
+                32, 16u * 1024u * 1024u, 2u * 1024u * 1024u};
         FuzzySubstringScratch fuzzyScratch;
 
         /** Independent runtime flags (all false by default = original baseline path). */

@@ -10,11 +10,17 @@ import java.util.Arrays
  *
  * Production default is always [BASELINE].
  * - [EXACT_V2]: CSG-v1 dense bytecode + CSE + grouped per-frame waves + exact native fast paths
- *   (flat-sqdiff integral, 1x Cauchy-Schwarz integral, exact OCR shared cache, exact fuzzy matcher,
- *   direct-plane preprocess, zero-mask postproc). Zero approximate shortcuts.
- * - [FAST_V2]: [EXACT_V2] plus opt-in approximate accelerators (4-tier textured pyramid,
- *   DBNet-Atlas, SVTR-Pack, adaptive HUD glyph bank) with conservative fallback to exact.
+ *   (flat-sqdiff integral, 1x Cauchy-Schwarz integral, pixel-verified OCR shared cache, exact fuzzy
+ *   matcher). Zero approximate shortcuts.
+ * - [FAST_V2]: [EXACT_V2] plus opt-in approximate/unproven accelerators (4-tier textured pyramid,
+ *   flat ROI skip, direct-plane preprocess, fast DBNet postproc, DBNet-Atlas, dynamic-width SVTR,
+ *   adaptive HUD glyph bank) with conservative fallback to exact.
  *   Never claims approximate paths are mathematically exact.
+ *
+ * Known experimental limitations (not yet wired for production adoption):
+ * - Android playback (`DetectorEngine`) remains on `BASELINE` and does not yet construct `V2Interpreter`.
+ * - `V2CompiledDescriptor` schema does not yet carry per-condition `detectionType`/source-area scaling,
+ *   explicit AND click-target types, or per-target toggle operations.
  */
 enum class V2ExecutionMode(val isApproximateAllowed: Boolean) {
     BASELINE(isApproximateAllowed = false),
@@ -29,7 +35,6 @@ enum class V2ExecutionMode(val isApproximateAllowed: Boolean) {
 data class V2RuntimeConfig(
     val mode: V2ExecutionMode = V2ExecutionMode.BASELINE,
     val enableDirtyTileSkip: Boolean = true,
-    val enableGroupedTierWaves: Boolean = true,
     val enableCrossFrameCse: Boolean = true,
     val maxSelfRepeatDepth: Int = 64,
     val tileSizePx: Int = 64,
@@ -50,10 +55,7 @@ data class V2RuntimeConfig(
             V2ExecutionMode.EXACT_V2 ->
                 OcrRuntimeFlags.EXACT_SHARED_CACHE or
                     OcrRuntimeFlags.EXACT_FUZZY_MATCHER or
-                    OcrRuntimeFlags.NCNN_TUNING or
-                    OcrRuntimeFlags.FLAT_ROI_SKIP or
-                    OcrRuntimeFlags.DIRECT_PLANE_PREPROCESS or
-                    OcrRuntimeFlags.FAST_POSTPROC
+                    OcrRuntimeFlags.NCNN_TUNING
             V2ExecutionMode.FAST_V2 ->
                 OcrRuntimeFlags.EXACT_SHARED_CACHE or
                     OcrRuntimeFlags.EXACT_FUZZY_MATCHER or

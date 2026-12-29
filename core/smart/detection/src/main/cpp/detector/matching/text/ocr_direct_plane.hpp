@@ -305,8 +305,11 @@ public:
             return;
         }
         const size_t rowBytes = static_cast<size_t>(key.width) * static_cast<size_t>(channels);
+        if (rowBytes == 0 || static_cast<size_t>(key.height) > maxSingleCropBytes_ / rowBytes ||
+                static_cast<size_t>(key.height) > maxBytes_ / rowBytes) {
+            return;
+        }
         const size_t totalBytes = rowBytes * static_cast<size_t>(key.height);
-        if (totalBytes > maxSingleCropBytes_ || totalBytes > maxBytes_) return;
 
         auto it = map_.find(key);
         if (it != map_.end()) {

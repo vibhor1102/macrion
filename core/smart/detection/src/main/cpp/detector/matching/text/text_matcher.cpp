@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -54,9 +55,22 @@ bool TextMatcher::isInitialized() const {
 }
 
 void TextMatcher::setRuntimeConfig(const OcrRuntimeConfig& config) {
+    const bool resultAffectingChanged =
+            config.exactSharedCache != runtimeConfig.exactSharedCache ||
+            config.exactFuzzyMatcher != runtimeConfig.exactFuzzyMatcher ||
+            config.ncnnTuning != runtimeConfig.ncnnTuning ||
+            config.flatRoiSkip != runtimeConfig.flatRoiSkip ||
+            config.directPlanePreprocess != runtimeConfig.directPlanePreprocess ||
+            config.fastPostProc != runtimeConfig.fastPostProc ||
+            config.dbnetAtlas != runtimeConfig.dbnetAtlas ||
+            config.svtrDynamicWidth != runtimeConfig.svtrDynamicWidth ||
+            config.svtrPack != runtimeConfig.svtrPack ||
+            config.adaptiveHudGlyphBank != runtimeConfig.adaptiveHudGlyphBank ||
+            std::fabs(config.atlasDetScale - runtimeConfig.atlasDetScale) > 1e-6f;
     runtimeConfig = config;
     if (textLocator) textLocator->setRuntimeConfig(config);
     if (textRecognizer) textRecognizer->setRuntimeConfig(config);
+    if (resultAffectingChanged) clearCaches();
 }
 
 void TextMatcher::clearCaches() {
@@ -309,9 +323,20 @@ std::vector<OcrBatchResult> TextMatcher::matchBatch(
     };
 
     std::vector<UniqueWork> uniques;
-    std::unordered_map<OcrSharedCacheKey, size_t, OcrSharedCacheKeyHash> batchDedup;
+    std::unordered_map<OcrSharedCacheKey, std::vector<size_t>, OcrSharedCacheKeyHash> batchDedup;
     std::vector<size_t> dirtyIndices;
     TextMatchingResult scratchResult;
+
+    auto cropsEqualBytes = [](const cv::Mat& a, const cv::Mat& b) -> bool {
+        if (a.cols != b.cols || a.rows != b.rows || a.type() != b.type() || a.channels() != b.channels()) {
+            return false;
+        }
+        const size_t rowBytes = static_cast<size_t>(a.cols) * a.elemSize();
+        for (int y = 0; y < a.rows; ++y) {
+            if (std::memcmp(a.ptr(y), b.ptr(y), rowBytes) != 0) return false;
+        }
+        return true;
+    };
 
     for (size_t qi = 0; qi < queries.size(); ++qi) {
         ++runtimeStats.queriesTotal;
@@ -351,9 +376,10 @@ std::vector<OcrBatchResult> TextMatcher::matchBatch(
 
         OcrSharedCacheKey key{digest.digest, rgbaCrop.cols, rgbaCrop.rows, modelId};
 
-        // Check cross-frame exact shared LRU cache first.
+        // Check cross-frame pixel-verified shared LRU cache first.
         if (runtimeConfig.exactSharedCache) {
-            if (const auto* cached = sharedRoiCache.get(key)) {
+            if (const auto* cached = sharedRoiCache.getVerified(
+                    key, rgbaCrop.data, rgbaCrop.step, rgbaCrop.channels())) {
                 ++runtimeStats.sharedCacheHits;
                 if (q.isNumber) scoreNumberResult(q, *cached, scratchResult);
                 else scoreTextResult(q, *cached, scratchResult);
@@ -365,13 +391,20 @@ std::vector<OcrBatchResult> TextMatcher::matchBatch(
             }
         }
 
-        // Intra-batch deduplication: share one inference across identical/overlapping queries!
+        // Intra-batch deduplication: share one inference across pixel-identical ROIs only!
         auto it = batchDedup.find(key);
+        bool matchedExisting = false;
         if (it != batchDedup.end()) {
-            ++runtimeStats.batchDedupHits;
-            uniques[it->second].queryIndices.push_back(qi);
-            continue;
+            for (size_t existingUid : it->second) {
+                if (cropsEqualBytes(uniques[existingUid].rgbaCrop, rgbaCrop)) {
+                    ++runtimeStats.batchDedupHits;
+                    uniques[existingUid].queryIndices.push_back(qi);
+                    matchedExisting = true;
+                    break;
+                }
+            }
         }
+        if (matchedExisting) continue;
 
         const size_t uid = uniques.size();
         UniqueWork uw;
@@ -379,7 +412,7 @@ std::vector<OcrBatchResult> TextMatcher::matchBatch(
         uw.modelId = modelId;
         uw.rgbaCrop = rgbaCrop;
         uw.queryIndices.push_back(qi);
-        batchDedup.emplace(key, uid);
+        batchDedup[key].push_back(uid);
         uniques.push_back(std::move(uw));
         dirtyIndices.push_back(uid);
     }
@@ -424,7 +457,8 @@ std::vector<OcrBatchResult> TextMatcher::matchBatch(
     for (size_t uid : dirtyIndices) {
         auto& uw = uniques[uid];
         if (runtimeConfig.exactSharedCache) {
-            sharedRoiCache.put(uw.key, uw.recResults);
+            sharedRoiCache.put(
+                    uw.key, uw.rgbaCrop.data, uw.rgbaCrop.step, uw.rgbaCrop.channels(), uw.recResults);
         }
         for (size_t qi : uw.queryIndices) {
             const auto& q = queries[qi];
@@ -501,7 +535,8 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
 
     OcrSharedCacheKey cacheKey{digest.digest, screenCrop.cols, screenCrop.rows, recognitionModelId};
     if (runtimeConfig.exactSharedCache) {
-        if (const auto* cached = sharedRoiCache.get(cacheKey)) {
+        if (const auto* cached = sharedRoiCache.getVerified(
+                cacheKey, screenCrop.data, screenCrop.step, screenCrop.channels())) {
             ++runtimeStats.sharedCacheHits;
             return *cached;
         }
@@ -514,7 +549,8 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
     auto detectorResults = textLocator->detectText(rgbScreenCrop);
     auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults, &runtimeStats);
     if (runtimeConfig.exactSharedCache) {
-        sharedRoiCache.put(cacheKey, results);
+        sharedRoiCache.put(
+                cacheKey, screenCrop.data, screenCrop.step, screenCrop.channels(), results);
     }
     return results;
 }

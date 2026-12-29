@@ -740,14 +740,18 @@ extern "C" {
             q.isNumber = isNumBuf[static_cast<size_t>(i)] != 0;
             auto jt = static_cast<jstring>(env->GetObjectArrayElement(texts, i));
             if (jt) {
-                ScopedUtfChars ct(env, jt);
-                if (ct.get()) q.text = ct.get();
+                {
+                    ScopedUtfChars ct(env, jt);
+                    if (ct.get()) q.text = ct.get();
+                }
                 env->DeleteLocalRef(jt);
             }
             auto jm = static_cast<jstring>(env->GetObjectArrayElement(modelIds, i));
             if (jm) {
-                ScopedUtfChars cm(env, jm);
-                if (cm.get()) q.recognitionModelId = cm.get();
+                {
+                    ScopedUtfChars cm(env, jm);
+                    if (cm.get()) q.recognitionModelId = cm.get();
+                }
                 env->DeleteLocalRef(jm);
             }
             const size_t rb = static_cast<size_t>(i) * 4;

@@ -155,7 +155,7 @@ class DisplayRecorder @Inject internal constructor(
         Log.i(TAG, "Start screen record with display size $displaySize")
 
         val geometry = ReaderGeometry(Point(displaySize), sourceDisplay.rotation, session.content.revision)
-        imageReaderProxy.resize(displaySize)
+        synchronized(listenerLock) { imageReaderProxy.resize(displaySize) }
         try {
             val createdDisplay = mediaProjectionProxy.createVirtualDisplay(
                 displaySize = displaySize,
@@ -174,7 +174,7 @@ class DisplayRecorder @Inject internal constructor(
         } finally {
             if (virtualDisplay == null) {
                 try {
-                    imageReaderProxy.close()
+                    synchronized(listenerLock) { imageReaderProxy.close() }
                 } catch (error: RuntimeException) {
                     Log.w(TAG, "Failed to close the reader after virtual display setup failed", error)
                 }
@@ -198,7 +198,7 @@ class DisplayRecorder @Inject internal constructor(
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
 
-        imageReaderProxy.resize(displaySize)
+        synchronized(listenerLock) { imageReaderProxy.resize(displaySize) }
         vDisplay.surface = imageReaderProxy.surface
         vDisplay.resize(
             displaySize.x,
@@ -239,8 +239,11 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     /** Register an optional lock-free callback fired when a new screen frame arrives in the reader. */
+    private val listenerLock = Any()
     fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
-        imageReaderProxy.setOnFrameAvailableListener(listener)
+        synchronized(listenerLock) {
+            imageReaderProxy.setOnFrameAvailableListener(listener)
+        }
     }
 
     /** @return the last image of the screen, or null if none is available yet. */
@@ -327,7 +330,7 @@ class DisplayRecorder @Inject internal constructor(
         try {
             display?.release()
         } finally {
-            imageReaderProxy.close()
+            synchronized(listenerLock) { imageReaderProxy.close() }
         }
     }
 

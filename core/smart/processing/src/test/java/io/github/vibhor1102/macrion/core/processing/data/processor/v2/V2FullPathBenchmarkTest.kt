@@ -180,7 +180,7 @@ class V2FullPathBenchmarkTest {
 
         val v2Interp = V2Interpreter(
             progV2,
-            V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true, enableGroupedTierWaves = true, enableCrossFrameCse = true, instrumentationEnabled = true),
+            V2RuntimeConfig(mode = V2ExecutionMode.EXACT_V2, enableDirtyTileSkip = true, enableCrossFrameCse = true, instrumentationEnabled = true),
         )
         val v2Backend = CountingBackend(failColors)
 

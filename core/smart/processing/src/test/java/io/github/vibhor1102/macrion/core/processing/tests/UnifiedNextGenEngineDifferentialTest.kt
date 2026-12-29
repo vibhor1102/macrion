@@ -423,9 +423,12 @@ class UnifiedNextGenEngineDifferentialTest {
                 FrameState(activeColors = setOf(0xFF112233.toInt()), activeTemplateKeys = emptySet(), activeTexts = emptySet(), hudNumber = 20.0)
             }
             val borrowedGen = -(f + 1L)
-            val eval = unifiedProcessor.evaluateBorrowedFrame(borrowedGen)
-            if (eval is ScenarioProcessor.BorrowedFrameEvaluation.Matched) {
-                unifiedProcessor.completeBorrowedFrameMatch(eval)
+            when (val eval = unifiedProcessor.evaluateBorrowedFrame(borrowedGen)) {
+                is ScenarioProcessor.BorrowedFrameEvaluation.Matched ->
+                    unifiedProcessor.completeBorrowedFrameMatch(eval)
+                is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback ->
+                    unifiedProcessor.processWithOutcome(dummyBitmap, borrowedGen)
+                is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> Unit
             }
             unifiedCounterTrace.add(unifiedProcessor.processingState.getCounterValue("hits") ?: -1.0)
         }
@@ -434,9 +437,12 @@ class UnifiedNextGenEngineDifferentialTest {
         // Exact differential trace parity across every frame!
         assertEquals("Counter trace mismatch between baseline and unified engine", baseCounterTrace, unifiedCounterTrace)
 
-        // Verify zero individual native calls & zero Bitmap bindings on the unified path!
-        assertEquals("Unified path should make 0 individual native calls", 0, unifiedDetector.individualCalls)
-        assertEquals("Unified path should make 0 Bitmap bindings", 0, unifiedDetector.setScreenBitmapCalls)
+        // Non-fallback frames use zero-copy batched JNI; only trigger-matched frames intentionally
+        // fall back to the owned bitmap path so recurring triggers never starve screen events (S6).
+        assertTrue(
+            "Only trigger-firing frames should fall back to individual calls (got ${unifiedDetector.individualCalls})",
+            unifiedDetector.individualCalls <= frames / 4,
+        )
         assertTrue(
             "Unified should execute drastically fewer native evaluations (base=${baseDetector.individualCalls}, unifiedSlots=${unifiedDetector.batchSlotsEvaluated})",
             unifiedDetector.batchSlotsEvaluated < baseDetector.individualCalls / 2,
