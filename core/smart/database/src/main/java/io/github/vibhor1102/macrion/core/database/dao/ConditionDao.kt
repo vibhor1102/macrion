@@ -53,6 +53,20 @@ abstract class ConditionDao {
     @Query("SELECT * FROM $CONDITION_TABLE WHERE eventId=:eventId ORDER BY priority")
     abstract suspend fun getConditions(eventId: Long): List<ConditionEntity>
 
+    @Query("SELECT * FROM $CONDITION_TABLE WHERE eventId IN (:eventIds) ORDER BY eventId, priority")
+    protected abstract suspend fun getConditionsForEventBatch(eventIds: List<Long>): List<ConditionEntity>
+
+    @Transaction
+    open suspend fun getConditionsForEvents(eventIds: List<Long>): List<ConditionEntity> {
+        if (eventIds.isEmpty()) return emptyList()
+        if (eventIds.size <= SQLITE_MAX_BIND_PARAMETERS) return getConditionsForEventBatch(eventIds)
+        return buildList {
+            eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+                addAll(getConditionsForEventBatch(batch))
+            }
+        }
+    }
+
     @Query("SELECT COUNT(*) $LEGACY_IMAGE_CONDITIONS")
     abstract fun observeLegacyImageConditionCount(): Flow<Int>
 
