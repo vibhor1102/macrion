@@ -178,4 +178,22 @@ class PermissionsControllerLifecycleTests {
             collecting.cancel()
         }
     }
+
+    @Test fun clearPendingFlowResetsStateAndIgnoresStalePermissionResults() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val controller = PermissionsController()
+        val permission = PermissionPostNotification()
+        var completions = 0
+
+        controller.startPermissionsUiFlow(context, listOf(permission), { completions++ })
+        val pending = controller.uiState.value as PermissionUiState.Request
+
+        controller.clearPendingFlow()
+        assertEquals(PermissionUiState.Idle, controller.uiState.value)
+
+        controller.onPermissionResult(pending, true)
+        assertEquals(0, completions)
+        assertEquals(PermissionUiState.Idle, controller.uiState.value)
+    }
 }

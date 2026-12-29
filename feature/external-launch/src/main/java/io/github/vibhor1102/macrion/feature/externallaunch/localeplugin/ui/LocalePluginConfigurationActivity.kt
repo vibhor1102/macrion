@@ -54,6 +54,12 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             }
         }
         restoredConfiguration = viewModel.decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
+        if (savedInstanceState != null &&
+            viewModel.permissionController.uiState.value is io.github.vibhor1102.macrion.core.common.permissions.PermissionUiState.Request
+        ) {
+            // Rebind any in-flight permission request callbacks to the recreated Activity.
+            viewModel.requestFallbackNotificationPermission(this, ::saveConfiguration, resumeExisting = true)
+        }
         setContent {
             MacrionTheme {
                 LocalePluginConfigurationScreen(
@@ -117,6 +123,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             outState.putLong(STATE_SELECTED_SCENARIO_ID, id)
             outState.putBoolean(STATE_SELECTED_SCENARIO_IS_SMART, isSmart)
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) viewModel.clearPendingPermissionFlow()
+        super.onDestroy()
     }
 
     private fun saveConfiguration() {
