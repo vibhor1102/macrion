@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.core.domain
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveDelta
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveResult
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -94,6 +96,10 @@ interface IRepository {
      * @param counters the list of counters for the scenario.
      */
     suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean
+
+    /** Apply a baseline-diffed [ScenarioSaveDelta] atomically against Room's `graph_revision` fence. */
+    suspend fun updateScenarioDelta(delta: ScenarioSaveDelta): ScenarioSaveResult =
+        ScenarioSaveResult.Error
 
     /** Remove discarded captures that have no saved scenario reference. */
     suspend fun discardUnreferencedConditionImages(paths: List<String>)

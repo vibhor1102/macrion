@@ -81,6 +81,37 @@ interface ScenarioDao {
     @Update
     suspend fun update(scenarioEntity: ScenarioEntity): Int
 
+    @Query("SELECT graph_revision FROM scenario_table WHERE id = :scenarioId")
+    suspend fun getGraphRevision(scenarioId: Long): Long?
+
+    @Query(
+        "UPDATE scenario_table SET graph_revision = graph_revision + 1 " +
+            "WHERE id = :scenarioId AND graph_revision = :expectedRevision"
+    )
+    suspend fun advanceGraphRevision(scenarioId: Long, expectedRevision: Long): Int
+
+    @Query(
+        "UPDATE scenario_table SET " +
+            "name = :name, " +
+            "detection_quality = :detectionQuality, " +
+            "compute_rate = :computeRate, " +
+            "randomize = :randomize, " +
+            "keep_screen_on = :keepScreenOn, " +
+            "folders = :foldersJson, " +
+            "graph_revision = graph_revision + 1 " +
+            "WHERE id = :id AND graph_revision = :expectedRevision"
+    )
+    suspend fun updateScenarioIfRevisionMatches(
+        id: Long,
+        name: String,
+        detectionQuality: Int,
+        computeRate: Double,
+        randomize: Boolean,
+        keepScreenOn: Boolean,
+        foldersJson: String,
+        expectedRevision: Long,
+    ): Int
+
     /**
      * Delete the provided click scenario from the database.
      *

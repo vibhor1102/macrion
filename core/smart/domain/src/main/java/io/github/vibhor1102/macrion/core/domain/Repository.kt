@@ -27,6 +27,8 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.domain.data.ScenarioDataSource
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveDelta
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveResult
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.mapper.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
@@ -169,6 +171,11 @@ internal class Repository @Inject internal constructor(
     override suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean =
         conditionImageWrites.withLock {
             dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
+        }
+
+    override suspend fun updateScenarioDelta(delta: ScenarioSaveDelta): ScenarioSaveResult =
+        conditionImageWrites.withLock {
+            dataSource.updateScenarioDelta(delta, ::clearRemovedConditionsBitmaps)
         }
 
     override suspend fun discardUnreferencedConditionImages(paths: List<String>) {

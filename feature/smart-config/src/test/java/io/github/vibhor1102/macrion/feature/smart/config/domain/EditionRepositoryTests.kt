@@ -8,6 +8,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveResult
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
@@ -341,7 +342,7 @@ class EditionRepositoryTests {
         val path = "Condition_42.png"
         val repository = mockk<IRepository> {
             coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
-            coEvery { updateScenario(scenario, any(), emptyList()) } returns false
+            coEvery { updateScenarioDelta(any()) } returns ScenarioSaveResult.Error
             coEvery { discardUnreferencedConditionImages(listOf(path)) } returns Unit
         }
         val bitmaps = mockk<BitmapRepository>(relaxed = true) {
@@ -364,10 +365,10 @@ class EditionRepositoryTests {
     fun closingEditorWhileSaveCommitsStillClearsTheSavedDraft() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
         val started = CompletableDeferred<Unit>()
-        val finishSave = CompletableDeferred<Boolean>()
+        val finishSave = CompletableDeferred<ScenarioSaveResult>()
         val repository = mockk<IRepository> {
             coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
-            coEvery { updateScenario(scenario, emptyList(), emptyList()) } coAnswers {
+            coEvery { updateScenarioDelta(any()) } coAnswers {
                 started.complete(Unit)
                 finishSave.await()
             }
@@ -378,7 +379,7 @@ class EditionRepositoryTests {
         started.await()
 
         saving.cancel()
-        finishSave.complete(true)
+        finishSave.complete(ScenarioSaveResult.Saved)
         saving.join()
 
         assertNull(edition.editionState.getScenario())
@@ -387,10 +388,10 @@ class EditionRepositoryTests {
     @Test
     fun discardWaitsForTheInFlightSaveBeforeClearingTheDraft() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
-        val finishSave = CompletableDeferred<Boolean>()
+        val finishSave = CompletableDeferred<ScenarioSaveResult>()
         val repository = mockk<IRepository> {
             coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
-            coEvery { updateScenario(scenario, emptyList(), emptyList()) } coAnswers { finishSave.await() }
+            coEvery { updateScenarioDelta(any()) } coAnswers { finishSave.await() }
         }
         val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
         assertTrue(edition.startEdition(3))
@@ -402,7 +403,7 @@ class EditionRepositoryTests {
 
         assertFalse(discarding.isCompleted)
         assertEquals(scenario, edition.editionState.getScenario())
-        finishSave.complete(true)
+        finishSave.complete(ScenarioSaveResult.Saved)
         assertTrue(saving.await())
         discarding.await()
         assertNull(edition.editionState.getScenario())

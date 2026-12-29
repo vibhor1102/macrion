@@ -117,8 +117,21 @@ abstract class ConditionDao {
      * Update a condition in the database.
      * @param conditions the condition to be updated.
      */
+    @Query("SELECT * FROM $CONDITION_TABLE WHERE eventId IN (:eventIds) ORDER BY eventId, priority")
+    protected abstract suspend fun getConditionsForEventsBatch(eventIds: List<Long>): List<ConditionEntity>
+
+    @Transaction
+    open suspend fun getConditionsForEvents(eventIds: List<Long>): List<ConditionEntity> = buildList {
+        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getConditionsForEventsBatch(batch))
+        }
+    }
+
     @Update
     abstract suspend fun updateConditions(conditions: List<ConditionEntity>)
+
+    @Update
+    abstract suspend fun updateConditionsChecked(conditions: List<ConditionEntity>): Int
 
     /**
      * Delete a list of conditions in the database.
@@ -126,6 +139,15 @@ abstract class ConditionDao {
      */
     @Delete
     abstract suspend fun deleteConditions(conditions: List<ConditionEntity>)
+
+    @Query("DELETE FROM $CONDITION_TABLE WHERE id IN (:conditionIds)")
+    protected abstract suspend fun deleteConditionsByIdsBatch(conditionIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteConditionsByIds(conditionIds: List<Long>): Int =
+        conditionIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+            deleteConditionsByIdsBatch(batch)
+        }
 }
 
 private const val LEGACY_IMAGE_CONDITIONS =

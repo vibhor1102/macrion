@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveResult
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
@@ -140,6 +141,7 @@ class EditionRepository @Inject constructor(
                 screenEvents = content.screenEvents,
                 triggerEvents = content.triggerEvents,
                 counters = content.counters,
+                graphRevision = content.graphRevision,
             )
             retainedImages.add(retained)
             retainedPaths.addAll(content.screenEvents.flatMap { it.conditions }.imagePaths())
@@ -151,19 +153,24 @@ class EditionRepository @Inject constructor(
     }
 
     /** Save editions changes in the database. */
-    suspend fun saveEditions(): Boolean = draftOperationMutex.withLock {
-        val scenario = scenarioEditor.editedScenario.value ?: return@withLock false
+    suspend fun saveEditions(): Boolean = saveEditionsResult() == ScenarioSaveResult.Saved
+
+    /** Save editions changes incrementally against Room's `graph_revision` fence and return the typed outcome. */
+    suspend fun saveEditionsResult(): ScenarioSaveResult = draftOperationMutex.withLock {
+        val delta = try {
+            scenarioEditor.buildSaveDelta()
+        } catch (error: Exception) {
+            Log.e(TAG, "Error while building scenario save delta", error)
+            return@withLock ScenarioSaveResult.Error
+        } ?: return@withLock ScenarioSaveResult.Error
+
         // Once the user saves, finish the database write and relinquish draft image ownership
         // together. If the overlay closes after commit, discard must not delete those images.
         withContext(NonCancellable) {
-            Log.d(TAG, "Save editions")
-            val saved = repository.updateScenario(
-                scenario = scenario,
-                events = scenarioEditor.getAllEditedEvents(),
-                counters = scenarioEditor.allEditedCounters.value.orEmpty(),
-            )
-            if (saved) closeDraft()
-            saved
+            Log.d(TAG, "Save editions incrementally (noOp=${delta.isNoOp}, rev=${delta.expectedGraphRevision})")
+            val result = repository.updateScenarioDelta(delta)
+            if (result == ScenarioSaveResult.Saved) closeDraft()
+            result
         }
     }
 

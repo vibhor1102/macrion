@@ -68,6 +68,7 @@ import javax.inject.Singleton
         AutoMigration (from = 32, to = 33),
         AutoMigration (from = 33, to = 34),
         AutoMigration (from = 34, to = 35),
+        AutoMigration (from = 35, to = 36, spec = Migration35to36::class),
     ]
 )
 abstract class ClickDatabase : ScenarioDatabase()
