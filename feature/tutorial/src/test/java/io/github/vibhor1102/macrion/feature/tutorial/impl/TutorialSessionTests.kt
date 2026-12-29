@@ -20,6 +20,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -65,6 +67,10 @@ class TutorialSessionTests {
     fun accessibilityDisconnectRemovesTheActiveTutorialScenario() = runTest {
         val repository = repository()
         coEvery { smartRepository.addScenario(any()) } returns savedId.databaseId
+        coEvery { smartRepository.deleteScenario(savedId) } coAnswers {
+            // ScenarioDataSource.deleteScenario() calls ensureActive() before executing the DB delete.
+            currentCoroutineContext().ensureActive()
+        }
         every { service.launchSmartScenario(any(), any(), any(), any()) } returns true
 
         repository.startTutorial(tutorial, Activity.RESULT_OK, permissionData)

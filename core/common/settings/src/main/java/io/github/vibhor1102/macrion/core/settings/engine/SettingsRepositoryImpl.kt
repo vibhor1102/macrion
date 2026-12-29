@@ -36,14 +36,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
-// Cache preferences used by synchronous callers. Flow-only callers observe DataStore directly.
+// Share a single DataStore collector across all synchronous cached preferences.
+// Write consumer starts lazily on the first edit to avoid an idle coroutine on cold start.
 @Singleton
 internal class SettingsRepositoryImpl @Inject constructor(
     @Dispatcher(HiltCoroutineDispatchers.IO) ioDispatcher: CoroutineDispatcher,
@@ -55,8 +60,9 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
     // DataStore makes each edit atomic. Submit edits from this repository in the order callers made them.
     private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val writeConsumerStarted = AtomicBoolean(false)
 
-    init {
+    private fun startWriteConsumer() {
         coroutineScope.launch {
             for (write in writes) {
                 try {
@@ -70,24 +76,31 @@ internal class SettingsRepositoryImpl @Inject constructor(
     }
 
     private fun enqueueWrite(write: suspend () -> Unit) {
+        if (writeConsumerStarted.compareAndSet(false, true)) {
+            startWriteConsumer()
+        }
         writes.trySend(write)
     }
 
-    private val _showOverlaysOnLockScreen = dataSource.showOverlaysOnLockScreen()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val showOverlaysOnLockScreenFlow: Flow<Boolean> = _showOverlaysOnLockScreen
-    override fun showOverlaysOnLockScreen(): Boolean = _showOverlaysOnLockScreen.value
+    private val preferencesState: StateFlow<Preferences> = dataSource.preferences
+        .stateIn(coroutineScope, SharingStarted.Eagerly, emptyPreferences())
+
+    override val showOverlaysOnLockScreenFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readShowOverlaysOnLockScreen)
+        .distinctUntilChanged()
+    override fun showOverlaysOnLockScreen(): Boolean =
+        dataSource.readShowOverlaysOnLockScreen(preferencesState.value)
     override fun setShowOverlaysOnLockScreen(show: Boolean) {
         enqueueWrite { dataSource.setShowOverlaysOnLockScreen(show) }
     }
 
-    private val _isLegacyNotificationUiEnabledFlow: StateFlow<Boolean> = dataSource.isLegacyNotificationUiEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isLegacyNotificationUiEnabledFlow: Flow<Boolean> = _isLegacyNotificationUiEnabledFlow
+    override val isLegacyNotificationUiEnabledFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readIsLegacyNotificationUiEnabled)
+        .distinctUntilChanged()
 
-    private val _isEntireScreenCaptureForcedFlow: StateFlow<Boolean> = dataSource.isEntireScreenCaptureForced()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isEntireScreenCaptureForcedFlow: Flow<Boolean> = _isEntireScreenCaptureForcedFlow
+    override val isEntireScreenCaptureForcedFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readIsEntireScreenCaptureForced)
+        .distinctUntilChanged()
 
     override val isFilterScenarioUiEnabledFlow: Flow<Boolean> =
         dataSource.isFilterScenarioUiEnabled().distinctUntilChanged()
@@ -107,25 +120,27 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override suspend fun isStopConfirmationEnabled(): Boolean =
         isStopConfirmationEnabledFlow.first()
 
-    private val _isInputBlockWorkaroundEnabledFlow: StateFlow<Boolean> = dataSource.isInputBlockWorkaroundEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isInputBlockWorkaroundEnabledFlow: Flow<Boolean> = _isInputBlockWorkaroundEnabledFlow
+    override val isInputBlockWorkaroundEnabledFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readIsInputBlockWorkaroundEnabled)
+        .distinctUntilChanged()
 
-    private val _toolbarScalePercentFlow: StateFlow<Int> = dataSource.toolbarScalePercent()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, 100)
-    override val toolbarScalePercentFlow: Flow<Int> = _toolbarScalePercentFlow
+    override val toolbarScalePercentFlow: Flow<Int> = preferencesState
+        .map(dataSource::readToolbarScalePercent)
+        .distinctUntilChanged()
 
-    override fun getToolbarScalePercent(): Int = _toolbarScalePercentFlow.value
+    override fun getToolbarScalePercent(): Int =
+        dataSource.readToolbarScalePercent(preferencesState.value)
 
     override fun setToolbarScalePercent(percent: Int) {
         enqueueWrite { dataSource.setToolbarScalePercent(percent) }
     }
 
-    private val _areAdvancedSettingsEnabledFlow: StateFlow<Boolean> = dataSource.areAdvancedSettingsEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val areAdvancedSettingsEnabledFlow: Flow<Boolean> = _areAdvancedSettingsEnabledFlow
+    override val areAdvancedSettingsEnabledFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readAreAdvancedSettingsEnabled)
+        .distinctUntilChanged()
 
-    override fun areAdvancedSettingsEnabled(): Boolean = _areAdvancedSettingsEnabledFlow.value
+    override fun areAdvancedSettingsEnabled(): Boolean =
+        dataSource.readAreAdvancedSettingsEnabled(preferencesState.value)
 
     override fun enableAdvancedSettings() {
         enqueueWrite { dataSource.setAdvancedSettingsEnabled(true) }
@@ -135,24 +150,27 @@ internal class SettingsRepositoryImpl @Inject constructor(
         enqueueWrite { dataSource.setAdvancedSettingsEnabled(false, restoreDefaults = true) }
     }
 
-    override val hasSeenAdvancedWarningFlow: Flow<Boolean> = dataSource.hasSeenAdvancedWarning()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
+    override val hasSeenAdvancedWarningFlow: Flow<Boolean> = preferencesState
+        .map(dataSource::readHasSeenAdvancedWarning)
+        .distinctUntilChanged()
 
-    private val _maxToleratedDifferenceFlow: StateFlow<Int> = dataSource.effectiveMaxToleratedDifference()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_MAX_TOLERATED_DIFFERENCE)
-    override val maxToleratedDifferenceFlow: Flow<Int> = _maxToleratedDifferenceFlow
+    override val maxToleratedDifferenceFlow: Flow<Int> = preferencesState
+        .map(dataSource::readEffectiveMaxToleratedDifference)
+        .distinctUntilChanged()
 
-    override fun getMaxToleratedDifference(): Int = _maxToleratedDifferenceFlow.value
+    override fun getMaxToleratedDifference(): Int =
+        dataSource.readEffectiveMaxToleratedDifference(preferencesState.value)
 
     override fun setMaxToleratedDifference(difference: Int) {
         enqueueWrite { dataSource.setMaxToleratedDifference(difference) }
     }
 
-    private val _screenshotRateLimitPerMinuteFlow: StateFlow<Int> = dataSource.effectiveScreenshotRateLimitPerMinute()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE)
-    override val screenshotRateLimitPerMinuteFlow: Flow<Int> = _screenshotRateLimitPerMinuteFlow
+    override val screenshotRateLimitPerMinuteFlow: Flow<Int> = preferencesState
+        .map(dataSource::readEffectiveScreenshotRateLimitPerMinute)
+        .distinctUntilChanged()
 
-    override fun getScreenshotRateLimitPerMinute(): Int = _screenshotRateLimitPerMinuteFlow.value
+    override fun getScreenshotRateLimitPerMinute(): Int =
+        dataSource.readEffectiveScreenshotRateLimitPerMinute(preferencesState.value)
 
     override fun setScreenshotRateLimitPerMinute(limit: Int) {
         enqueueWrite { dataSource.setScreenshotRateLimitPerMinute(limit) }
@@ -198,7 +216,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
 
     override fun isLegacyNotificationUiEnabled(): Boolean =
-        _isLegacyNotificationUiEnabledFlow.value
+        dataSource.readIsLegacyNotificationUiEnabled(preferencesState.value)
 
     override fun toggleLegacyNotificationUi() {
         enqueueWrite { dataSource.toggleLegacyNotificationUi() }
@@ -206,7 +224,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
 
     override fun isEntireScreenCaptureForced(): Boolean =
-        _isEntireScreenCaptureForcedFlow.value
+        dataSource.readIsEntireScreenCaptureForced(preferencesState.value)
 
     override fun toggleForceEntireScreenCapture() {
         enqueueWrite { dataSource.toggleForceEntireScreenCapture() }
@@ -214,7 +232,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
 
     override fun isInputBlockWorkaroundEnabled(): Boolean =
-        _isInputBlockWorkaroundEnabledFlow.value
+        dataSource.readIsInputBlockWorkaroundEnabled(preferencesState.value)
 
     override fun toggleInputBlockWorkaround() {
         enqueueWrite { dataSource.toggleInputBlockWorkaround() }

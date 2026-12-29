@@ -41,6 +41,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.impl.monitoring.MonitoredVi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,9 +75,11 @@ internal class TutorialRepositoryImpl @Inject constructor(
     private val sessionScope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val sessionMutex = Mutex()
     private var session: Session? = null
+    private var serviceDisconnectJob: Job? = null
 
-    init {
-        accessibilityServiceConnection.localServiceFlow.onEach {
+    private fun startServiceDisconnectObserver() {
+        serviceDisconnectJob?.cancel()
+        serviceDisconnectJob = accessibilityServiceConnection.localServiceFlow.onEach {
             sessionMutex.withLock {
                 val active = session ?: return@withLock
                 if (accessibilityServiceConnection.getLocalService() !== active.service) finish(active, stopService = false)
@@ -126,6 +129,7 @@ internal class TutorialRepositoryImpl @Inject constructor(
                     if (!accepted) return@withLock
 
                     session = active
+                    startServiceDisconnectObserver()
                     monitoredViewsManager.setViewMonitoringState(true)
                     tutorialEngine.startTutorial(tutorial)
                 } catch (cancelled: CancellationException) {
@@ -160,6 +164,8 @@ internal class TutorialRepositoryImpl @Inject constructor(
 
     private suspend fun finish(active: Session, stopService: Boolean) {
         session = null
+        val observerToCancel = serviceDisconnectJob
+        serviceDisconnectJob = null
         try {
             monitoredViewsManager.setViewMonitoringState(false)
             tutorialEngine.stopTutorial()
@@ -170,7 +176,11 @@ internal class TutorialRepositoryImpl @Inject constructor(
                 }
             }
         } finally {
-            deleteTemporaryScenario(active.scenarioId)
+            try {
+                deleteTemporaryScenario(active.scenarioId)
+            } finally {
+                observerToCancel?.cancel()
+            }
         }
     }
 

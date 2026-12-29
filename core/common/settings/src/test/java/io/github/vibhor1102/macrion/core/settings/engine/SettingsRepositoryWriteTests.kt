@@ -72,20 +72,11 @@ class SettingsRepositoryWriteTests {
 
     private fun fakeDataSource(): SettingsDataSource = mockk {
         val booleanPreferences = emptyFlow<Boolean>()
-        val integerPreferences = emptyFlow<Int>()
-        every { showOverlaysOnLockScreen() } returns booleanPreferences
-        every { isLegacyNotificationUiEnabled() } returns booleanPreferences
-        every { isEntireScreenCaptureForced() } returns booleanPreferences
+        every { preferences } returns emptyFlow()
         every { isFilterScenarioUiEnabled() } returns booleanPreferences
         every { isScenarioSwitcherEnabled() } returns booleanPreferences
         every { isHomeButtonEnabled() } returns booleanPreferences
         every { isStopConfirmationEnabled() } returns booleanPreferences
-        every { isInputBlockWorkaroundEnabled() } returns booleanPreferences
-        every { toolbarScalePercent() } returns integerPreferences
-        every { areAdvancedSettingsEnabled() } returns booleanPreferences
-        every { hasSeenAdvancedWarning() } returns booleanPreferences
-        every { effectiveMaxToleratedDifference() } returns integerPreferences
-        every { effectiveScreenshotRateLimitPerMinute() } returns integerPreferences
         every { toolbarAutoHideSettings() } returns emptyFlow<ToolbarAutoHideSettings>()
         every { allowPreviewHandleEditing() } returns booleanPreferences
     }

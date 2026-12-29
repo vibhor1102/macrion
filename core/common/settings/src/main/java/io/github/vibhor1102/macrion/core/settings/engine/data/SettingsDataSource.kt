@@ -80,9 +80,14 @@ internal class SettingsDataSource @Inject constructor(
             fileName = PREFERENCES_FILE_NAME,
         )
 
-    internal fun showOverlaysOnLockScreen(): Flow<Boolean> = dataStore.data.map {
-        it[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true && it[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] == true
-    }
+    internal val preferences: Flow<Preferences> = dataStore.data
+
+    internal fun showOverlaysOnLockScreen(): Flow<Boolean> =
+        preferences.map(::readShowOverlaysOnLockScreen)
+
+    internal fun readShowOverlaysOnLockScreen(preferences: Preferences): Boolean =
+        preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true &&
+            preferences[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] == true
 
     internal suspend fun setShowOverlaysOnLockScreen(show: Boolean) = dataStore.editOrThrow {
         it[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = show
@@ -115,11 +120,17 @@ internal class SettingsDataSource @Inject constructor(
     internal fun isLegacyNotificationUiEnabled(): Flow<Boolean> =
         observe(LEGACY_NOTIFICATION_UI)
 
+    internal fun readIsLegacyNotificationUiEnabled(preferences: Preferences): Boolean =
+        LEGACY_NOTIFICATION_UI.read(preferences)
+
     internal suspend fun toggleLegacyNotificationUi() =
         toggle(LEGACY_NOTIFICATION_UI)
 
     internal fun isEntireScreenCaptureForced(): Flow<Boolean> =
         observe(FORCE_ENTIRE_SCREEN)
+
+    internal fun readIsEntireScreenCaptureForced(preferences: Preferences): Boolean =
+        FORCE_ENTIRE_SCREEN.read(preferences)
 
     internal suspend fun toggleForceEntireScreenCapture() =
         toggle(FORCE_ENTIRE_SCREEN)
@@ -127,13 +138,19 @@ internal class SettingsDataSource @Inject constructor(
     internal fun isInputBlockWorkaroundEnabled(): Flow<Boolean> =
         observe(INPUT_BLOCK_WORKAROUND)
 
+    internal fun readIsInputBlockWorkaroundEnabled(preferences: Preferences): Boolean =
+        INPUT_BLOCK_WORKAROUND.read(preferences)
+
     internal suspend fun toggleInputBlockWorkaround() {
         if (!isImpactedByInputBlock()) return
         toggle(INPUT_BLOCK_WORKAROUND)
     }
 
     internal fun toolbarScalePercent(): Flow<Int> =
-        dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_SCALE_PERCENT] ?: 100 }
+        preferences.map(::readToolbarScalePercent)
+
+    internal fun readToolbarScalePercent(preferences: Preferences): Int =
+        preferences[KEY_TOOLBAR_SCALE_PERCENT] ?: 100
 
     internal suspend fun setToolbarScalePercent(percent: Int) =
         dataStore.editOrThrow { preferences ->
@@ -141,7 +158,10 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     internal fun areAdvancedSettingsEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] ?: false }
+        preferences.map(::readAreAdvancedSettingsEnabled)
+
+    internal fun readAreAdvancedSettingsEnabled(preferences: Preferences): Boolean =
+        preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] ?: false
 
     internal suspend fun setAdvancedSettingsEnabled(enabled: Boolean, restoreDefaults: Boolean = false) =
         dataStore.editOrThrow { preferences ->
@@ -155,12 +175,18 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     internal fun hasSeenAdvancedWarning(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_HAS_SEEN_ADVANCED_WARNING] ?: false }
+        preferences.map(::readHasSeenAdvancedWarning)
 
-    internal fun effectiveMaxToleratedDifference(): Flow<Int> = dataStore.data.map { preferences ->
+    internal fun readHasSeenAdvancedWarning(preferences: Preferences): Boolean =
+        preferences[KEY_HAS_SEEN_ADVANCED_WARNING] ?: false
+
+    internal fun effectiveMaxToleratedDifference(): Flow<Int> =
+        preferences.map(::readEffectiveMaxToleratedDifference)
+
+    internal fun readEffectiveMaxToleratedDifference(preferences: Preferences): Int {
         val configured = preferences[KEY_MAX_TOLERATED_DIFFERENCE]
             .takeIf { preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true }
-        configured ?: DEFAULT_MAX_TOLERATED_DIFFERENCE
+        return configured ?: DEFAULT_MAX_TOLERATED_DIFFERENCE
     }
 
     internal suspend fun setMaxToleratedDifference(difference: Int) =
@@ -190,10 +216,13 @@ internal class SettingsDataSource @Inject constructor(
     internal suspend fun togglePreviewHandleEditing() =
         toggle(PREVIEW_HANDLE_EDITING)
 
-    internal fun effectiveScreenshotRateLimitPerMinute(): Flow<Int> = dataStore.data.map { preferences ->
+    internal fun effectiveScreenshotRateLimitPerMinute(): Flow<Int> =
+        preferences.map(::readEffectiveScreenshotRateLimitPerMinute)
+
+    internal fun readEffectiveScreenshotRateLimitPerMinute(preferences: Preferences): Int {
         val configured = preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE]
             .takeIf { preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true }
-        configured ?: DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
+        return configured ?: DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
     }
 
     internal suspend fun setScreenshotRateLimitPerMinute(limit: Int) =
@@ -202,7 +231,7 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     private fun observe(setting: TogglePreference): Flow<Boolean> =
-        dataStore.data.map { setting.read(it) }
+        preferences.map { setting.read(it) }
 
     private suspend fun toggle(setting: TogglePreference): Preferences =
         dataStore.editOrThrow { preferences -> preferences[setting.key] = !setting.read(preferences) }
