@@ -224,4 +224,86 @@ class IncrementalEditorProjectionTest {
             assertEquals((size - 1).toLong() * editCount, totalReused)
         }
     }
+
+    @Test
+    fun scenarioEditorIntegrationLifecycleAndCascade() {
+        val scenario = makeScenario(name = "Integrated")
+        val events = (1L..20L).map { idx ->
+            val targets = if (idx == 1L) listOf(5L, 6L) else emptyList()
+            makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
+        }
+
+        val editor = ScenarioEditor(useIncrementalProjection = true)
+        editor.startEdition(scenario, events, emptyList(), emptyList())
+        val initialSnap = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(20, initialSnap.screenEventOrder.size)
+        assertTrue(editor.isReferenced(events[4])) // event 5 referenced by event 1
+        assertFalse(editor.isReferenced(events[9])) // event 10 unreferenced
+
+        // Rename scenario updates projection in O(1) without touching event nodes.
+        editor.updateEditedScenario(scenario.copy(name = "Renamed Scenario"))
+        val renamedSnap = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals("Renamed Scenario", renamedSnap.scenarioName)
+        assertEquals(0, renamedSnap.lastDelta?.recomputedNodes)
+        assertSame(initialSnap.eventsById[1L], renamedSnap.eventsById[1L])
+
+        // Edit one event via real ScenarioEditor mutation path.
+        assertTrue(editor.startEventEdition(events[10]))
+        editor.updateEditedEvent(events[10].copy(name = "Updated 11"))
+        editor.upsertEditedEvent()
+        val editedSnap = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(1, editedSnap.lastDelta?.recomputedNodes)
+        assertEquals("Updated 11", editedSnap.eventsById[11L]?.event?.name)
+
+        // Delete referenced event 5 cascades ToggleEvent cleanup on event 1 via inverted index.
+        editor.deleteEvent(events[4])
+        val deletedSnap = checkNotNull(editor.projectionSnapshot.value)
+        assertFalse(editor.isReferenced(events[4]))
+        assertTrue(editor.isReferenced(events[5]))
+        assertEquals(19, deletedSnap.screenEventOrder.size)
+
+        // Reorder first two events via real ScenarioEditor path.
+        val currentScreen = editor.getScreenEvents()
+        val swapped = currentScreen.toMutableList().apply {
+            val tmp = this[0]
+            this[0] = this[1]
+            this[1] = tmp
+        }
+        editor.updateImageEventsOrder(swapped)
+        val reorderedSnap = checkNotNull(editor.projectionSnapshot.value)
+        assertEquals(2, reorderedSnap.lastDelta?.recomputedNodes)
+        assertEquals(listOf(2L, 1L), reorderedSnap.screenEventOrder.take(2))
+
+        // stopEdition releases all retained projection state.
+        editor.stopEdition()
+        assertEquals(null, editor.projectionSnapshot.value)
+    }
+
+    @Test
+    fun longEditingSessionOverlayDepthRemainsBounded() {
+        val scenario = makeScenario(name = "Long Session")
+        val events = (1L..250L).map { idx ->
+            val targets = if (idx % 25L == 0L && idx > 1L) listOf(idx - 1L) else emptyList()
+            makeScreenEvent(id = idx, priority = (idx - 1).toInt(), toggleTargetIds = targets)
+        }
+        val session = IncrementalEditorSession()
+        session.load(scenario, events, emptyList())
+
+        var maxDepthObserved = 0
+        for (step in 1..1000) {
+            val targetIdx = step % events.size
+            val updated = events[targetIdx].copy(name = "Step $step")
+            session.upsertEvent(updated)
+            val depth = session.currentOverlayDepth()
+            if (depth > maxDepthObserved) maxDepthObserved = depth
+            assertTrue("Overlay depth exceeded bound: $depth at step $step", depth <= 32)
+        }
+        val finalSnap = session.snapshot
+        assertEquals(250, finalSnap.eventsById.size)
+        assertTrue(finalSnap.hasChanged)
+        assertTrue(finalSnap.canSave)
+        assertTrue(finalSnap.isEventReferenced(24L))
+        assertEquals(1001L, finalSnap.version)
+        println("=== LONG SESSION OVERLAY BOUND: 1000 edits on N=250 | maxOverlayDepth=$maxDepthObserved (limit=32) ===")
+    }
 }

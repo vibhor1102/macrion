@@ -23,7 +23,8 @@ import androidx.core.graphics.toPointF
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefActionPreview
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.DEFAULT_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -167,7 +168,10 @@ internal class SmartActionPreviews(
             ?.let { condition ->
                 when (condition) {
                     is ScreenCondition.Color -> context.createColorIndicatorDrawable(condition.color)?.toBitmap()
-                    is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
+                    is ScreenCondition.Image -> bitmapRepository.getConditionPreviewBitmap(
+                        condition = condition,
+                        maxDimensionPx = DEFAULT_CONDITION_PREVIEW_MAX_PX,
+                    )
                     is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)?.toBitmap()
                     is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)?.toBitmap()
                 }

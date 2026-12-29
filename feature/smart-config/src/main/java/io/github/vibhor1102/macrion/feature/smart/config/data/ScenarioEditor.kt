@@ -27,6 +27,8 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.EventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.ScreenEventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.TriggerEventsEditor
+import io.github.vibhor1102.macrion.feature.smart.config.data.incremental.EditorProjectionSnapshot
+import io.github.vibhor1102.macrion.feature.smart.config.data.incremental.IncrementalEditorSession
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedElementState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 
@@ -37,7 +39,34 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class ScenarioEditor {
+internal class ScenarioEditor(
+    useIncrementalProjection: Boolean = false,
+) {
+
+    /** Optional incremental view projection controller (opt-in; null when disabled). */
+    private var incrementalSession: IncrementalEditorSession? =
+        if (useIncrementalProjection) IncrementalEditorSession() else null
+    private val _projectionSnapshot: MutableStateFlow<EditorProjectionSnapshot?> = MutableStateFlow(null)
+    val projectionSnapshot: StateFlow<EditorProjectionSnapshot?> = _projectionSnapshot
+
+    /** Enables or disables the opt-in incremental editor projection without changing defaults. */
+    fun setIncrementalProjectionEnabled(enabled: Boolean) {
+        if (enabled && incrementalSession == null) {
+            incrementalSession = IncrementalEditorSession()
+            val scenario = _editedScenario.value
+            if (scenario != null) {
+                _projectionSnapshot.value = incrementalSession?.load(
+                    scenario = scenario,
+                    screenEvents = imageEventsEditor.editedList.value ?: emptyList(),
+                    triggerEvents = triggerEventsEditor.editedList.value ?: emptyList(),
+                )
+            }
+        } else if (!enabled) {
+            incrementalSession?.clear()
+            incrementalSession = null
+            _projectionSnapshot.value = null
+        }
+    }
 
     /** Identity of one open event draft, including when the same saved event is reopened. */
     class EventDraft
@@ -98,6 +127,9 @@ internal class ScenarioEditor {
         counterListEditor.startEdition(counters)
         imageEventsEditor.startEdition(screenEvents)
         triggerEventsEditor.startEdition(triggerEvents)
+        incrementalSession?.let { session ->
+            _projectionSnapshot.value = session.load(scenario, screenEvents, triggerEvents)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -156,13 +188,25 @@ internal class ScenarioEditor {
     }
 
     fun upsertEditedEvent() = preservingFolderPositions {
+        val editedEvent = currentEventEditor.value?.editedItem?.value
         currentEventDraft = null
         currentEventEditor.value?.upsertEditedItem()
+        if (editedEvent != null) {
+            incrementalSession?.let { session ->
+                if (session.isLoaded()) _projectionSnapshot.value = session.upsertEvent(editedEvent)
+            }
+        }
     }
 
     fun deleteEditedEvent() = preservingFolderPositions {
+        val deletedId = currentEventEditor.value?.editedItem?.value?.id?.databaseId
         currentEventDraft = null
         currentEventEditor.value?.deleteEditedItem()
+        if (deletedId != null) {
+            incrementalSession?.let { session ->
+                if (session.isLoaded()) _projectionSnapshot.value = session.deleteEvent(deletedId)
+            }
+        }
     }
 
     private inline fun preservingFolderPositions(update: () -> Unit) {
@@ -174,9 +218,13 @@ internal class ScenarioEditor {
         _editedScenario.value = scenario.copy(folders = layout.folders)
     }
 
-    fun isReferenced(event: Event): Boolean = getAllEditedEvents().any { other ->
-        other.id != event.id && other.actions.any { action ->
-            action is ToggleEvent && !action.toggleAll && action.eventToggles.any { it.targetEventId == event.id }
+    fun isReferenced(event: Event): Boolean {
+        val snapshot = _projectionSnapshot.value
+        if (snapshot != null) return snapshot.isEventReferenced(event.id.databaseId)
+        return getAllEditedEvents().any { other ->
+            other.id != event.id && other.actions.any { action ->
+                action is ToggleEvent && !action.toggleAll && action.eventToggles.any { it.targetEventId == event.id }
+            }
         }
     }
 
@@ -206,12 +254,24 @@ internal class ScenarioEditor {
     fun deleteEvent(event: Event) {
         when (event) {
             is ScreenEvent -> deleteScreenEvents(listOf(event))
-            is TriggerEvent -> deleteAllReferencesToEvent(event)
+            is TriggerEvent -> {
+                deleteAllReferencesToEvent(event)
+                incrementalSession?.let { session ->
+                    if (session.isLoaded()) _projectionSnapshot.value = session.deleteEvent(event.id.databaseId)
+                }
+            }
         }
     }
 
     fun deleteScreenEvents(events: List<ScreenEvent>) = preservingFolderPositions {
         events.forEach(::deleteAllReferencesToEvent)
+        incrementalSession?.let { session ->
+            if (session.isLoaded()) {
+                var snap = session.snapshot
+                for (event in events) snap = session.deleteEvent(event.id.databaseId)
+                _projectionSnapshot.value = snap
+            }
+        }
     }
 
     fun stopEventEdition() {
@@ -230,11 +290,16 @@ internal class ScenarioEditor {
 
         referenceScenario.value = null
         _editedScenario.value = null
+        incrementalSession?.clear()
+        _projectionSnapshot.value = null
     }
 
     fun updateEditedScenario(item: Scenario) {
         if (_editedScenario.value?.id != item.id) return
         _editedScenario.value = item
+        incrementalSession?.let { session ->
+            if (session.isLoaded()) _projectionSnapshot.value = session.updateScenarioName(item.name)
+        }
     }
 
     fun getCounter(name: String): Counter? =
@@ -258,6 +323,11 @@ internal class ScenarioEditor {
 
     fun updateImageEventsOrder(newEvents: List<ScreenEvent>) {
         imageEventsEditor.updateList(newEvents)
+        incrementalSession?.let { session ->
+            if (session.isLoaded()) {
+                _projectionSnapshot.value = session.reorderScreenEvents(newEvents.map { it.id.databaseId })
+            }
+        }
     }
 
     fun getScreenEvents(): List<ScreenEvent> =

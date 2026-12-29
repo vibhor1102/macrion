@@ -30,3 +30,37 @@ suspend fun BitmapRepository.getConditionBitmap(
     width = targetWidth,
     height = targetHeight,
 )
+
+/**
+ * Loads a preview-sized condition bitmap capped to [maxDimensionPx] while preserving aspect ratio.
+ *
+ * UI preview callers (thumbnails, list rows, brief cards, selector icons) should use this helper
+ * instead of decoding full-resolution condition PNGs. Detection callers must keep calling
+ * [getConditionBitmap] with explicit detection dimensions (or `0, 0` for original pixels).
+ */
+suspend fun BitmapRepository.getConditionPreviewBitmap(
+    condition: ScreenCondition.Image,
+    maxDimensionPx: Int = DEFAULT_CONDITION_PREVIEW_MAX_PX,
+): Bitmap? {
+    val srcW = condition.area.width()
+    val srcH = condition.area.height()
+    if (srcW <= 0 || srcH <= 0 || maxDimensionPx <= 0) {
+        return getImageConditionBitmap(condition.path, srcW, srcH)
+    }
+    val maxSrc = maxOf(srcW, srcH)
+    val scale = if (maxSrc > maxDimensionPx) maxDimensionPx.toFloat() / maxSrc.toFloat() else 1f
+    val targetW = (srcW * scale).toInt().coerceAtLeast(1)
+    val targetH = (srcH * scale).toInt().coerceAtLeast(1)
+    return getImageConditionBitmap(
+        path = condition.path,
+        width = targetW,
+        height = targetH,
+    )
+}
+
+/** Default max pixel dimension for compact icon/row previews (matches MAT1 96px atlas tier). */
+const val DEFAULT_CONDITION_PREVIEW_MAX_PX = 96
+/** Max pixel dimension for list/copy/selector previews. */
+const val LIST_CONDITION_PREVIEW_MAX_PX = 128
+/** Max pixel dimension for focused brief cards and click-offset previews. */
+const val BRIEF_CONDITION_PREVIEW_MAX_PX = 256

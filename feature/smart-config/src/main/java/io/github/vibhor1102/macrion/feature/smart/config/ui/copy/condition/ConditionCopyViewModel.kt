@@ -38,7 +38,8 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unr
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiTriggerCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.LIST_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -128,7 +129,10 @@ class ConditionCopyViewModel @Inject constructor(
     }
 
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
-        bitmapRepository.getConditionBitmap(condition)
+        bitmapRepository.getConditionPreviewBitmap(
+            condition = condition,
+            maxDimensionPx = LIST_CONDITION_PREVIEW_MAX_PX,
+        )
 
     internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
 

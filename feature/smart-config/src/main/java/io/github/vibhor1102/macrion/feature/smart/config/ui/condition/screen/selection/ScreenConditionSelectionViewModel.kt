@@ -20,7 +20,8 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.LIST_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 import javax.inject.Inject
 
 
@@ -29,5 +30,8 @@ class ScreenConditionSelectionViewModel @Inject constructor(
 ) : ViewModel() {
 
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
-        bitmapRepository.getConditionBitmap(condition)
+        bitmapRepository.getConditionPreviewBitmap(
+            condition = condition,
+            maxDimensionPx = LIST_CONDITION_PREVIEW_MAX_PX,
+        )
 }

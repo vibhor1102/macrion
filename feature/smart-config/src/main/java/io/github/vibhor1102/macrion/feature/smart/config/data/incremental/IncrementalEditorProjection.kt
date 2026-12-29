@@ -120,6 +120,8 @@ private class PersistentOverlayMap<K, V> private constructor(
     private val overlayDepth: Int,
 ) : AbstractMap<K, V>() {
 
+    val depth: Int get() = overlayDepth
+
     override val size: Int = run {
         var count = base.size - removed.size
         for (k in patch.keys) {
@@ -213,6 +215,21 @@ class IncrementalEditorSession {
         get() = checkNotNull(_snapshot) { "IncrementalEditorSession has not been loaded" }
 
     fun isLoaded(): Boolean = _snapshot != null
+
+    /** Clears all retained snapshot and reference state on editor close to avoid leaks. */
+    fun clear() {
+        referenceScenario = null
+        referenceEventsById = emptyMap()
+        referenceScreenOrder = emptyList()
+        referenceTriggerOrder = emptyList()
+        _snapshot = null
+    }
+
+    /** Current `PersistentOverlayMap` depth for verification that long sessions stay bounded. */
+    fun currentOverlayDepth(): Int {
+        val map = _snapshot?.eventsById ?: return 0
+        return if (map is PersistentOverlayMap<*, *>) map.depth else 0
+    }
 
     /** Initializes the immutable snapshot and inverted `ToggleEvent` adjacency index. */
     fun load(

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
+import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetVaultBackupBridge
 import io.github.vibhor1102.macrion.core.bitmaps.vault.AssetVaultBitmapRepository
 import io.github.vibhor1102.macrion.core.bitmaps.vault.AtlasPixelFormat
 import io.github.vibhor1102.macrion.core.bitmaps.vault.ContentAddressedAssetVault
@@ -330,6 +331,165 @@ class AssetVaultAndAtlasTest {
             assertEquals(0L, metrics.fullResolutionDecodes)
             assertEquals(0L, metrics.subsampledDecodes)
             assertEquals(uniqueCount, metrics.atlasEntryCount)
+        }
+    }
+
+    @Test
+    fun threeWayBenchmarkFullVsDirectDownsampleVsAtlasMixedAspects() = runBlocking {
+        val legacyDir = tempFolder.newFolder("bench3_legacy")
+        val vaultDir = tempFolder.newFolder("bench3_vault")
+        val aspects = listOf(512 to 512, 288 to 512, 512 to 288, 600 to 100)
+        val uniqueCount = 20
+        val totalItems = 60
+        val thumbPx = 96
+
+        val pngs = (0 until uniqueCount).map { idx ->
+            val (w, h) = aspects[idx % aspects.size]
+            makePatternPng(w, h, seed = idx + 100)
+        }
+        val legacyPaths = ArrayList<String>(totalItems)
+        for (i in 0 until totalItems) {
+            val file = File(legacyDir, "Condition_$i.png")
+            file.writeBytes(pngs[i % uniqueCount])
+            legacyPaths.add(file.absolutePath)
+        }
+
+        // Scroll working set: 12-item viewport sliding over 60 items, back and forth 3 passes.
+        val scrollIndices = buildList {
+            repeat(3) {
+                for (i in 0 until totalItems) add(i)
+                for (i in totalItems - 1 downTo 0) add(i)
+            }
+        }
+
+        // 1) Current real preview pipeline: full-res BitmapFactory.decodeFile.
+        var fullPeakBytes = 0L
+        val fullWallNs = measureNanoTime {
+            for (idx in scrollIndices) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(legacyPaths[idx], opts)
+                val fullOpts = BitmapFactory.Options().apply {
+                    inSampleSize = 1
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val bmp = checkNotNull(BitmapFactory.decodeFile(legacyPaths[idx], fullOpts))
+                fullPeakBytes = maxOf(fullPeakBytes, bmp.byteCount.toLong())
+                bmp.recycle()
+            }
+        }
+
+        // 2) Strong simple comparator: direct BitmapFactory inSampleSize downsample.
+        var downsamplePeakBytes = 0L
+        val downsampleWallNs = measureNanoTime {
+            for (idx in scrollIndices) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(legacyPaths[idx], bounds)
+                val sample = calculateBitmapInSampleSize(bounds.outWidth, bounds.outHeight, thumbPx, thumbPx)
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val bmp = checkNotNull(BitmapFactory.decodeFile(legacyPaths[idx], opts))
+                downsamplePeakBytes = maxOf(downsamplePeakBytes, bmp.byteCount.toLong())
+                bmp.recycle()
+            }
+        }
+
+        // 3) MAT1 read-only mmap atlas: measure precompute, cold open, and warm scroll working set.
+        val digests = ArrayList<String>(totalItems)
+        var buildNs = 0L
+        var coldOpenNs = 0L
+        var warmScrollNs = 0L
+        var atlasPeakBytes = 0L
+
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = thumbPx, ioDispatcher = Dispatchers.IO).use { vault ->
+            for (i in 0 until totalItems) {
+                digests.add(vault.ingestPngBytes("cond:$i", pngs[i % uniqueCount]).digest)
+            }
+            buildNs = measureNanoTime {
+                vault.rebuildThumbnailAtlas()
+            }
+            coldOpenNs = measureNanoTime {
+                for (i in 0 until 12) {
+                    val bmp = checkNotNull(vault.loadThumbnail(digests[i], requestedMaxPx = thumbPx))
+                    atlasPeakBytes = maxOf(atlasPeakBytes, bmp.byteCount.toLong())
+                    bmp.recycle()
+                }
+            }
+            vault.resetMetrics()
+            warmScrollNs = measureNanoTime {
+                for (idx in scrollIndices) {
+                    val bmp = checkNotNull(vault.loadThumbnail(digests[idx], requestedMaxPx = thumbPx))
+                    atlasPeakBytes = maxOf(atlasPeakBytes, bmp.byteCount.toLong())
+                    bmp.recycle()
+                }
+            }
+            val m = vault.getMetrics()
+            println("=== 3-WAY PREVIEW BENCHMARK (360 scroll reads, 60 items, 20 unique, mixed aspects) ===")
+            println("Full-res decode (current):   %.2f ms | peakSingle=%d KB | pngDecodes=%d".format(
+                fullWallNs / 1e6, fullPeakBytes / 1024, scrollIndices.size,
+            ))
+            println("Direct inSampleSize:         %.2f ms | peakSingle=%d KB | pngDecodes=%d (vs full: %.2fx)".format(
+                downsampleWallNs / 1e6, downsamplePeakBytes / 1024, scrollIndices.size,
+                fullWallNs.toDouble() / downsampleWallNs.coerceAtLeast(1L).toDouble(),
+            ))
+            println("MAT1 mmap atlas precompute:  %.2f ms (one-time for %d unique)".format(buildNs / 1e6, uniqueCount))
+            println("MAT1 mmap atlas cold (12):   %.2f ms".format(coldOpenNs / 1e6))
+            println("MAT1 mmap atlas warm scroll: %.2f ms | peakSingle=%d KB | pngDecodes=%d | hits=%d (vs full: %.2fx, vs downsample: %.2fx)".format(
+                warmScrollNs / 1e6, atlasPeakBytes / 1024, m.fullResolutionDecodes + m.subsampledDecodes, m.atlasHits,
+                fullWallNs.toDouble() / warmScrollNs.coerceAtLeast(1L).toDouble(),
+                downsampleWallNs.toDouble() / warmScrollNs.coerceAtLeast(1L).toDouble(),
+            ))
+            assertEquals(scrollIndices.size.toLong(), m.atlasHits)
+            assertEquals(0L, m.fullResolutionDecodes + m.subsampledDecodes)
+        }
+    }
+
+    @Test
+    fun backupBridgeStageCommitRollbackAndCsgRefs() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_bridge")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val bridge = AssetVaultBackupBridge(vault)
+            val shared = makePatternPng(128, 128, seed = 9)
+            val importedOnly = makePatternPng(128, 128, seed = 10)
+            val committed = vault.ingestPngBytes("scenario:1", shared)
+
+            // Digest mismatch must fail closed.
+            var mismatchRejected = false
+            try {
+                bridge.stageImportedAsset("tx1", expectedDigest = "0".repeat(64), pngBytes = shared)
+            } catch (_: java.io.IOException) {
+                mismatchRejected = true
+            }
+            assertTrue("Expected CAS digest mismatch rejection", mismatchRejected)
+
+            // Stage both shared + new asset, then rollback -> shared stays committed, new has 0 committed refs.
+            bridge.stageImportedAsset("tx-abort", expectedDigest = committed.digest, pngBytes = shared)
+            val stagedNew = bridge.stageImportedAsset(
+                "tx-abort",
+                expectedDigest = ContentAddressedAssetVault.sha256Hex(importedOnly),
+                pngBytes = importedOnly,
+            )
+            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
+            assertEquals(0, vault.manifest.getBlob(stagedNew.digest)?.refCount)
+            bridge.rollbackImport("tx-abort")
+            assertEquals(1, vault.manifest.getBlob(committed.digest)?.refCount)
+
+            // Re-stage & commit a valid import transaction.
+            bridge.stageImportedAsset("tx-ok", expectedDigest = stagedNew.digest, pngBytes = importedOnly)
+            assertEquals(1, bridge.commitImport("tx-ok"))
+
+            // Export unique assets matches CAS v2 path scheme and exact original bytes.
+            val exported = bridge.exportUniqueAssets(listOf(committed.digest, committed.digest, stagedNew.digest))
+            assertEquals(2, exported.size)
+            assertEquals("assets/sha256_${committed.digest}.macrion.png", exported[0].entryName)
+            assertArrayEquals(shared, exported[0].originalBytes)
+            assertArrayEquals(importedOnly, exported[1].originalBytes)
+
+            // CSG-v1 ref-count manifest export parity.
+            val csgRefs = bridge.exportCsgAssetRefs()
+            assertEquals(2, csgRefs.size)
+            assertTrue(csgRefs.all { it.refCount == 1 })
         }
     }
 }

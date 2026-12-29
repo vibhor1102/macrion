@@ -6,7 +6,8 @@ import io.github.vibhor1102.macrion.core.domain.model.action.isPositionConfigure
 import android.content.Context
 import androidx.core.content.ContextCompat
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.DEFAULT_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -43,7 +44,10 @@ internal suspend fun buildClickPositionUiState(
             val condition = event.conditions.find { it.id == click.clickOnConditionId }
             val visualization = when (condition) {
                 is ScreenCondition.Color -> createColorIndicatorDrawable(condition.color)
-                is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
+                is ScreenCondition.Image -> bitmapRepository.getConditionPreviewBitmap(
+                    condition = condition,
+                    maxDimensionPx = DEFAULT_CONDITION_PREVIEW_MAX_PX,
+                )
                 is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)
                 is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)
                 null -> null
