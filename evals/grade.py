@@ -3,12 +3,28 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import sys
+
+def _load_snapshot_workspace():
+    try:
+        from .prepare import snapshot_workspace
+        return snapshot_workspace
+    except ImportError:
+        prepare_path = Path(__file__).resolve().parent / "prepare.py"
+        spec = importlib.util.spec_from_file_location("evals_prepare", prepare_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Could not load {prepare_path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.snapshot_workspace
+
+_snapshot_current_workspace = _load_snapshot_workspace()
 
 EVALS_DIR = Path(__file__).resolve().parent
 GRADER_VERSION = 2
@@ -36,30 +52,6 @@ def load_tool_calls(log_path: Path) -> list[dict]:
         if line:
             calls.append(json.loads(line))
     return calls
-
-
-def _snapshot_current_workspace(workspace: Path) -> dict[str, dict]:
-    """Walk all non-.eval entries safely without following symlinks."""
-    entries: dict[str, dict] = {}
-    for root, dirnames, filenames in os.walk(workspace, followlinks=False):
-        root_path = Path(root)
-        dirnames[:] = sorted(d for d in dirnames if not (root_path == workspace and d == ".eval"))
-        keep_dirs = []
-        for d in dirnames:
-            dp = root_path / d
-            if dp.is_symlink():
-                entries[dp.relative_to(workspace).as_posix()] = {"type": "symlink", "target": os.readlink(dp)}
-            else:
-                keep_dirs.append(d)
-        dirnames[:] = keep_dirs
-        for name in sorted(filenames):
-            fp = root_path / name
-            rel = fp.relative_to(workspace).as_posix()
-            if fp.is_symlink():
-                entries[rel] = {"type": "symlink", "target": os.readlink(fp)}
-            else:
-                entries[rel] = {"type": "file", "sha256": hashlib.sha256(fp.read_bytes()).hexdigest()}
-    return entries
 
 
 def detect_file_changes(workspace: Path) -> dict[str, list[str]]:

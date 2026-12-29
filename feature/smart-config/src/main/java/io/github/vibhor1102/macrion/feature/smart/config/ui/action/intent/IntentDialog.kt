@@ -309,7 +309,6 @@ class IntentDialog(
         )
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun DropdownField(
         label: String,
@@ -317,29 +316,13 @@ class IntentDialog(
         items: List<DropdownItem>,
         onSelected: (DropdownItem) -> Unit,
     ) {
-        var expanded by remember { mutableStateOf(false) }
-        RecordDropdownVisibility(
-            expanded = expanded,
-            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
+        IntentDropdownField(
+            label = label,
+            selected = selected,
+            items = items,
+            diagnosticComponent = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
+            onSelected = onSelected,
         )
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = stringResource(selected.title),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(label) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                items.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(item.title)) },
-                        onClick = { onSelected(item); expanded = false },
-                    )
-                }
-            }
-        }
     }
 
     @Composable
@@ -462,5 +445,39 @@ class IntentDialog(
 }
 
 private const val TAG = "IntentDialog"
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun IntentDropdownField(
+    label: String,
+    selected: DropdownItem,
+    items: List<DropdownItem>,
+    diagnosticComponent: String,
+    onSelected: (DropdownItem) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    RecordDropdownVisibility(
+        expanded = expanded,
+        component = diagnosticComponent,
+    )
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = stringResource(selected.title),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(item.title)) },
+                    onClick = { onSelected(item); expanded = false },
+                )
+            }
+        }
+    }
+}
 
 private fun Long?.orEmpty(): String = this?.toString().orEmpty()

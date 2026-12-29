@@ -68,15 +68,13 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
             ui.sounds.indexOfFirst { it.uri == ui.selectedUri }
         }
         val initialIndex = remember {
-            val idx = ui.sounds.indexOfFirst { it.uri == ui.selectedUri }
-            if (idx > 1) idx - 1 else if (idx >= 0) idx else 0
+            if (selectedIndex > 1) selectedIndex - 1 else if (selectedIndex >= 0) selectedIndex else 0
         }
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
 
         LaunchedEffect(Unit) {
             if (selectedIndex >= 0) {
-                val target = if (selectedIndex > 1) selectedIndex - 1 else selectedIndex
-                listState.scrollToItem(target)
+                listState.scrollToItem(initialIndex)
             }
         }
 

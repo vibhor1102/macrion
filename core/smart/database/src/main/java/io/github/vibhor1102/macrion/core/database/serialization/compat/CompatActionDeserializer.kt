@@ -154,20 +154,37 @@ internal interface CompatActionDeserializer {
         )
     }
 
+    private data class ActionHeader(
+        val id: Long,
+        val eventId: Long,
+        val name: String,
+        val priority: Int,
+    )
+
+    private fun JsonObject.readActionHeader(): ActionHeader? {
+        val id = getLong("id", true) ?: return null
+        val eventId = getLong("eventId", true) ?: return null
+        return ActionHeader(
+            id = id,
+            eventId = eventId,
+            name = getString("name") ?: "",
+            priority = getInt("priority")?.coerceAtLeast(0) ?: 0,
+        )
+    }
+
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionSwipe(jsonSwipe: JsonObject): ActionEntity? {
-        val id = jsonSwipe.getLong("id", true) ?: return null
-        val eventId = jsonSwipe.getLong("eventId", true) ?: return null
+        val header = jsonSwipe.readActionHeader() ?: return null
         val fromX = jsonSwipe.getInt("fromX", true) ?: return null
         val fromY = jsonSwipe.getInt("fromY", true) ?: return null
         val toX = jsonSwipe.getInt("toX", true) ?: return null
         val toY = jsonSwipe.getInt("toY", true) ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonSwipe.getString("name") ?: "",
-            priority = jsonSwipe.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.SWIPE,
             fromX = fromX,
             fromY = fromY,
@@ -181,14 +198,13 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionPause(jsonPause: JsonObject): ActionEntity? {
-        val id = jsonPause.getLong("id", true) ?: return null
-        val eventId = jsonPause.getLong("eventId", true) ?: return null
+        val header = jsonPause.readActionHeader() ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonPause.getString("name") ?: "",
-            priority = jsonPause.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.PAUSE,
             pauseDuration = jsonPause.getLong("pauseDuration")?.coerceAtLeast(0) ?: DEFAULT_PAUSE_DURATION,
         )
@@ -196,15 +212,14 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionIntent(jsonIntent: JsonObject): ActionEntity? {
-        val id = jsonIntent.getLong("id", true) ?: return null
-        val eventId = jsonIntent.getLong("eventId", true) ?: return null
+        val header = jsonIntent.readActionHeader() ?: return null
         val intentAction = jsonIntent.getString("intentAction", true) ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonIntent.getString("name") ?: "",
-            priority = jsonIntent.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.INTENT,
             isAdvanced = jsonIntent.getBoolean("isAdvanced") ?: false,
             isBroadcast = jsonIntent.getBoolean("isBroadcast") ?: false,
@@ -216,15 +231,14 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionToggleEvent(jsonToggleEvent: JsonObject): ActionEntity? {
-        val id = jsonToggleEvent.getLong("id", true) ?: return null
-        val eventId = jsonToggleEvent.getLong("eventId", true) ?: return null
+        val header = jsonToggleEvent.readActionHeader() ?: return null
         val toggleAll = jsonToggleEvent.getBoolean("toggleAll") ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonToggleEvent.getString("name") ?: "",
-            priority = jsonToggleEvent.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.TOGGLE_EVENT,
             toggleAll = toggleAll,
             toggleAllType = jsonToggleEvent.getEnum<EventToggleType>("toggleAllType"),
@@ -233,8 +247,7 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionChangeCounter(jsonChangeCounter: JsonObject): ActionEntity? {
-        val id = jsonChangeCounter.getLong("id", true) ?: return null
-        val eventId = jsonChangeCounter.getLong("eventId", true) ?: return null
+        val header = jsonChangeCounter.readActionHeader() ?: return null
         val counterName = jsonChangeCounter.getString("counterName") ?: return null
         val counterOperation = jsonChangeCounter.getEnum<ChangeCounterOperationType>("counterOperation") ?: return null
 
@@ -243,10 +256,10 @@ internal interface CompatActionDeserializer {
         val counterOperationCounterName = jsonChangeCounter.getString("counterOperationCounterName")
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonChangeCounter.getString("name") ?: "",
-            priority = jsonChangeCounter.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.CHANGE_COUNTER,
             counterName = counterName,
             counterOperation = counterOperation,
@@ -258,17 +271,16 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionExternalAction(jsonExternalAction: JsonObject): ActionEntity? {
-        val id = jsonExternalAction.getLong("id", true) ?: return null
-        val eventId = jsonExternalAction.getLong("eventId", true) ?: return null
+        val header = jsonExternalAction.readActionHeader() ?: return null
         val externalActionName = jsonExternalAction.getString("externalActionName", true)?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonExternalAction.getString("name") ?: "",
-            priority = jsonExternalAction.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.EXTERNAL_ACTION,
             externalActionName = externalActionName,
         )
@@ -276,15 +288,14 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionNotification(jsonNotification: JsonObject): ActionEntity? {
-        val id = jsonNotification.getLong("id", true) ?: return null
-        val eventId = jsonNotification.getLong("eventId", true) ?: return null
+        val header = jsonNotification.readActionHeader() ?: return null
         val channelImportance = jsonNotification.getInt("notificationImportance") ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonNotification.getString("name") ?: "",
-            priority = jsonNotification.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.NOTIFICATION,
             notificationImportance = channelImportance,
             notificationMessageText = jsonNotification.getString("notificationMessageText") ?: "",
@@ -293,15 +304,14 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionSystem(jsonSystem: JsonObject): ActionEntity? {
-        val id = jsonSystem.getLong("id", true) ?: return null
-        val eventId = jsonSystem.getLong("eventId", true) ?: return null
+        val header = jsonSystem.readActionHeader() ?: return null
         val type = jsonSystem.getEnum<SystemActionType>("systemActionType") ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonSystem.getString("name") ?: "",
-            priority = jsonSystem.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.SYSTEM,
             systemActionType = type,
         )
@@ -309,14 +319,13 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionSetText(jsonSetText: JsonObject): ActionEntity? {
-        val id = jsonSetText.getLong("id", true) ?: return null
-        val eventId = jsonSetText.getLong("eventId", true) ?: return null
+        val header = jsonSetText.readActionHeader() ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonSetText.getString("name") ?: "",
-            priority = jsonSetText.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.TEXT,
             textValue = jsonSetText.getString("textValue") ?: "",
             textValidateInput = jsonSetText.getBoolean("textValidateInput") ?: false,
@@ -324,14 +333,13 @@ internal interface CompatActionDeserializer {
     }
 
     fun deserializeActionPlaySound(jsonPlaySound: JsonObject): ActionEntity? {
-        val id = jsonPlaySound.getLong("id", true) ?: return null
-        val eventId = jsonPlaySound.getLong("eventId", true) ?: return null
+        val header = jsonPlaySound.readActionHeader() ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonPlaySound.getString("name") ?: "",
-            priority = jsonPlaySound.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.PLAY_SOUND,
             soundUri = jsonPlaySound.getString("soundUri"),
             soundTitle = jsonPlaySound.getString("soundTitle"),
@@ -339,14 +347,13 @@ internal interface CompatActionDeserializer {
     }
 
     fun deserializeActionCaptureScreenshot(jsonCaptureScreenshot: JsonObject): ActionEntity? {
-        val id = jsonCaptureScreenshot.getLong("id", true) ?: return null
-        val eventId = jsonCaptureScreenshot.getLong("eventId", true) ?: return null
+        val header = jsonCaptureScreenshot.readActionHeader() ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonCaptureScreenshot.getString("name") ?: "",
-            priority = jsonCaptureScreenshot.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.CAPTURE_SCREENSHOT,
             screenshotFolderUri = jsonCaptureScreenshot.getString("screenshotFolderUri"),
             screenshotFolderName = jsonCaptureScreenshot.getString("screenshotFolderName"),
@@ -355,14 +362,13 @@ internal interface CompatActionDeserializer {
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     fun deserializeActionSplit(jsonSplit: JsonObject): ActionEntity? {
-        val id = jsonSplit.getLong("id", true) ?: return null
-        val eventId = jsonSplit.getLong("eventId", true) ?: return null
+        val header = jsonSplit.readActionHeader() ?: return null
 
         return ActionEntity(
-            id = id,
-            eventId = eventId,
-            name = jsonSplit.getString("name") ?: "",
-            priority = jsonSplit.getInt("priority")?.coerceAtLeast(0) ?: 0,
+            id = header.id,
+            eventId = header.eventId,
+            name = header.name,
+            priority = header.priority,
             type = ActionType.SPLIT_ACTION,
         )
     }

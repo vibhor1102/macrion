@@ -19,8 +19,6 @@ package io.github.vibhor1102.macrion.core.base.extensions
 import android.util.Log
 import java.io.DataInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileNotFoundException
 import java.io.IOException
 
 fun File.safeDelete() {
@@ -33,20 +31,6 @@ fun File.safeDelete() {
     } catch (ioEx: IOException) {
         Log.e(LOG_TAG, "Cannot delete file $name, IOException", ioEx)
     }
-}
-
-fun File.safeInputStream(): FileInputStream? {
-    if (!safeExists()) return null
-
-    try {
-        return FileInputStream(this)
-    } catch (sEx: SecurityException) {
-        Log.e(LOG_TAG, "Cannot open file $name, permission denied", sEx)
-    } catch (fnfEx: FileNotFoundException) {
-        Log.e(LOG_TAG, "Cannot open file $name, file is not found", fnfEx)
-    }
-
-    return null
 }
 
 private fun File.safeExists(): Boolean =

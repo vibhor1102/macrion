@@ -566,17 +566,20 @@ class TutorialEngineTest {
             endCondition = TutorialStepEndCondition.NextButton,
             textResId = 0,
         )
-        val step1 = makeStep(textResId = 1)
+        val step1 = makeStep(
+            startCondition = TutorialStepStartCondition.MonitoredViewClicked(MonitoredViewType.MAIN_MENU_BUTTON_PLAY),
+            textResId = 1,
+        )
         engine.startTutorial(makeTutorial(step0, step1))
+        assertEquals(1, backStackTopFlow.subscriptionCount.value)
 
-        // Fire the MonitoredOverlayDisplayed condition and then advance via NextButton
-        backStackTopFlow.value = mockOverlay
-        engine.onNextStepButtonPressed()
+        // Advance past step0 before its overlay monitor fires; verify the coroutine collector is actually cancelled.
+        engine.nextStep()
+        assertEquals(0, backStackTopFlow.subscriptionCount.value)
 
-        // After advancing, emitting another overlay change must NOT advance again
-        backStackTopFlow.value = null
         val state = engine.tutorialState.value as TutorialState.Started
         assertEquals(step1, state.currentStep)
+        assertFalse(state.isCurrentStepStarted)
     }
 
     @Test
@@ -634,13 +637,14 @@ class TutorialEngineTest {
             newVisibility = false,
         )
         val step1 = makeStep(textResId = 1)
-        engine.startTutorial(makeTutorial(step0, step1))
+        val step2 = makeStep(textResId = 2)
+        engine.startTutorial(makeTutorial(step0, step1, step2))
+        assertEquals(1, isStackHiddenFlow.subscriptionCount.value)
 
-        // Advance by triggering the end condition
-        isStackHiddenFlow.value = true
+        // Advance past step0 before its visibility monitor fires; verify the coroutine collector is actually cancelled.
+        engine.nextStep()
+        assertEquals(0, isStackHiddenFlow.subscriptionCount.value)
 
-        // Further changes must NOT advance beyond step1
-        isStackHiddenFlow.value = false
         val state = engine.tutorialState.value as TutorialState.Started
         assertEquals(step1, state.currentStep)
     }

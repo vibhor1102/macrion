@@ -260,13 +260,6 @@ internal object ActionTestsData {
     private const val EVENT_TOGGLE_TARGET_ID = 562L
     private val EVENT_TOGGLE_TYPE = ToggleEvent.ToggleType.TOGGLE
 
-    fun getNewEventToggleEntity(
-        id: Long = EVENT_TOGGLE_ID,
-        actionId: Long = EVENT_TOGGLE_ACTION_ID,
-        targetEventId: Long = EVENT_TOGGLE_TARGET_ID,
-        type: ToggleEvent.ToggleType = EVENT_TOGGLE_TYPE,
-    ) = EventToggleEntity(id, actionId, type.toEntity(), targetEventId)
-
     /* ------- Change Counter Action Data ------- */
 
     private const val CHANGE_COUNTER_ID = 214L
