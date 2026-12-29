@@ -24,6 +24,7 @@
 
 #include "text_matching_result.hpp"
 #include "ocr_number_parser.hpp"
+#include "ocr_roi_skip.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
 #include "../../images/screen_image.hpp"
@@ -65,6 +66,10 @@ namespace smartautoclicker {
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
+        /** Cross-frame 3-tier exact pixel-hash LRU cache (32 entries) surviving unrelated screen motion. */
+        static constexpr size_t kMaxCrossFrameOcrEntries = 32;
+        ocr_opt::BoundedLruCache<uint64_t, std::vector<TextRecognizerResult>> crossFrameOcrCache{kMaxCrossFrameOcrEntries};
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
