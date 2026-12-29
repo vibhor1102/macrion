@@ -751,26 +751,26 @@ int main() {
     }
 
     // ------------------------------------------------------------------
-    // Print per-template exact 4x bound diagnostics
+    // Print per-template exact shift-grouped cell-bound diagnostics
     // ------------------------------------------------------------------
-    std::cout << "\n--- Template 4x/2x Self-Shift Diagnostics ---\n";
+    std::cout << "\n--- Template Exact Shift-Grouped Cell-Bound Diagnostics ---\n";
     for (int s : {32, 48, 64, 96, 128}) {
         cv::Mat img = makeTexturedButton(s, s, 1000 + s);
         cv::Mat g; cv::cvtColor(img, g, cv::COLOR_RGBA2GRAY);
         auto pt = PreparedTemplate::prepare(img, g);
         std::cout << "UI " << std::setw(3) << s << "x" << std::setw(3) << s
-                  << ": 4x[v=" << pt.lvl4x.valid << " min=" << std::fixed << std::setprecision(3) << pt.lvl4x.selfMinCorr
-                  << " m=" << pt.lvl4x.recommendedMargin << "]"
-                  << " 2x[v=" << pt.lvl2x.valid << " min=" << pt.lvl2x.selfMinCorr
-                  << " m=" << pt.lvl2x.recommendedMargin << "]\n";
+                  << ": 4x[v=" << pt.cell4x.valid << " rMax/T=" << std::fixed << std::setprecision(3) << pt.cell4x.rMaxRatio
+                  << " " << pt.cell4x.bw << "x" << pt.cell4x.bh << "]"
+                  << " 2x[v=" << pt.cell2x.valid << " rMax/T=" << pt.cell2x.rMaxRatio
+                  << " " << pt.cell2x.bw << "x" << pt.cell2x.bh << "]\n";
     }
     {
         cv::Mat img = makeHighFreqTemplate(64, 64, 909);
         cv::Mat g; cv::cvtColor(img, g, cv::COLOR_RGBA2GRAY);
         auto pt = PreparedTemplate::prepare(img, g);
         std::cout << "HF  64x 64"
-                  << ": 4x[v=" << pt.lvl4x.valid << " min=" << std::fixed << std::setprecision(3) << pt.lvl4x.selfMinCorr << "]"
-                  << " 2x[v=" << pt.lvl2x.valid << " min=" << pt.lvl2x.selfMinCorr << "]\n";
+                  << ": 4x[v=" << pt.cell4x.valid << " rMax/T=" << std::fixed << std::setprecision(3) << pt.cell4x.rMaxRatio << "]"
+                  << " 2x[v=" << pt.cell2x.valid << " rMax/T=" << pt.cell2x.rMaxRatio << "]\n";
     }
 
     return 0;

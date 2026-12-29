@@ -133,7 +133,17 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
 
     conditionImage->loadPrepared(prepared);
     const size_t entryBytes = prepared.byteSize;
-    preparedTemplates.put(cacheKey, std::move(prepared), entryBytes);
+    if (!preparedTemplates.put(cacheKey, std::move(prepared), entryBytes)) {
+        // An oversized replacement must not leave the previous template accessible under cacheKey.
+        preparedTemplates.erase(cacheKey);
+    }
+
+    // Invalidate any previous query cache entry for this key BEFORE ROI validation,
+    // so replacing a template under an invalid ROI cannot leave a stale cached hit.
+    auto cacheIt = queryCaches.find(cacheKey);
+    if (cacheIt != queryCaches.end()) {
+        cacheIt->second.invalidate();
+    }
 
     if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
         return templateMatcher->getMatchingResults();
