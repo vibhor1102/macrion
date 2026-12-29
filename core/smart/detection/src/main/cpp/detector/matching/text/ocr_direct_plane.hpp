@@ -51,6 +51,10 @@ inline uint64_t mix64(uint64_t x) noexcept {
     return x;
 }
 
+inline uint64_t rotl64(uint64_t x, int r) noexcept {
+    return (x << r) | (x >> (64 - r));
+}
+
 } // namespace ocr_direct_detail
 
 /**
@@ -94,8 +98,10 @@ inline OcrDigestResult ocrComputePlaneDigest(
             for (; x + 1 < width; x += 2) {
                 uint64_t pair;
                 std::memcpy(&pair, row + static_cast<size_t>(x) * 4u, 8u);
-                h1 = (h1 ^ pair) * 0x100000001b3ULL;
-                h2 = (h2 ^ ocr_direct_detail::mix64(pair + rowSeed)) * 0x9e3779b185ebca87ULL;
+                h1 = ocr_direct_detail::rotl64(h1 ^ pair, 27) * 0x9e3779b185ebca87ULL +
+                     (static_cast<uint64_t>(x) * 0xc2b2ae3d27d4eb4fULL + rowSeed);
+                h2 = ocr_direct_detail::rotl64(h2 ^ ocr_direct_detail::mix64(pair + rowSeed + x), 31) *
+                     0xbf58476d1ce4e5b9ULL;
 
                 const uint8_t r0 = row[x * 4 + 0];
                 const uint8_t g0 = row[x * 4 + 1];
@@ -110,8 +116,10 @@ inline OcrDigestResult ocrComputePlaneDigest(
             if (x < width) {
                 uint32_t px;
                 std::memcpy(&px, row + static_cast<size_t>(x) * 4u, 4u);
-                h1 = (h1 ^ px) * 0x100000001b3ULL;
-                h2 = (h2 ^ ocr_direct_detail::mix64(px + rowSeed)) * 0x9e3779b185ebca87ULL;
+                h1 = ocr_direct_detail::rotl64(h1 ^ px, 27) * 0x9e3779b185ebca87ULL +
+                     (static_cast<uint64_t>(x) * 0xc2b2ae3d27d4eb4fULL + rowSeed);
+                h2 = ocr_direct_detail::rotl64(h2 ^ ocr_direct_detail::mix64(px + rowSeed + x), 31) *
+                     0xbf58476d1ce4e5b9ULL;
                 const uint8_t r0 = row[x * 4 + 0];
                 const uint8_t g0 = row[x * 4 + 1];
                 const uint8_t b0 = row[x * 4 + 2];

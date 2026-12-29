@@ -70,6 +70,8 @@ add_library( # Sets the name of the library.
         main/cpp/detector/matching/text/ocr_dbnet_atlas.hpp
         main/cpp/detector/matching/text/ocr_direct_plane.hpp
         main/cpp/detector/matching/text/ocr_fast_postproc.hpp
+        main/cpp/detector/matching/text/ocr_runtime_config.hpp
+        main/cpp/detector/matching/text/ocr_svtr_dynamic.hpp
         main/cpp/detector/matching/text/ocr_svtr_pack.hpp
         main/cpp/detector/matching/text/text_matcher.cpp
         main/cpp/detector/matching/text/text_matcher.hpp

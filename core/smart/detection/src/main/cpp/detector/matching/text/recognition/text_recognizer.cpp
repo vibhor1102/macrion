@@ -12,7 +12,7 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program.  See <http://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "text_recognizer.hpp"
 #include "paddle_ctc_input.hpp"
@@ -37,11 +37,13 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
             isInitialized = false;
             return false;
         }
+        if (runtimeConfig.svtrDynamicWidth) {
+            recognizer.ensureDynamicWidthBucketsLoaded();
+        }
 
         alphabetRecognizers[id] = std::move(recognizer);
     }
 
-    // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
     paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
     stripBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
     chwBuffer.ensureSize(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT);
@@ -51,12 +53,38 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     return true;
 }
 
+void TextRecognizer::setRuntimeConfig(const OcrRuntimeConfig& config) {
+    const bool loadDynamicNow = config.svtrDynamicWidth && !runtimeConfig.svtrDynamicWidth;
+    runtimeConfig = config;
+    if (loadDynamicNow) {
+        for (auto& [id, recognizer] : alphabetRecognizers) {
+            recognizer.ensureDynamicWidthBucketsLoaded();
+        }
+    }
+}
+
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
-        const std::vector<TextDetectorResult>& detectionResults)
+        const std::vector<TextDetectorResult>& detectionResults,
+        OcrRuntimeStats* outStats)
 {
+    std::vector<uint8_t> valid;
+    auto indexed = recognizeTextIndexed(recognitionModelId, detectionResults, valid, outStats);
     std::vector<TextRecognizerResult> results;
-    results.reserve(detectionResults.size());
+    results.reserve(indexed.size());
+    for (size_t i = 0; i < indexed.size(); ++i) {
+        if (i < valid.size() && valid[i]) results.push_back(std::move(indexed[i]));
+    }
+    return results;
+}
+
+std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
+        const std::string& recognitionModelId,
+        const std::vector<TextDetectorResult>& detectionResults,
+        std::vector<uint8_t>& outValid,
+        OcrRuntimeStats* outStats)
+{
+    outValid.assign(detectionResults.size(), 0);
 
     auto it = alphabetRecognizers.find(recognitionModelId);
     if (it == alphabetRecognizers.end()) {
@@ -65,7 +93,6 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
     auto& recognizer = it->second;
     const bool isRtl = recognizer.isRtlAlphabet();
 
-    // Exact per-crop cache lookup + opt-in SVTR-Pack planning for uncached short LTR crops.
     std::vector<std::optional<TextRecognizerResult>> slotResults(detectionResults.size());
     std::vector<OcrSharedCacheKey> cacheKeys(detectionResults.size());
     std::vector<size_t> pendingIndices;
@@ -75,31 +102,33 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const cv::Mat& crop = detectionResults[i].crop;
         if (crop.empty()) continue;
 
-        const OcrDigestResult digest = ocrComputePlaneDigest(
-                crop.data,
-                crop.step,
-                crop.cols,
-                crop.rows,
-                crop.channels(),
-                /*maxFlatSpread=*/2);
-        if (digest.isFlat) continue;
-
-        OcrSharedCacheKey key{digest.digest, crop.cols, crop.rows, recognitionModelId};
-        if (const auto* cached = cropLruCache.get(key)) {
-            if (paddleCtcIsNonBlankRecognition(cached->first, cached->second)) {
-                slotResults[i] = TextRecognizerResult{
-                        detectionResults[i].boundingBox, cached->first, cached->second};
+        if (runtimeConfig.exactSharedCache || runtimeConfig.flatRoiSkip) {
+            const OcrDigestResult digest = ocrComputePlaneDigest(
+                    crop.data, crop.step, crop.cols, crop.rows, crop.channels(), /*maxFlatSpread=*/2);
+            if (runtimeConfig.flatRoiSkip && digest.isFlat) {
+                if (outStats) ++outStats->flatRoiSkips;
+                continue;
             }
-            continue;
+            if (runtimeConfig.exactSharedCache) {
+                OcrSharedCacheKey key{digest.digest, crop.cols, crop.rows, recognitionModelId};
+                if (const auto* cached = cropLruCache.get(key)) {
+                    if (outStats) ++outStats->sharedCacheHits;
+                    if (paddleCtcIsNonBlankRecognition(cached->first, cached->second)) {
+                        slotResults[i] = TextRecognizerResult{
+                                detectionResults[i].boundingBox, cached->first, cached->second};
+                    }
+                    continue;
+                }
+                cacheKeys[i] = std::move(key);
+            }
         }
-        cacheKeys[i] = std::move(key);
         pendingIndices.push_back(i);
     }
 
     // Opt-in SVTR-Pack: pack multiple short LTR height-48 crops into one 320x48 canvas
     // separated by normalized-zero gutters, with conservative uncertainty fallback.
     std::vector<size_t> isolatedIndices;
-    if (packedRecognitionEnabled && !isRtl && pendingIndices.size() >= 2) {
+    if (runtimeConfig.svtrPack && !isRtl && pendingIndices.size() >= 2) {
         std::vector<SvtrPackCropRequest> packReqs;
         packReqs.reserve(pendingIndices.size());
         for (size_t idx : pendingIndices) {
@@ -114,7 +143,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 isolatedIndices.push_back(static_cast<size_t>(batch.slots.front().cropIndex));
                 continue;
             }
-            // Clear reusable 3x48x320 CHW tensor to normalized zero once for the whole batch.
+            chwBuffer.ensureSize(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT);
             std::fill(chwBuffer.data.begin(), chwBuffer.data.end(), 0.0f);
             std::vector<bool> contrastFlags(batch.slots.size(), true);
             for (const auto& s : batch.slots) {
@@ -127,6 +156,10 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             ncnn::Extractor extractor = recognizer.create_extractor();
             extractor.set_light_mode(true);
             ncnn::Mat output;
+            if (outStats) {
+                ++outStats->svtrCalls;
+                ++outStats->svtrPackedBatches;
+            }
             if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
                 throw std::runtime_error("OCR packed recognition inference failed");
             }
@@ -135,9 +168,12 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             for (const auto& r : demuxed) {
                 const size_t idx = static_cast<size_t>(r.cropIndex);
                 if (r.needsIsolatedFallback) {
+                    if (outStats) ++outStats->svtrPackedFallbacks;
                     isolatedIndices.push_back(idx);
                 } else {
-                    cropLruCache.put(cacheKeys[idx], {r.text, r.confidence});
+                    if (runtimeConfig.exactSharedCache) {
+                        cropLruCache.put(cacheKeys[idx], {r.text, r.confidence});
+                    }
                     if (paddleCtcIsNonBlankRecognition(r.text, r.confidence)) {
                         slotResults[idx] = TextRecognizerResult{
                                 detectionResults[idx].boundingBox, r.text, r.confidence};
@@ -155,26 +191,60 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         if (crop.empty()) continue;
 
         const int naturalWidth = paddleCtcNaturalWidth(crop.cols, crop.rows);
-        const int interpolation = (naturalWidth < crop.cols || PADDLE_CTC_INPUT_HEIGHT < crop.rows)
-                ? cv::INTER_AREA
-                : cv::INTER_LINEAR;
-        cv::resize(
-                crop,
-                stripBuffer,
-                cv::Size(naturalWidth, PADDLE_CTC_INPUT_HEIGHT),
-                0, 0,
-                interpolation);
-
         const auto windows = paddleCtcWindowPlan(naturalWidth);
         std::vector<PaddleCtcWindowTokens> windowResults;
         windowResults.reserve(windows.size());
 
-        for (const auto& window : windows) {
-            cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
-            ncnn::Mat input = preprocessSlice(slice, isRtl);
+        // Use direct-plane fused preprocessing only when opted in; otherwise preserve OpenCV resize verbatim.
+        if (!runtimeConfig.directPlanePreprocess) {
+            const int interpolation = (naturalWidth < crop.cols || PADDLE_CTC_INPUT_HEIGHT < crop.rows)
+                    ? cv::INTER_AREA
+                    : cv::INTER_LINEAR;
+            cv::resize(crop, stripBuffer, cv::Size(naturalWidth, PADDLE_CTC_INPUT_HEIGHT), 0, 0, interpolation);
+        }
 
-            ncnn::Extractor extractor = recognizer.create_extractor();
+        for (const auto& window : windows) {
+            int effectiveWidth = PADDLE_CTC_INPUT_WIDTH;
+            ncnn::Extractor extractor = (runtimeConfig.svtrDynamicWidth && !isRtl && window.width < PADDLE_CTC_INPUT_WIDTH)
+                    ? recognizer.create_extractor_for_width(window.width, effectiveWidth)
+                    : recognizer.create_extractor();
             extractor.set_light_mode(true);
+
+            ncnn::Mat input;
+            if (runtimeConfig.directPlanePreprocess || effectiveWidth < PADDLE_CTC_INPUT_WIDTH) {
+                chwBuffer.ensureSize(effectiveWidth, PADDLE_CTC_INPUT_HEIGHT);
+                const int padRight = effectiveWidth - window.width;
+                if (isRtl) {
+                    const int xOff = effectiveWidth - window.width;
+                    ocrFillChwRect(chwBuffer, 0, 0, xOff, PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);
+                    ocrFusedResizeNormalizeChw(
+                            crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                            chwBuffer, xOff, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                } else {
+                    if (padRight > 0) {
+                        ocrFillChwRect(chwBuffer, window.width, 0, padRight, PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);
+                    }
+                    if (windows.size() == 1) {
+                        ocrFusedResizeNormalizeChw(
+                                crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                                chwBuffer, 0, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                    } else {
+                        cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
+                        ocrFusedResizeNormalizeChw(
+                                slice.data, slice.step, slice.cols, slice.rows, slice.channels(),
+                                chwBuffer, 0, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                    }
+                }
+                input = ncnn::Mat(effectiveWidth, PADDLE_CTC_INPUT_HEIGHT, 3, chwBuffer.data.data());
+            } else {
+                cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
+                input = preprocessSlice(slice, isRtl);
+            }
+
+            if (outStats) {
+                ++outStats->svtrCalls;
+                if (effectiveWidth < PADDLE_CTC_INPUT_WIDTH) ++outStats->svtrDynamicWidthCalls;
+            }
 
             ncnn::Mat output;
             if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
@@ -188,7 +258,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             windowResults.push_back(PaddleCtcWindowTokens{
                     window.startX,
                     window.width,
-                    decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output),
+                    decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output, effectiveWidth),
             });
         }
 
@@ -201,27 +271,29 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             totalConfidence += token.confidence;
         }
         recognizedText.reserve(totalLen);
-        for (const auto& token : stitchedTokens) {
-            recognizedText += token.text;
-        }
+        for (const auto& token : stitchedTokens) recognizedText += token.text;
 
         const float confidence = !stitchedTokens.empty()
                 ? totalConfidence / static_cast<float>(stitchedTokens.size())
                 : 0.f;
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
-        cropLruCache.put(cacheKeys[idx], {recognizedText, confidence});
+        if (runtimeConfig.exactSharedCache) {
+            cropLruCache.put(cacheKeys[idx], {recognizedText, confidence});
+        }
         if (!paddleCtcIsNonBlankRecognition(recognizedText, confidence)) continue;
 
         slotResults[idx] = TextRecognizerResult{detectionResult.boundingBox, recognizedText, confidence};
     }
 
-    for (auto& maybeRes : slotResults) {
-        if (maybeRes.has_value()) {
-            results.push_back(std::move(*maybeRes));
+    std::vector<TextRecognizerResult> indexed(detectionResults.size());
+    for (size_t i = 0; i < slotResults.size(); ++i) {
+        if (slotResults[i].has_value()) {
+            outValid[i] = 1;
+            indexed[i] = std::move(*slotResults[i]);
         }
     }
-    return results;
+    return indexed;
 }
 
 ncnn::Mat TextRecognizer::preprocessSlice(const cv::Mat& slice, bool isRtlAlphabet) {
@@ -229,20 +301,13 @@ ncnn::Mat TextRecognizer::preprocessSlice(const cv::Mat& slice, bool isRtlAlphab
     constexpr int maxWidth = PADDLE_CTC_INPUT_WIDTH;
     const int sliceWidth = slice.cols;
 
-    // Always clear and use the full 320px buffer — SVTR requires fixed width
     paddedBuffer.setTo(cv::Scalar(0, 0, 0));
     int xOffset = isRtlAlphabet ? (maxWidth - sliceWidth) : 0;
     slice.copyTo(paddedBuffer(cv::Rect(xOffset, 0, sliceWidth, targetHeight)));
 
-    // Always pass maxWidth — SVTR attention is frozen at 320px
     ncnn::Mat input = ncnn::Mat::from_pixels(
-            paddedBuffer.data,
-            ncnn::Mat::PIXEL_RGB,
-            maxWidth,
-            targetHeight);
-
+            paddedBuffer.data, ncnn::Mat::PIXEL_RGB, maxWidth, targetHeight);
     input.substract_mean_normalize(meanVals, normVals);
-    // The recognition model expects padding to be zero after normalization.
     for (int c = 0; c < input.c; ++c) {
         ncnn::Mat channel = input.channel(c);
         clearPaddleCtcPadding(channel.row(0), sliceWidth, isRtlAlphabet);
@@ -255,7 +320,8 @@ std::vector<PaddleCtcToken> TextRecognizer::decodeTokens(
         int windowStartX,
         int windowWidth,
         bool isRtlAlphabet,
-        const ncnn::Mat& output) const
+        const ncnn::Mat& output,
+        int effectiveInputWidth) const
 {
     const int numClasses = output.w;
     const int sequenceLength = output.h;
@@ -272,7 +338,6 @@ std::vector<PaddleCtcToken> TextRecognizer::decodeTokens(
         const float* scores = output.row(t);
         int bestIndex = 0;
         float bestScore = -1.f;
-
         for (int c = 0; c < numClasses; c++) {
             const float score = scores[c];
             if (!std::isfinite(score) || score < 0.f || score > 1.f) {
@@ -283,22 +348,19 @@ std::vector<PaddleCtcToken> TextRecognizer::decodeTokens(
                 bestIndex = c;
             }
         }
-
-        if (bestIndex == 0) { // blank token
+        if (bestIndex == 0) {
             previousIndex = 0;
             continue;
         }
-
         if (bestIndex == previousIndex) continue;
         previousIndex = bestIndex;
 
-        decoded.push_back(PaddleCtcToken{
-                dictionary[bestIndex],
-                bestScore,
-                paddleCtcTokenStripX(windowStartX, windowWidth, t, sequenceLength, isRtlAlphabet),
-        });
+        const int xOffset = isRtlAlphabet ? (effectiveInputWidth - windowWidth) : 0;
+        const float stepWidth = static_cast<float>(effectiveInputWidth) / static_cast<float>(sequenceLength);
+        const float centerX = static_cast<float>(windowStartX) + (static_cast<float>(t) + 0.5f) * stepWidth -
+                              static_cast<float>(xOffset);
+        decoded.push_back(PaddleCtcToken{dictionary[bestIndex], bestScore, centerX});
     }
-
     return decoded;
 }
 

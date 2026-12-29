@@ -272,6 +272,61 @@ class NativeDetector private constructor() : ImageDetector {
         releaseScreenImage(screenBitmap)
     }
 
+    override fun setOcrRuntimeFlags(flags: Int) {
+        if (isClosed) return
+        setOcrRuntimeFlagsNative(flags)
+    }
+
+    override fun resetOcrRuntimeStats() {
+        if (isClosed) return
+        resetOcrRuntimeStatsNative()
+    }
+
+    override fun getOcrRuntimeStats(): LongArray {
+        if (isClosed) return LongArray(OcrRuntimeStats.SLOT_COUNT)
+        return getOcrRuntimeStatsNative() ?: LongArray(OcrRuntimeStats.SLOT_COUNT)
+    }
+
+    override fun clearOcrCaches() {
+        if (isClosed) return
+        clearOcrCachesNative()
+    }
+
+    override fun detectTextBatch(queries: List<OcrBatchQuery>): List<DetectionResult> {
+        if (isClosed || queries.isEmpty()) return emptyList()
+        val n = queries.size
+        val isNum = IntArray(n) { if (queries[it].isNumber) 1 else 0 }
+        val texts = Array(n) { queries[it].text }
+        val models = Array(n) { queries[it].recognitionModelId }
+        val rects = IntArray(n * 4)
+        val thresholds = IntArray(n)
+        val formats = IntArray(n)
+        for (i in 0 until n) {
+            val r = queries[i].detectionArea
+            rects[i * 4 + 0] = r.left
+            rects[i * 4 + 1] = r.top
+            rects[i * 4 + 2] = r.width()
+            rects[i * 4 + 3] = r.height()
+            thresholds[i] = queries[i].threshold
+            formats[i] = queries[i].numberFormatType.ordinal
+        }
+        val metrics = DoubleArray(n * 5)
+        val recognized = detectTextBatchNative(isNum, texts, models, rects, thresholds, formats, metrics)
+            ?: return emptyList()
+        return List(n) { i ->
+            val b = i * 5
+            val detected = metrics[b + 0] != 0.0
+            val numVal = metrics[b + 4]
+            DetectionResult(
+                isDetected = detected,
+                position = Point(metrics[b + 2].toInt(), metrics[b + 3].toInt()),
+                confidenceRate = metrics[b + 1],
+                recognizedText = recognized[i],
+                numberDetected = if (numVal == -Double.MAX_VALUE) null else numVal,
+            )
+        }
+    }
+
     /**
      * Creates the detector. Must be called before any other methods.
      * Call [close] to release resources once the detection process is finished.
@@ -418,4 +473,22 @@ class NativeDetector private constructor() : ImageDetector {
         height: Int,
         threshold: Int,
     ): DoubleArray?
+
+    private external fun setOcrRuntimeFlagsNative(flags: Int)
+
+    private external fun resetOcrRuntimeStatsNative()
+
+    private external fun getOcrRuntimeStatsNative(): LongArray?
+
+    private external fun clearOcrCachesNative()
+
+    private external fun detectTextBatchNative(
+        isNumber: IntArray,
+        texts: Array<String>,
+        modelIds: Array<String>,
+        rects: IntArray,
+        thresholds: IntArray,
+        numberFormats: IntArray,
+        outMetrics: DoubleArray,
+    ): Array<String?>?
 }

@@ -23,6 +23,7 @@
 
 #include "../detection/text_detector_result.hpp"
 #include "../ocr_direct_plane.hpp"
+#include "../ocr_runtime_config.hpp"
 #include "../ocr_svtr_pack.hpp"
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_input.hpp"
@@ -32,8 +33,11 @@ namespace smartautoclicker {
 
     /**
      * Handles the recognition of text (OCR) within detected text areas.
-     * Uses an NCNN-based model (typically PaddleOCR's CRNN recognizer) to convert
-     * image crops into character strings.
+     * Supports the original baseline 320x48 SVTR path by default plus independently opt-in:
+     *   - exact cross-frame per-crop digest LRU
+     *   - direct-plane fused bilinear CHW preprocessing
+     *   - dynamic-width SVTR buckets (patched rec.ncnn.param, same weights)
+     *   - multi-crop gutter-isolated SVTR packing with conservative fallback
      */
     class TextRecognizer {
 
@@ -41,77 +45,51 @@ namespace smartautoclicker {
 
         bool isInitialized = false;
 
-        /**
-         * Initialize the recognizer and load models/dictionary.
-         * @param assetManager The Android Asset Manager for loading assets.
-         * @return true if initialization succeeded, false otherwise.
-         */
         bool init(const std::map<std::string, std::string>& recognitionModels);
 
-        /**
-         * Recognizes text within the provided detection results.
-         * @param recognitionModelId The identifier of the recognition model provided with [init].
-         * @param detectionResults List of crops and their bounding boxes from a TextDetector.
-         * @return A list of recognition results containing the text and confidence for each crop.
-         */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
-                const std::vector<TextDetectorResult>& detectionResults);
+                const std::vector<TextDetectorResult>& detectionResults,
+                OcrRuntimeStats* outStats = nullptr);
 
         /**
-         * OPT-IN APPROXIMATE: Enable or disable multi-crop gutter-isolated SVTR packing.
-         * When enabled, short height-48 LTR crops are packed into a single 320x48 canvas with
-         * normalized-zero gutters and conservative confidence/margin/bleed fallback to isolated SVTR.
+         * Same as recognizeText() but preserves exact 1:1 input index mapping (empty boundingBox
+         * indicates a blank/skipped crop) so cross-ROI batch callers never conflate identical
+         * local bounding boxes from different ROIs.
          */
-        void setPackedRecognitionEnabled(bool enabled) { packedRecognitionEnabled = enabled; }
+        std::vector<TextRecognizerResult> recognizeTextIndexed(
+                const std::string& recognitionModelId,
+                const std::vector<TextDetectorResult>& detectionResults,
+                std::vector<uint8_t>& outValid,
+                OcrRuntimeStats* outStats = nullptr);
+
+        void setRuntimeConfig(const OcrRuntimeConfig& config);
+        void setPackedRecognitionEnabled(bool enabled) { runtimeConfig.svtrPack = enabled; }
         void clearCropCache() { cropLruCache.clear(); }
 
     private:
 
-        /** PP-OCR normalization mean values. */
-        static constexpr float meanVals[3] = {
-                127.5f,
-                127.5f,
-                127.5f
-        };
-
-        /** PP-OCR normalization scale values. */
-        static constexpr float normVals[3] = {
-                1.f / 127.5f,
-                1.f / 127.5f,
-                1.f / 127.5f
-        };
+        static constexpr float meanVals[3] = {127.5f, 127.5f, 127.5f};
+        static constexpr float normVals[3] = {1.f / 127.5f, 1.f / 127.5f, 1.f / 127.5f};
 
         std::map<std::string, AlphabetRecognizer> alphabetRecognizers;
+        OcrRuntimeConfig runtimeConfig;
 
-        /** Reusable buffer for aspect-preserving height-48 strip resizing. */
         cv::Mat stripBuffer;
-        /** Reusable buffer for padding, pre-allocated to max size in init. */
         cv::Mat paddedBuffer;
-        /** Reusable contiguous 3x48x320 CHW float tensor for direct-plane fused preprocessing. */
         OcrChwFloatBuffer chwBuffer;
-        /** Exact cross-frame per-crop digest LRU keyed by (digest128, w, h, modelId). */
         OcrSharedLruCache<std::pair<std::string, float>> cropLruCache{64};
-        bool packedRecognitionEnabled = false;
 
-        /**
-         * Preprocesses a single <=320x48 RGB window slice for the recognition model.
-         */
         ncnn::Mat preprocessSlice(const cv::Mat& slice, bool isRtlAlphabet);
 
-        /**
-         * Decodes raw CTC probabilities from one window into strip-positioned tokens (in visual order).
-         */
         std::vector<smartautoclicker::PaddleCtcToken> decodeTokens(
                 const std::vector<std::string>& dictionary,
                 int windowStartX,
                 int windowWidth,
                 bool isRtlAlphabet,
-                const ncnn::Mat& output) const;
+                const ncnn::Mat& output,
+                int effectiveInputWidth = PADDLE_CTC_INPUT_WIDTH) const;
 
-        /**
-         * Decodes raw CTC probabilities with per-token top1-top2 margins for packed slot verification.
-         */
         std::vector<SvtrPackToken> decodePackedTokens(
                 const std::vector<std::string>& dictionary,
                 const ncnn::Mat& output) const;
