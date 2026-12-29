@@ -34,6 +34,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -609,19 +610,21 @@ class AssetVaultAndAtlasTest {
 
             val gcInLock = CountDownLatch(1)
             val releaseGc = CountDownLatch(1)
+            val pinAttempting = CountDownLatch(1)
             val pinAcquiredBeforeGcReleased = AtomicBoolean(false)
             vault.faultInjector = { stage, d ->
                 if (stage == "gc_before_manifest_delete" && d == ingested.digest) {
                     gcInLock.countDown()
-                    releaseGc.await()
+                    check(releaseGc.await(5, TimeUnit.SECONDS)) { "Timed out waiting to release GC" }
                 }
             }
 
             val gcJob = async(Dispatchers.IO) {
                 vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
             }
-            gcInLock.await()
             val pinJob = async(Dispatchers.IO) {
+                assertTrue("Timed out waiting for GC lock", gcInLock.await(5, TimeUnit.SECONDS))
+                pinAttempting.countDown()
                 vault.acquirePin(ingested.digest)
                 try {
                     if (releaseGc.count > 0L) {
@@ -631,12 +634,17 @@ class AssetVaultAndAtlasTest {
                     vault.releasePin(ingested.digest)
                 }
             }
-            Thread.sleep(30)
-            assertFalse("Pin acquired while GC held digestLock", pinAcquiredBeforeGcReleased.get())
-            releaseGc.countDown()
-            val report = gcJob.await()
+            val report = try {
+                assertTrue("Timed out waiting for pin worker readiness", pinAttempting.await(5, TimeUnit.SECONDS))
+                Thread.sleep(30)
+                assertFalse("Pin acquired while GC held digestLock", pinAcquiredBeforeGcReleased.get())
+                releaseGc.countDown()
+                gcJob.await()
+            } finally {
+                releaseGc.countDown()
+                vault.faultInjector = null
+            }
             pinJob.await()
-            vault.faultInjector = null
 
             assertEquals(1, report.deletedBlobCount)
             assertNull(vault.manifest.getBlob(ingested.digest))
@@ -667,18 +675,22 @@ class AssetVaultAndAtlasTest {
             vault.faultInjector = { stage, _ ->
                 if (stage == "before_blob_publish") {
                     paused.countDown()
-                    resume.await()
+                    check(resume.await(5, TimeUnit.SECONDS)) { "Timed out waiting to resume ingest" }
                 }
             }
 
             val ingestJob = async(Dispatchers.IO) { vault.ingestPngBytes("owner:active", png) }
-            paused.await()
-            // Live GC runs sweepOrphans=true while ingest is paused with its staging temp file on disk.
-            val gc = vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = true)
-            assertEquals(0, gc.orphanFilesRemoved)
-            resume.countDown()
-            val result = ingestJob.await()
-            vault.faultInjector = null
+            val result = try {
+                assertTrue("Timed out waiting for ingest pause", paused.await(5, TimeUnit.SECONDS))
+                // Live GC runs sweepOrphans=true while ingest is paused with its staging temp file on disk.
+                val gc = vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = true)
+                assertEquals(0, gc.orphanFilesRemoved)
+                resume.countDown()
+                ingestJob.await()
+            } finally {
+                resume.countDown()
+                vault.faultInjector = null
+            }
 
             assertArrayEquals(png, vault.exportOriginalBytes(result.digest))
         }
@@ -698,7 +710,57 @@ class AssetVaultAndAtlasTest {
         first.close()
 
         // After closing the first instance, reopening succeeds cleanly.
-        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).close()
+        val reopened = ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO)
+        reopened.close()
+
+        var postCloseRejected = false
+        try {
+            reopened.releaseOwner("after-close")
+        } catch (_: IllegalStateException) {
+            postCloseRejected = true
+        }
+        assertTrue("Expected operations after close() to fail closed", postCloseRejected)
+    }
+
+    @Test
+    fun closeDrainsActiveGcBeforeReleasingRootLock() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s3_drain")
+        val vault = ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO)
+        val png = makePatternPng(48, 48, seed = 250)
+        val ingested = vault.ingestPngBytes("owner:1", png)
+        vault.releaseOwner("owner:1")
+
+        val gcPaused = CountDownLatch(1)
+        val resumeGc = CountDownLatch(1)
+        vault.faultInjector = { stage, d ->
+            if (stage == "gc_after_manifest_delete" && d == ingested.digest) {
+                gcPaused.countDown()
+                check(resumeGc.await(5, TimeUnit.SECONDS)) { "Timed out waiting to resume GC" }
+            }
+        }
+
+        val gcJob = async(Dispatchers.IO) {
+            vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
+        }
+        val closeJob = try {
+            assertTrue("Timed out waiting for GC pause", gcPaused.await(5, TimeUnit.SECONDS))
+            val closer = async(Dispatchers.IO) { vault.close() }
+            Thread.sleep(30)
+            assertFalse("close() must wait for active GC to finish", closer.isCompleted)
+            resumeGc.countDown()
+            closer
+        } finally {
+            resumeGc.countDown()
+            vault.faultInjector = null
+        }
+        gcJob.await()
+        closeJob.await()
+
+        // After close drains GC, reopening and re-ingesting succeeds without stale unlink risk.
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { reopened ->
+            val fresh = reopened.ingestPngBytes("owner:2", png)
+            assertArrayEquals(png, reopened.exportOriginalBytes(fresh.digest))
+        }
     }
 
     @Test
@@ -752,12 +814,17 @@ class AssetVaultAndAtlasTest {
             // Simulate interrupted import: stage both shared and new asset without committing.
             bridge.stageImportedAsset("crash-tx", sharedDigest, sharedPng)
             bridge.stageImportedAsset("crash-tx", abandonedDigest, abandonedPng)
+            // Unrelated owner differing only by ASCII case must survive literal prefix rollback (S12).
+            vault.ingestPngBytes("IMPORT:keep", abandonedPng, stageOnly = true)
             assertEquals(0 to 1, vault.manifest.getOwnerClaimCount("import:crash-tx", abandonedDigest))
         }
 
         ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { reopened ->
             assertEquals(0 to 0, reopened.manifest.getOwnerClaimCount("import:crash-tx", abandonedDigest))
+            assertEquals(0 to 1, reopened.manifest.getOwnerClaimCount("IMPORT:keep", abandonedDigest))
             assertEquals(1, reopened.manifest.getBlob(sharedDigest)?.refCount)
+            // Release unrelated staged owner so GC collects the unreferenced abandoned blob.
+            reopened.rollbackOwner("IMPORT:keep")
             val gc = reopened.runGarbageCollection()
             assertEquals(1, gc.deletedBlobCount)
             assertNull(reopened.manifest.getBlob(abandonedDigest))

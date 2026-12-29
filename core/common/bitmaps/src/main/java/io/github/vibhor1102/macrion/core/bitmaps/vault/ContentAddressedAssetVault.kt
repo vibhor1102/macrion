@@ -22,8 +22,11 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.CRC32
+import kotlin.concurrent.read
 import kotlin.concurrent.withLock
+import kotlin.concurrent.write
 
 /** Snapshot of vault I/O, decode, allocation, and dedup counters for benchmarks and diagnostics. */
 data class AssetVaultMetrics(
@@ -94,6 +97,19 @@ class ContentAddressedAssetVault(
 
     /** Fixed-size stripe lock array serializing publish/GC/orphan-sweep per digest without leaks. */
     private val digestLocks = Array(DIGEST_LOCK_STRIPES) { ReentrantLock() }
+
+    /**
+     * Lifecycle gate draining all active vault operations before [close] releases the exclusive
+     * root lock, preventing paused workers from mutating a reopened vault instance.
+     */
+    private val lifecycleLock = ReentrantReadWriteLock()
+    @Volatile
+    private var isClosed = false
+
+    private inline fun <T> withOpenVault(block: () -> T): T = lifecycleLock.read {
+        check(!isClosed) { "Asset vault is closed: $canonicalRootKey" }
+        block()
+    }
 
     /** Active read/decode/export pins per digest; mutated exclusively via [ConcurrentHashMap.compute]. */
     private val inFlightPins = ConcurrentHashMap<String, Int>()
@@ -187,7 +203,8 @@ class ContentAddressedAssetVault(
                 val crc32 = crc32Value(pngBytes)
                 val state = if (stageOnly) AssetOwnerState.STAGED else AssetOwnerState.COMMITTED
 
-                digestLock(digest).withLock {
+                withOpenVault {
+                    digestLock(digest).withLock {
                     coroutineContext.ensureActive()
                     val relPath = relativeBlobPath(digest)
                     val blobFile = File(blobsDir, relPath)
@@ -303,6 +320,7 @@ class ContentAddressedAssetVault(
                         stagedBlobFile?.delete()
                         stagedBlobFile = null
                     }
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -333,19 +351,21 @@ class ContentAddressedAssetVault(
     }
 
     /** Returns `true` only if both the manifest row and its backing PNG file exist. */
-    fun blobExists(digest: String): Boolean = digestLock(digest).withLock {
-        val record = manifest.getBlob(digest) ?: return@withLock false
-        File(blobsDir, record.fileName).isFile
+    fun blobExists(digest: String): Boolean = withOpenVault {
+        digestLock(digest).withLock {
+            val record = manifest.getBlob(digest) ?: return@withLock false
+            File(blobsDir, record.fileName).isFile
+        }
     }
 
     /** Commits all staged claims owned by [ownerKey] and returns the promoted claim count. */
-    fun commitOwner(ownerKey: String): Int = manifest.commitOwner(ownerKey)
+    fun commitOwner(ownerKey: String): Int = withOpenVault { manifest.commitOwner(ownerKey) }
 
     /** Rolls back all staged claims for [ownerKey] without disturbing committed claims. */
-    fun rollbackOwner(ownerKey: String): List<String> = manifest.rollbackOwner(ownerKey)
+    fun rollbackOwner(ownerKey: String): List<String> = withOpenVault { manifest.rollbackOwner(ownerKey) }
 
     /** Releases all claims owned by [ownerKey]. Call [runGarbageCollection] to reclaim unreferenced blobs. */
-    fun releaseOwner(ownerKey: String): List<String> = manifest.releaseOwner(ownerKey)
+    fun releaseOwner(ownerKey: String): List<String> = withOpenVault { manifest.releaseOwner(ownerKey) }
 
     /**
      * Rebuilds/compacts the read-only `mmap` thumbnail atlas so every live blob in the manifest
@@ -353,42 +373,45 @@ class ContentAddressedAssetVault(
      */
     suspend fun rebuildThumbnailAtlas(): PackedThumbnailAtlas = withContext(ioDispatcher) {
         coroutineContext.ensureActive()
-        val rebuilt = synchronized(atlasLock) {
-            val liveBlobs = manifest.listAllBlobs()
-            val liveDigests = liveBlobs.map { it.digest }
-            val nextGen = manifest.getAtlasGeneration() + 1L
-            val prev = currentAtlas
-            val next = PackedThumbnailAtlas.buildAtomic(
-                targetFile = atlasFile,
-                slotSizePx = atlasSlotSizePx,
-                pixelFormat = atlasPixelFormat,
-                generation = nextGen,
-                liveDigests = liveDigests,
-                existingAtlas = prev,
-                newBitmapProvider = { digest ->
-                    val record = manifest.getBlob(digest) ?: return@buildAtomic null
-                    val file = File(blobsDir, record.fileName)
-                    if (!file.isFile) return@buildAtomic null
-                    val opts = BitmapFactory.Options().apply {
-                        inSampleSize = calculateBitmapInSampleSize(
-                            record.width, record.height, atlasSlotSizePx, atlasSlotSizePx,
-                        )
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }
-                    val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@buildAtomic null
-                    bmp to (record.width to record.height)
-                },
-            )
-            currentAtlas = next
-            manifest.updateAtlasSlots(
-                assignments = next.slotAssignments(),
-                tierPx = atlasSlotSizePx,
-                generation = nextGen,
-                deadSlots = 0,
-            )
-            next
+        withOpenVault {
+            rebuildThumbnailAtlasLocked()
         }
-        rebuilt
+    }
+
+    private fun rebuildThumbnailAtlasLocked(): PackedThumbnailAtlas = synchronized(atlasLock) {
+        val liveBlobs = manifest.listAllBlobs()
+        val liveDigests = liveBlobs.map { it.digest }
+        val nextGen = manifest.getAtlasGeneration() + 1L
+        val prev = currentAtlas
+        val next = PackedThumbnailAtlas.buildAtomic(
+            targetFile = atlasFile,
+            slotSizePx = atlasSlotSizePx,
+            pixelFormat = atlasPixelFormat,
+            generation = nextGen,
+            liveDigests = liveDigests,
+            existingAtlas = prev,
+            newBitmapProvider = { digest ->
+                val record = manifest.getBlob(digest) ?: return@buildAtomic null
+                val file = File(blobsDir, record.fileName)
+                if (!file.isFile) return@buildAtomic null
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateBitmapInSampleSize(
+                        record.width, record.height, atlasSlotSizePx, atlasSlotSizePx,
+                    )
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@buildAtomic null
+                bmp to (record.width to record.height)
+            },
+        )
+        currentAtlas = next
+        manifest.updateAtlasSlots(
+            assignments = next.slotAssignments(),
+            tierPx = atlasSlotSizePx,
+            generation = nextGen,
+            deadSlots = 0,
+        )
+        next
     }
 
     /**
@@ -403,18 +426,20 @@ class ContentAddressedAssetVault(
     ): Bitmap? = withPin(digest) {
         withContext(ioDispatcher) {
             coroutineContext.ensureActive()
-            val atlas = currentAtlas
-            if (requestedMaxPx in 1..atlasSlotSizePx && atlas != null) {
-                val fromAtlas = atlas.readThumbnail(digest, rotationDegrees)
-                if (fromAtlas != null) {
-                    atlasHits.incrementAndGet()
-                    trackTransientAllocation(fromAtlas.byteCount.toLong()) {
-                        return@withContext fromAtlas
+            withOpenVault {
+                val atlas = currentAtlas
+                if (requestedMaxPx in 1..atlasSlotSizePx && atlas != null) {
+                    val fromAtlas = atlas.readThumbnail(digest, rotationDegrees)
+                    if (fromAtlas != null) {
+                        atlasHits.incrementAndGet()
+                        trackTransientAllocation(fromAtlas.byteCount.toLong()) {
+                            return@withOpenVault fromAtlas
+                        }
                     }
                 }
+                atlasMisses.incrementAndGet()
+                decodeOriginalInternal(digest, requestedMaxPx, requestedMaxPx, rotationDegrees)
             }
-            atlasMisses.incrementAndGet()
-            decodeOriginalInternal(digest, requestedMaxPx, requestedMaxPx, rotationDegrees)
         }
     }
 
@@ -431,7 +456,9 @@ class ContentAddressedAssetVault(
     ): Bitmap? = withPin(digest) {
         withContext(ioDispatcher) {
             coroutineContext.ensureActive()
-            decodeOriginalInternal(digest, targetWidth, targetHeight, rotationDegrees)
+            withOpenVault {
+                decodeOriginalInternal(digest, targetWidth, targetHeight, rotationDegrees)
+            }
         }
     }
 
@@ -442,16 +469,18 @@ class ContentAddressedAssetVault(
     suspend fun exportOriginalBytes(digest: String): ByteArray? = withPin(digest) {
         withContext(ioDispatcher) {
             coroutineContext.ensureActive()
-            val record = manifest.getBlob(digest) ?: return@withContext null
-            val file = File(blobsDir, record.fileName)
-            if (!file.isFile) return@withContext null
-            val bytes = file.readBytes()
-            val actualCrc = crc32Value(bytes)
-            if (actualCrc != record.crc32 || sha256Hex(bytes) != digest) {
-                throw IOException("Corrupt original blob detected for $digest")
+            withOpenVault {
+                val record = manifest.getBlob(digest) ?: return@withOpenVault null
+                val file = File(blobsDir, record.fileName)
+                if (!file.isFile) return@withOpenVault null
+                val bytes = file.readBytes()
+                val actualCrc = crc32Value(bytes)
+                if (actualCrc != record.crc32 || sha256Hex(bytes) != digest) {
+                    throw IOException("Corrupt original blob detected for $digest")
+                }
+                exportRoundTrips.incrementAndGet()
+                bytes
             }
-            exportRoundTrips.incrementAndGet()
-            bytes
         }
     }
 
@@ -465,64 +494,64 @@ class ContentAddressedAssetVault(
     suspend fun runGarbageCollection(
         compactAtlasIfNeeded: Boolean = true,
         sweepOrphans: Boolean = true,
-    ): AssetGcReport {
-        val candidates = manifest.findGarbageCandidates()
-        var deletedBlobCount = 0
-        var skippedPinned = 0
-        var reclaimedBytes = 0L
+    ): AssetGcReport = withContext(ioDispatcher) {
+        withOpenVault {
+            val candidates = manifest.findGarbageCandidates()
+            var deleted = 0
+            var skipped = 0
+            var reclaimed = 0L
 
-        withContext(ioDispatcher) {
             for (candidate in candidates) {
                 val digest = candidate.digest
                 digestLock(digest).withLock {
                     if (isPinned(digest)) {
-                        skippedPinned++
+                        skipped++
                         return@withLock
                     }
                     faultInjector?.invoke("gc_before_manifest_delete", digest)
-                    val deleted = manifest.deleteBlobIfUnreferenced(digest) ?: return@withLock
+                    val deletedRecord = manifest.deleteBlobIfUnreferenced(digest) ?: return@withLock
                     faultInjector?.invoke("gc_after_manifest_delete", digest)
-                    val file = File(blobsDir, deleted.fileName)
+                    val file = File(blobsDir, deletedRecord.fileName)
                     if (file.isFile) {
-                        reclaimedBytes += file.length()
+                        reclaimed += file.length()
                         file.delete()
                     }
-                    deletedBlobCount++
+                    deleted++
                 }
             }
-        }
-        gcCollectedBlobs.addAndGet(deletedBlobCount.toLong())
+            gcCollectedBlobs.addAndGet(deleted.toLong())
 
-        val orphansRemoved = if (sweepOrphans) {
-            // Only sweep unreferenced <sha256>.png blobs during live GC; temp staging files
-            // belong to exclusive startup recovery so concurrent writers are never disrupted.
-            withContext(ioDispatcher) { recoverOrphanedFilesSync(includeTempFiles = false) }
-        } else {
-            0
-        }
+            val orphans = if (sweepOrphans) {
+                // Only sweep unreferenced <sha256>.png blobs during live GC; temp staging files
+                // belong exclusively to private startup recovery.
+                recoverOrphanedFilesSync(includeTempFiles = false)
+            } else {
+                0
+            }
 
-        var compacted = false
-        var newGen = manifest.getAtlasGeneration()
-        if (compactAtlasIfNeeded && deletedBlobCount > 0) {
-            val rebuilt = rebuildThumbnailAtlas()
-            compacted = true
-            newGen = rebuilt.generation
-        }
+            var compacted = false
+            var newGen = manifest.getAtlasGeneration()
+            if (compactAtlasIfNeeded && deleted > 0) {
+                val rebuilt = rebuildThumbnailAtlasLocked()
+                compacted = true
+                newGen = rebuilt.generation
+            }
 
-        return AssetGcReport(
-            candidateCount = candidates.size,
-            deletedBlobCount = deletedBlobCount,
-            skippedPinnedCount = skippedPinned,
-            orphanFilesRemoved = orphansRemoved,
-            reclaimedBytes = reclaimedBytes,
-            atlasCompacted = compacted,
-            newAtlasGeneration = newGen,
-        )
+            AssetGcReport(
+                candidateCount = candidates.size,
+                deletedBlobCount = deleted,
+                skippedPinnedCount = skipped,
+                orphanFilesRemoved = orphans,
+                reclaimedBytes = reclaimed,
+                atlasCompacted = compacted,
+                newAtlasGeneration = newGen,
+            )
+        }
     }
 
-    /** Removes unreferenced orphan blob files not tracked by the manifest. */
-    suspend fun recoverOrphanedFiles(includeTempFiles: Boolean = false): Int = withContext(ioDispatcher) {
-        recoverOrphanedFilesSync(includeTempFiles = includeTempFiles)
+    /** Removes unreferenced orphan `<sha256>.png` blob files not tracked by the manifest. */
+    suspend fun recoverOrphanedFiles(): Int = withContext(ioDispatcher) {
+        withOpenVault { recoverOrphanedFilesSync(includeTempFiles = false) }
     }
 
     private fun recoverOrphanedFilesSync(includeTempFiles: Boolean): Int {
@@ -648,7 +677,7 @@ class ContentAddressedAssetVault(
         }
     }
 
-    internal fun acquirePin(digest: String) {
+    internal fun acquirePin(digest: String) = withOpenVault {
         // Hold the digest stripe lock so pin acquisition cannot race GC's isPinned()+delete+unlink.
         digestLock(digest).withLock {
             inFlightPins.compute(digest) { _, current -> (current ?: 0) + 1 }
@@ -675,14 +704,18 @@ class ContentAddressedAssetVault(
     }
 
     override fun close() {
-        try {
-            synchronized(atlasLock) {
-                currentAtlas?.close()
-                currentAtlas = null
+        lifecycleLock.write {
+            if (isClosed) return
+            isClosed = true
+            try {
+                synchronized(atlasLock) {
+                    currentAtlas?.close()
+                    currentAtlas = null
+                }
+                manifest.close()
+            } finally {
+                releaseExclusiveRootLock()
             }
-            manifest.close()
-        } finally {
-            releaseExclusiveRootLock()
         }
     }
 

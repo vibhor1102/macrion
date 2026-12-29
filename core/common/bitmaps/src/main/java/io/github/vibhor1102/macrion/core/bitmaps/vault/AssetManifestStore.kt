@@ -446,24 +446,26 @@ class AssetManifestStore(
      * (e.g. `"import:"`) during exclusive startup recovery. Committed claims are never touched.
      */
     fun rollbackStagedByPrefix(ownerPrefix: String): List<String> = synchronized(lock) {
+        if (ownerPrefix.isEmpty()) return emptyList()
         db.beginTransactionNonExclusive()
         try {
-            val pattern = "$ownerPrefix%"
+            val prefixLen = ownerPrefix.length
             val stagedDigests = ArrayList<String>()
+            // Use substr() for exact, case-sensitive, literal prefix matching (LIKE ignores ASCII case and wildcards).
             db.rawQuery(
-                "SELECT DISTINCT digest FROM asset_owner WHERE owner_key LIKE ? AND staged_count > 0",
-                arrayOf(pattern),
+                "SELECT DISTINCT digest FROM asset_owner WHERE substr(owner_key, 1, ?) = ? AND staged_count > 0",
+                arrayOf(prefixLen.toString(), ownerPrefix),
             ).use { cursor ->
                 while (cursor.moveToNext()) stagedDigests.add(cursor.getString(0))
             }
             if (stagedDigests.isNotEmpty()) {
                 db.execSQL(
-                    "UPDATE asset_owner SET staged_count = 0 WHERE owner_key LIKE ? AND staged_count > 0",
-                    arrayOf(pattern),
+                    "UPDATE asset_owner SET staged_count = 0 WHERE substr(owner_key, 1, ?) = ? AND staged_count > 0",
+                    arrayOf<Any>(prefixLen, ownerPrefix),
                 )
                 db.execSQL(
-                    "DELETE FROM asset_owner WHERE owner_key LIKE ? AND committed_count = 0 AND staged_count = 0",
-                    arrayOf(pattern),
+                    "DELETE FROM asset_owner WHERE substr(owner_key, 1, ?) = ? AND committed_count = 0 AND staged_count = 0",
+                    arrayOf<Any>(prefixLen, ownerPrefix),
                 )
             }
             db.setTransactionSuccessful()
