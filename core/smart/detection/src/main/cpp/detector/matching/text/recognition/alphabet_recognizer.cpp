@@ -73,32 +73,28 @@ bool AlphabetRecognizer::ensureDynamicWidthBucketsLoaded() {
         return false;
     }
 
+    // Load ONE single fully-dynamic ncnn::Net (0=-1 / 1=-1 / 7=-1) using the exact same
+    // untouched rec.ncnn.bin weights — zero multi-bucket RAM duplication!
     const std::string binPath = modelDirectory + "/rec.ncnn.bin";
-    for (int bucketW : kSvtrWidthBuckets) {
-        if (bucketW >= 320) continue; // 320 uses the baseline net directly.
-        const auto patched = ocrPatchSvtrParamForWidth(baseParamContent, bucketW);
-        if (!patched.ok) {
-            LOGW("AlphabetRecognizer", "Dynamic SVTR patch refused for W=%d: %s",
-                 bucketW, patched.error.c_str());
-            dynamicBucketNets.clear();
-            return false;
-        }
-        auto net = std::make_unique<ncnn::Net>();
-        net->opt.num_threads = 1;
-        net->opt.use_packing_layout = true;
-        net->opt.lightmode = true;
-        if (net->load_param_mem(patched.paramText.c_str()) != 0 ||
-            net->load_model(binPath.c_str()) != 0) {
-            LOGW("AlphabetRecognizer", "Dynamic SVTR load failed for W=%d; falling back to 320px",
-                 bucketW);
-            continue;
-        }
-        dynamicBucketNets.emplace(bucketW, std::move(net));
+    const auto patched = ocrPatchSvtrParamForWidth(baseParamContent, /*targetWidth=*/-1);
+    if (!patched.ok) {
+        LOGW("AlphabetRecognizer", "Dynamic SVTR patch refused: %s", patched.error.c_str());
+        return false;
     }
-
-    LOGI("AlphabetRecognizer", "Loaded %zu dynamic-width SVTR buckets for %s",
-         dynamicBucketNets.size(), modelIdentifier.c_str());
-    return !dynamicBucketNets.empty();
+    auto net = std::make_unique<ncnn::Net>();
+    net->opt.num_threads = 2;
+    net->opt.use_packing_layout = true;
+    net->opt.lightmode = true;
+    if (net->load_param_mem(patched.paramText.c_str()) != 0 ||
+        net->load_model(binPath.c_str()) != 0) {
+        LOGW("AlphabetRecognizer", "Single dynamic SVTR net failed to load; staying on 320px");
+        return false;
+    }
+    // Store under sentinel key -1 to reuse the existing map slot with zero header churn.
+    dynamicBucketNets.emplace(-1, std::move(net));
+    LOGI("AlphabetRecognizer", "Loaded SINGLE dynamic-width SVTR net (W=48..320 stride 8) for %s",
+         modelIdentifier.c_str());
+    return true;
 }
 
 bool AlphabetRecognizer::loadDictionary(const std::string& dictionaryPath) {
@@ -118,13 +114,10 @@ ncnn::Extractor AlphabetRecognizer::create_extractor() const {
 }
 
 ncnn::Extractor AlphabetRecognizer::create_extractor_for_width(int width, int& outBucketWidth) const {
-    if (!dynamicBucketNets.empty() && width < 320) {
-        const int target = ocrSelectSvtrWidthBucket(width, /*contextMarginPx=*/8);
-        auto it = dynamicBucketNets.lower_bound(target);
-        if (it != dynamicBucketNets.end()) {
-            outBucketWidth = it->first;
-            return it->second->create_extractor();
-        }
+    auto dynIt = dynamicBucketNets.find(-1);
+    if (dynIt != dynamicBucketNets.end() && width < 320) {
+        outBucketWidth = ocrSelectSvtrDynamicWidth(width, /*contextMarginPx=*/16);
+        return dynIt->second->create_extractor();
     }
     outBucketWidth = 320;
     return ncnnRecognizer->create_extractor();

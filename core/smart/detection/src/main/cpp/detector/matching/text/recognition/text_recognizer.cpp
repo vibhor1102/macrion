@@ -255,10 +255,43 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
                 throw std::runtime_error("OCR recognition returned an invalid probability tensor");
             }
 
+            auto tokens = decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output, effectiveWidth);
+
+            // Conservative confidence-gated fallback: if a dynamic-width (<320px) read is
+            // ambiguous (avg token confidence < 0.85f), re-run isolated at full baseline W=320.
+            // Eliminates rare short-context diffs (e.g. f02_score_lbl conf=0.681) with ~0 cost on clean reads.
+            if (effectiveWidth < PADDLE_CTC_INPUT_WIDTH && !tokens.empty()) {
+                float cSum = 0.f;
+                for (const auto& t : tokens) cSum += t.confidence;
+                const float avgConf = cSum / static_cast<float>(tokens.size());
+                if (avgConf < 0.85f) {
+                    if (runtimeConfig.directPlanePreprocess) {
+                        chwBuffer.ensureSize(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT);
+                        ocrFillChwRect(chwBuffer, window.width, 0, PADDLE_CTC_INPUT_WIDTH - window.width,
+                                       PADDLE_CTC_INPUT_HEIGHT, 0.f, 0.f, 0.f);
+                        ocrFusedResizeNormalizeChw(
+                                crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                                chwBuffer, 0, 0, window.width, PADDLE_CTC_INPUT_HEIGHT);
+                        input = ncnn::Mat(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT, 3, chwBuffer.data.data());
+                    } else {
+                        cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
+                        input = preprocessSlice(slice, isRtl);
+                    }
+                    ncnn::Extractor fbEx = recognizer.create_extractor();
+                    fbEx.set_light_mode(true);
+                    ncnn::Mat fbOut;
+                    if (outStats) ++outStats->svtrCalls;
+                    if (fbEx.input("in0", input) == 0 && fbEx.extract("out0", fbOut) == 0 && !fbOut.empty()) {
+                        tokens = decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, fbOut,
+                                              PADDLE_CTC_INPUT_WIDTH);
+                    }
+                }
+            }
+
             windowResults.push_back(PaddleCtcWindowTokens{
                     window.startX,
                     window.width,
-                    decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output, effectiveWidth),
+                    std::move(tokens),
             });
         }
 
