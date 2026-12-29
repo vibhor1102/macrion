@@ -114,7 +114,7 @@ class EditionRepository @Inject constructor(
         if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock true
         val retained = try {
             conditionImageWrites.retainForRead(
-                paths = { content -> content?.screenEvents.orEmpty().flatMap { it.conditions }.imagePaths() },
+                paths = { content -> content?.let { collectImagePaths(it.screenEvents) }.orEmpty() },
                 read = { repository.getScenarioContent(scenarioId) },
             )
         } catch (cancelled: CancellationException) {
@@ -144,7 +144,7 @@ class EditionRepository @Inject constructor(
                 graphRevision = content.graphRevision,
             )
             retainedImages.add(retained)
-            retainedPaths.addAll(content.screenEvents.flatMap { it.conditions }.imagePaths())
+            retainedPaths.addAll(collectImagePaths(content.screenEvents))
             opened = true
             true
         } finally {
@@ -239,6 +239,14 @@ class EditionRepository @Inject constructor(
 
     private fun List<Condition>.imagePaths(): Set<String> =
         filterIsInstance<ScreenCondition.Image>().mapTo(mutableSetOf()) { it.path }
+
+    private fun collectImagePaths(screenEvents: List<ScreenEvent>): Set<String> = buildSet {
+        for (event in screenEvents) {
+            for (condition in event.conditions) {
+                if (condition is ScreenCondition.Image) add(condition.path)
+            }
+        }
+    }
 
     /** Update the currently edited scenario. */
     fun updateEditedScenario(scenario: Scenario): Unit = scenarioEditor.updateEditedScenario(scenario)

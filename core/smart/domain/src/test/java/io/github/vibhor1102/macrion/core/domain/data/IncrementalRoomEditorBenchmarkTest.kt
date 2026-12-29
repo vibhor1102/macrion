@@ -1,6 +1,7 @@
 package io.github.vibhor1102.macrion.core.domain.data
 
 import android.content.Context
+import android.graphics.Point
 import android.graphics.Rect
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -365,6 +366,260 @@ class IncrementalRoomEditorBenchmarkTest {
             )
         } finally {
             db.close()
+        }
+    }
+
+    private suspend fun seedLarge(ds: ScenarioDataSource, eventCount: Int = 250): Long {
+        val scenario = Scenario(Identifier(tempId = 0L), "Large $eventCount", 1200)
+        var nextTemp = 1L
+        val eventTempIds = List(eventCount) { Identifier(tempId = nextTemp++) }
+        val events = eventTempIds.mapIndexed { idx, eventId ->
+            val conditions = List(5) { cIdx ->
+                ScreenCondition.Image(
+                    id = Identifier(tempId = nextTemp++),
+                    eventId = eventId,
+                    name = "Cond $idx-$cIdx",
+                    area = Rect(idx, cIdx, idx + 40, cIdx + 40),
+                    path = "Condition_${idx}_$cIdx.png",
+                    threshold = 5,
+                    detectionType = 1,
+                    shouldBeDetected = true,
+                    priority = cIdx,
+                )
+            }
+            val firstCondId = conditions.first().id
+            val toggleId = Identifier(tempId = nextTemp++)
+            val targetEventId = eventTempIds[(idx + 1) % eventTempIds.size]
+            val actions = listOf(
+                Click(
+                    id = Identifier(tempId = nextTemp++),
+                    eventId = eventId,
+                    name = "Tap $idx-0",
+                    priority = 0,
+                    positionType = Click.PositionType.ON_DETECTED_CONDITION,
+                    clickOnConditionId = firstCondId,
+                    pressDuration = 50L,
+                ),
+                Click(
+                    id = Identifier(tempId = nextTemp++),
+                    eventId = eventId,
+                    name = "Tap $idx-1",
+                    priority = 1,
+                    positionType = Click.PositionType.USER_SELECTED,
+                    position = Point(idx, idx + 10),
+                    pressDuration = 40L,
+                ),
+                Click(
+                    id = Identifier(tempId = nextTemp++),
+                    eventId = eventId,
+                    name = "Tap $idx-2",
+                    priority = 2,
+                    positionType = Click.PositionType.ON_DETECTED_CONDITION,
+                    clickOnConditionId = firstCondId,
+                    pressDuration = 30L,
+                ),
+                Click(
+                    id = Identifier(tempId = nextTemp++),
+                    eventId = eventId,
+                    name = "Tap $idx-3",
+                    priority = 3,
+                    positionType = Click.PositionType.USER_SELECTED,
+                    position = Point(idx + 5, idx + 15),
+                    pressDuration = 20L,
+                ),
+                ToggleEvent(
+                    id = toggleId,
+                    eventId = eventId,
+                    name = "Toggle $idx",
+                    priority = 4,
+                    toggleAll = false,
+                    eventToggles = listOf(
+                        EventToggle(
+                            Identifier(tempId = nextTemp++),
+                            toggleId,
+                            targetEventId,
+                            ToggleEvent.ToggleType.ENABLE,
+                        ),
+                    ),
+                ),
+            )
+            ScreenEvent(
+                id = eventId,
+                scenarioId = Identifier(tempId = 0L),
+                name = "Event $idx",
+                conditionOperator = AND,
+                priority = idx,
+                keepDetecting = false,
+                cooldownMs = 0,
+                conditions = conditions,
+                actions = actions,
+            )
+        }
+        val counters = List(16) { i ->
+            Counter("counter_$i", i.toDouble(), Identifier(tempId = 0L))
+        }
+        return checkNotNull(ds.addCompleteScenario(scenario, events, counters))
+    }
+
+    private fun usedHeapBytes(): Long {
+        val rt = Runtime.getRuntime()
+        return rt.totalMemory() - rt.freeMemory()
+    }
+
+    @Test
+    fun largeScenarioEndToEnd250Events() = runTest {
+        val dbFile = tempFolder.newFile("large250.db")
+        val seedId = openRoom(dbFile).let { db ->
+            try {
+                configureFullSync(db)
+                seedLarge(ScenarioDataSource(db), eventCount = 250)
+            } finally {
+                db.close()
+            }
+        }
+
+        val prevFlat = useFlatScenarioLoader
+        val prevBulk = useBulkEntityCopy
+        try {
+            // 1. Cold Load: @Relation vs Flat SQL
+            useFlatScenarioLoader = false
+            val coldRelMs = openRoom(dbFile).let { db ->
+                try {
+                    configureFullSync(db)
+                    measureNanoTime { checkNotNull(ScenarioDataSource(db).getScenarioContent(seedId)) } / 1e6
+                } finally {
+                    db.close()
+                }
+            }
+            useFlatScenarioLoader = true
+            val coldFlatMs = openRoom(dbFile).let { db ->
+                try {
+                    configureFullSync(db)
+                    measureNanoTime { checkNotNull(ScenarioDataSource(db).getScenarioContent(seedId)) } / 1e6
+                } finally {
+                    db.close()
+                }
+            }
+
+            val db = openRoom(dbFile)
+            try {
+                configureFullSync(db)
+                val ds = ScenarioDataSource(db)
+
+                // Warm Load + parity
+                useFlatScenarioLoader = false
+                val relContent = checkNotNull(ds.getScenarioContent(seedId))
+                useFlatScenarioLoader = true
+                val flatContent = checkNotNull(ds.getScenarioContent(seedId))
+                assertEquals(relContent, flatContent)
+
+                val warmIters = 10
+                useFlatScenarioLoader = false
+                val relHeapBefore = usedHeapBytes()
+                val warmRelMs = measureNanoTime { repeat(warmIters) { checkNotNull(ds.getScenarioContent(seedId)) } } / 1e6 / warmIters
+                val relHeapDeltaKb = (usedHeapBytes() - relHeapBefore) / 1024L
+
+                useFlatScenarioLoader = true
+                val flatHeapBefore = usedHeapBytes()
+                val warmFlatMs = measureNanoTime { repeat(warmIters) { checkNotNull(ds.getScenarioContent(seedId)) } } / 1e6 / warmIters
+                val flatHeapDeltaKb = (usedHeapBytes() - flatHeapBefore) / 1024L
+
+                // 2. Copy: legacy (@Relation -> toDomain -> ScenarioContentWriter) vs bulk entity copy + parity
+                useBulkEntityCopy = false
+                val legacyCopyId: Long
+                val legacyCopyMs = measureNanoTime {
+                    legacyCopyId = checkNotNull(ds.copyScenario(seedId, "Legacy Copy"))
+                } / 1e6
+                useBulkEntityCopy = true
+                val bulkCopyId: Long
+                val bulkCopyMs = measureNanoTime {
+                    bulkCopyId = checkNotNull(ds.copyScenario(seedId, "Bulk Copy"))
+                } / 1e6
+
+                val legacyCopyFp = checkNotNull(ds.getCompleteScenario(legacyCopyId))
+                    .let { it.copy(scenario = it.scenario.copy(id = 0L, name = "COPY")) }
+                    .fingerprint()
+                val bulkCopyFp = checkNotNull(ds.getCompleteScenario(bulkCopyId))
+                    .let { it.copy(scenario = it.scenario.copy(id = 0L, name = "COPY")) }
+                    .fingerprint()
+                // IDs differ between copies, so compare structure via counts + ordered event/condition/action shapes.
+                val lc = checkNotNull(ds.getCompleteScenario(legacyCopyId))
+                val bc = checkNotNull(ds.getCompleteScenario(bulkCopyId))
+                assertEquals(lc.events.size, bc.events.size)
+                assertEquals(lc.counters.size, bc.counters.size)
+                assertEquals(
+                    lc.events.sortedBy { it.event.priority }.map { it.event.name to (it.conditions.size to it.actions.size) },
+                    bc.events.sortedBy { it.event.priority }.map { it.event.name to (it.conditions.size to it.actions.size) },
+                )
+                assertEquals(
+                    lc.events.sortedBy { it.event.priority }.flatMap { ev -> ev.actions.sortedBy { it.action.priority }.map { it.action.name to (it.action.clickOnConditionId != null) } },
+                    bc.events.sortedBy { it.event.priority }.flatMap { ev -> ev.actions.sortedBy { it.action.priority }.map { it.action.name to (it.action.clickOnConditionId != null) } },
+                )
+                assertTrue(legacyCopyFp.isNotEmpty() && bulkCopyFp.isNotEmpty())
+
+                // 3. Measure bulk copy WITH triggers vs WITHOUT triggers (diagnostic only)
+                val noTriggerFile = tempFolder.newFile("large250_notrig.db")
+                dbFile.copyTo(noTriggerFile, overwrite = true)
+                val noTrigCopyMs = openRoom(noTriggerFile).let { ntDb ->
+                    try {
+                        configureFullSync(ntDb)
+                        val wdb = ntDb.openHelper.writableDatabase
+                        wdb.query("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'").use { c ->
+                            while (c.moveToNext()) wdb.execSQL("DROP TRIGGER IF EXISTS ${c.getString(0)}")
+                        }
+                        measureNanoTime {
+                            checkNotNull(ScenarioDataSource(ntDb).copyScenario(seedId, "NoTrig Copy"))
+                        } / 1e6
+                    } finally {
+                        ntDb.close()
+                    }
+                }
+
+                // 4. End-to-end Editor Load -> Edit -> Save (single action rename)
+                useFlatScenarioLoader = false
+                val e2eLegacyMs = measureNanoTime {
+                    val loaded = checkNotNull(ds.getScenarioContent(seedId))
+                    val editedEvents = loaded.screenEvents.mapIndexed { idx, ev ->
+                        if (idx != 0) ev else ev.copy(
+                            actions = listOf((ev.actions.first() as Click).copy(name = "E2E Legacy")) + ev.actions.drop(1),
+                        )
+                    }
+                    assertTrue(ds.updateScenario(loaded.scenario, editedEvents, loaded.counters) {})
+                } / 1e6
+
+                useFlatScenarioLoader = true
+                val e2eNextGenMs = measureNanoTime {
+                    val loaded = checkNotNull(ds.getScenarioContent(seedId))
+                    val editedEvents = loaded.screenEvents.mapIndexed { idx, ev ->
+                        if (idx != 0) ev else ev.copy(
+                            actions = listOf((ev.actions.first() as Click).copy(name = "E2E NextGen")) + ev.actions.drop(1),
+                        )
+                    }
+                    val delta = ScenarioDeltaBuilder.build(loaded, loaded.scenario, editedEvents, loaded.counters)
+                    assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
+                } / 1e6
+
+                println(
+                    String.format(
+                        Locale.ROOT,
+                        "LARGE 250-EVENT (1250 conds, 1250 actions, 250 toggles, WAL/FULL, host Robolectric):\n" +
+                            "  Load cold: @Relation=%.2f ms, Flat=%.2f ms (%.2fx)\n" +
+                            "  Load warm (avg/%d): @Relation=%.2f ms (heapDelta=%d KB), Flat=%.2f ms (heapDelta=%d KB) (%.2fx)\n" +
+                            "  Copy: legacy=%.2f ms, bulkEntity=%.2f ms (%.2fx), bulkEntity-noTriggers=%.2f ms (trigger share=%.1f%%)\n" +
+                            "  E2E load->edit->save: legacy=%.2f ms, nextGen=%.2f ms (%.2fx)",
+                        coldRelMs, coldFlatMs, coldRelMs / coldFlatMs,
+                        warmIters, warmRelMs, relHeapDeltaKb, warmFlatMs, flatHeapDeltaKb, warmRelMs / warmFlatMs,
+                        legacyCopyMs, bulkCopyMs, legacyCopyMs / bulkCopyMs,
+                        noTrigCopyMs, ((bulkCopyMs - noTrigCopyMs) / bulkCopyMs) * 100.0,
+                        e2eLegacyMs, e2eNextGenMs, e2eLegacyMs / e2eNextGenMs,
+                    ),
+                )
+            } finally {
+                db.close()
+            }
+        } finally {
+            useFlatScenarioLoader = prevFlat
+            useBulkEntityCopy = prevBulk
         }
     }
 }

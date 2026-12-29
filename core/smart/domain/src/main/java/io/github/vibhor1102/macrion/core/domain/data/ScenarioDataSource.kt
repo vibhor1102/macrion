@@ -168,17 +168,18 @@ internal class ScenarioDataSource @Inject constructor(
             actionsByEventId.getOrPut(action.eventId) { mutableListOf() }.add(domainAction)
         }
 
-        val screenEvents = mutableListOf<ScreenEvent>()
-        val triggerEvents = mutableListOf<TriggerEvent>()
+        val screenEvents = ArrayList<ScreenEvent>(events.size)
+        val triggerEvents = ArrayList<TriggerEvent>()
         for (event in events) {
             val rawConditions = conditionsByEventId[event.id].orEmpty()
-            val eventActions = actionsByEventId[event.id]?.toMutableList() ?: mutableListOf()
+            val eventActions = actionsByEventId[event.id] ?: mutableListOf()
             when (event.type) {
                 EventType.IMAGE_EVENT -> {
-                    val screenConditions = rawConditions
-                        .mapNotNull { it.toDomain(cleanIds = false) as? ScreenCondition }
-                        .sortedBy { it.priority }
-                        .toMutableList()
+                    val screenConditions = ArrayList<ScreenCondition>(rawConditions.size)
+                    for (rawCondition in rawConditions) {
+                        val domain = rawCondition.toDomain(cleanIds = false)
+                        if (domain is ScreenCondition) screenConditions.add(domain)
+                    }
                     screenEvents.add(
                         ScreenEvent(
                             id = Identifier(id = event.id, asTemporary = false),
@@ -196,9 +197,11 @@ internal class ScenarioDataSource @Inject constructor(
                     )
                 }
                 EventType.TRIGGER_EVENT -> {
-                    val triggerConditions = rawConditions
-                        .mapNotNull { it.toDomain(cleanIds = false) as? TriggerCondition }
-                        .toMutableList()
+                    val triggerConditions = ArrayList<TriggerCondition>(rawConditions.size)
+                    for (rawCondition in rawConditions) {
+                        val domain = rawCondition.toDomain(cleanIds = false)
+                        if (domain is TriggerCondition) triggerConditions.add(domain)
+                    }
                     triggerEvents.add(
                         TriggerEvent(
                             id = Identifier(id = event.id, asTemporary = false),
@@ -315,11 +318,203 @@ internal class ScenarioDataSource @Inject constructor(
     }
 
     suspend fun copyScenario(scenarioId: Long, copyName: String): Long? = writeScenarioCopy {
-        // Keep the original's image references present until the copy has acquired its own references.
-        val original = getCompleteScenario(scenarioId) ?: return@writeScenarioCopy null
-        val (scenario, events, counters) = original.toDomain(cleanIds = true)
-        require(events.areComplete()) { "Can't copy scenario content with an incomplete event" }
-        insertScenarioContent(scenario.copy(name = copyName), events, counters)
+        if (!useBulkEntityCopy) {
+            // Keep the original's image references present until the copy has acquired its own references.
+            val original = getCompleteScenario(scenarioId) ?: return@writeScenarioCopy null
+            val (scenario, events, counters) = original.toDomain(cleanIds = true)
+            require(events.areComplete()) { "Can't copy scenario content with an incomplete event" }
+            return@writeScenarioCopy insertScenarioContent(scenario.copy(name = copyName), events, counters)
+        }
+        copyScenarioBulk(scenarioId, copyName)
+    }
+
+    /**
+     * Direct entity-to-entity bulk copy inside the caller's Room transaction.
+     * Avoids Room `@Relation` 999 `IN`-clause chunking, full domain-graph allocation, and
+     * `ScenarioContentWriter`'s empty-destination diffing.
+     */
+    private suspend fun copyScenarioBulk(scenarioId: Long, copyName: String): Long? {
+        val scenarioDao = database.scenarioDao()
+        val sourceScenario = scenarioDao.getScenario(scenarioId)?.scenario ?: return null
+        val eventDao = database.eventDao()
+        val conditionDao = database.conditionDao()
+        val actionDao = database.actionDao()
+        val countersDao = database.countersDao()
+
+        val sourceEvents = eventDao.getScenarioEvents(scenarioId)
+        val sourceCounters = countersDao.getScenarioCounters(scenarioId)
+
+        val newScenarioId = scenarioDao.add(
+            sourceScenario.copy(
+                id = DATABASE_ID_INSERTION,
+                name = copyName.trim(),
+                graphRevision = 0L,
+            ),
+        )
+        check(newScenarioId > 0) { "Smart scenario copy was not inserted" }
+
+        if (sourceEvents.isNotEmpty()) {
+            val sourceConditions = conditionDao.getScenarioConditions(scenarioId)
+            val sourceActions = actionDao.getScenarioActions(scenarioId)
+
+            val eventIdMap = HashMap<Long, Long>(sourceEvents.size * 2)
+            val newEventEntities = ArrayList<io.github.vibhor1102.macrion.core.database.entity.EventEntity>(sourceEvents.size)
+            for (event in sourceEvents) {
+                require(event.name.isNotBlank()) { "Can't copy scenario content with an incomplete event" }
+                newEventEntities.add(event.copy(id = DATABASE_ID_INSERTION, scenarioId = newScenarioId))
+            }
+            val newEventIds = eventDao.addEvents(newEventEntities)
+            check(newEventIds.size == newEventEntities.size && newEventIds.all { it > 0 }) {
+                "Room did not insert every copied event"
+            }
+            for (i in sourceEvents.indices) {
+                eventIdMap[sourceEvents[i].id] = newEventIds[i]
+            }
+
+            // Insert conditions before actions so clickOnConditionId & counterOperationConditionId remap cleanly.
+            val conditionIdMap = HashMap<Long, Long>(sourceConditions.size * 2)
+            if (sourceConditions.isNotEmpty()) {
+                val eventsWithConditions = HashSet<Long>(sourceEvents.size * 2)
+                val newConditionEntities = ArrayList<ConditionEntity>(sourceConditions.size)
+                for (condition in sourceConditions) {
+                    val mappedEventId = eventIdMap[condition.eventId]
+                        ?: error("Condition ${condition.id} references missing event ${condition.eventId}")
+                    eventsWithConditions.add(condition.eventId)
+                    newConditionEntities.add(
+                        condition.copy(
+                            id = DATABASE_ID_INSERTION,
+                            eventId = mappedEventId,
+                        ),
+                    )
+                }
+                require(eventsWithConditions.size == sourceEvents.size) {
+                    "Can't copy scenario content with an incomplete event"
+                }
+                val newConditionIds = conditionDao.addConditions(newConditionEntities)
+                check(newConditionIds.size == newConditionEntities.size && newConditionIds.all { it > 0 }) {
+                    "Room did not insert every copied condition"
+                }
+                for (i in sourceConditions.indices) {
+                    conditionIdMap[sourceConditions[i].id] = newConditionIds[i]
+                }
+            } else {
+                throw IllegalArgumentException("Can't copy scenario content with an incomplete event")
+            }
+
+            if (sourceActions.isNotEmpty()) {
+                val eventsWithActions = HashSet<Long>(sourceEvents.size * 2)
+                var hasIntent = false
+                var hasIndividualToggle = false
+                var hasSplit = false
+                val toggleAllActionIds = HashSet<Long>()
+
+                val newActionEntities = ArrayList<ActionEntity>(sourceActions.size)
+                for (action in sourceActions) {
+                    require(action.name.isNotBlank()) { "Can't copy scenario content with an incomplete event" }
+                    val mappedEventId = eventIdMap[action.eventId]
+                        ?: error("Action ${action.id} references missing event ${action.eventId}")
+                    eventsWithActions.add(action.eventId)
+                    when (action.type) {
+                        ActionType.INTENT -> hasIntent = true
+                        ActionType.TOGGLE_EVENT -> {
+                            if (action.toggleAll == true) toggleAllActionIds.add(action.id)
+                            else hasIndividualToggle = true
+                        }
+                        ActionType.SPLIT_ACTION -> hasSplit = true
+                        else -> Unit
+                    }
+                    newActionEntities.add(
+                        action.copy(
+                            id = DATABASE_ID_INSERTION,
+                            eventId = mappedEventId,
+                            clickOnConditionId = action.clickOnConditionId?.let { conditionIdMap[it] },
+                            counterOperationConditionId = action.counterOperationConditionId?.let { conditionIdMap[it] },
+                        ),
+                    )
+                }
+                require(eventsWithActions.size == sourceEvents.size) {
+                    "Can't copy scenario content with an incomplete event"
+                }
+
+                val newActionIds = actionDao.addActions(newActionEntities)
+                check(newActionIds.size == newActionEntities.size && newActionIds.all { it > 0 }) {
+                    "Room did not insert every copied action"
+                }
+                val actionIdMap = HashMap<Long, Long>(sourceActions.size * 2)
+                for (i in sourceActions.indices) {
+                    actionIdMap[sourceActions[i].id] = newActionIds[i]
+                }
+
+                if (hasIntent) {
+                    val extras = actionDao.getScenarioIntentExtras(scenarioId)
+                    if (extras.isNotEmpty()) {
+                        val newExtras = extras.map { extra ->
+                            extra.copy(
+                                id = DATABASE_ID_INSERTION,
+                                actionId = actionIdMap.getValue(extra.actionId),
+                            )
+                        }
+                        val ids = actionDao.addIntentExtras(newExtras)
+                        check(ids.size == newExtras.size && ids.all { it > 0 }) {
+                            "Room did not insert every copied intent extra"
+                        }
+                    }
+                }
+
+                if (hasIndividualToggle) {
+                    val toggles = actionDao.getScenarioEventToggles(scenarioId)
+                    if (toggles.isNotEmpty()) {
+                        val newToggles = ArrayList<EventToggleEntity>(toggles.size)
+                        for (toggle in toggles) {
+                            // Strip legacy hidden individual rows under toggleAll == true to match writer invariants.
+                            if (toggle.actionId in toggleAllActionIds) continue
+                            val mappedTargetEventId = eventIdMap[toggle.toggleEventId]
+                                ?: error("Event toggle ${toggle.id} references missing event ${toggle.toggleEventId}")
+                            newToggles.add(
+                                toggle.copy(
+                                    id = DATABASE_ID_INSERTION,
+                                    actionId = actionIdMap.getValue(toggle.actionId),
+                                    toggleEventId = mappedTargetEventId,
+                                ),
+                            )
+                        }
+                        if (newToggles.isNotEmpty()) {
+                            val ids = actionDao.addEventToggles(newToggles)
+                            check(ids.size == newToggles.size && ids.all { it > 0 }) {
+                                "Room did not insert every copied event toggle"
+                            }
+                        }
+                    }
+                }
+
+                if (hasSplit) {
+                    val splitItems = actionDao.getScenarioSplitActionItems(scenarioId)
+                    if (splitItems.isNotEmpty()) {
+                        val newSplitItems = splitItems.map { item ->
+                            item.copy(
+                                id = DATABASE_ID_INSERTION,
+                                actionId = actionIdMap.getValue(item.actionId),
+                                clickOnConditionId = item.clickOnConditionId?.let { conditionIdMap[it] },
+                            )
+                        }
+                        val ids = actionDao.addSplitActionItems(newSplitItems)
+                        check(ids.size == newSplitItems.size && ids.all { it > 0 }) {
+                            "Room did not insert every copied split item"
+                        }
+                    }
+                }
+            } else {
+                throw IllegalArgumentException("Can't copy scenario content with an incomplete event")
+            }
+        }
+
+        if (sourceCounters.isNotEmpty()) {
+            countersDao.upsertCounters(
+                sourceCounters.map { it.copy(scenarioId = newScenarioId) },
+            )
+        }
+
+        return newScenarioId
     }
 
     private suspend fun writeScenarioCopy(write: suspend () -> Long?): Long? = try {
@@ -493,5 +688,8 @@ internal class ScenarioDataSource @Inject constructor(
 /** Tag for logs. */
 private const val TAG = "ScenarioDataSource"
 
-/** Experimental opt-in switch for the flat SQL scenario loader (defaults off pending device sign-off). */
-internal var useFlatScenarioLoader: Boolean = false
+/** Flat SQL scenario loader (enabled by default; toggleable for matched A/B benchmarks). */
+internal var useFlatScenarioLoader: Boolean = true
+
+/** Direct entity-to-entity bulk scenario copy (enabled by default; toggleable for matched A/B benchmarks). */
+internal var useBulkEntityCopy: Boolean = true

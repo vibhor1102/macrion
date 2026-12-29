@@ -593,4 +593,87 @@ class IncrementalRoomEditorTest {
             db.close()
         }
     }
+
+    @Test
+    fun bulkEntityCopyRemapsTopologyStripsHiddenTogglesAndMatchesLegacy() = runTest {
+        val db = openDb()
+        val prevBulk = useBulkEntityCopy
+        try {
+            val ds = ScenarioDataSource(db)
+            val id = seedScenario(ds)
+            val orig = checkNotNull(ds.getCompleteScenario(id))
+            val e1 = orig.events.sortedBy { it.event.priority }.first()
+            val e2 = orig.events.sortedBy { it.event.priority }[1]
+
+            // Add a toggleAll=true action WITH a legacy hidden individual toggle row pointing at e2.
+            val toggleAllId = db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 99,
+                        name = "Hidden Toggle All",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.TOGGLE_EVENT,
+                        toggleAll = true,
+                        toggleAllType = io.github.vibhor1102.macrion.core.database.entity.EventToggleType.DISABLE,
+                    ),
+                ),
+            ).single()
+            db.actionDao().addEventToggles(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity(
+                        id = 0L,
+                        actionId = toggleAllId,
+                        toggleEventId = e2.event.id,
+                        type = io.github.vibhor1102.macrion.core.database.entity.EventToggleType.ENABLE,
+                    ),
+                ),
+            )
+
+            useBulkEntityCopy = false
+            val legacyCopyId = checkNotNull(ds.copyScenario(id, "Parity Copy"))
+            useBulkEntityCopy = true
+            val bulkCopyId = checkNotNull(ds.copyScenario(id, "Parity Copy"))
+
+            val legacyCopy = checkNotNull(ds.getCompleteScenario(legacyCopyId))
+            val bulkCopy = checkNotNull(ds.getCompleteScenario(bulkCopyId))
+
+            val legacyEventIds = legacyCopy.events.map { it.event.id }.toSet()
+            val bulkEventIds = bulkCopy.events.map { it.event.id }.toSet()
+            assertTrue(orig.events.map { it.event.id }.intersect(bulkEventIds).isEmpty())
+            assertTrue(legacyEventIds.intersect(bulkEventIds).isEmpty())
+
+            val bulkCondIds = bulkCopy.events.flatMap { ev -> ev.conditions.map { it.id } }.toSet()
+            val bulkSorted = bulkCopy.events.sortedBy { it.event.priority }
+            val legacySorted = legacyCopy.events.sortedBy { it.event.priority }
+
+            // All clickOnConditionId links point to conditions inside the copied scenario.
+            for (ev in bulkSorted) {
+                for (act in ev.actions) {
+                    act.action.clickOnConditionId?.let { assertTrue("clickOnConditionId must belong to copy", it in bulkCondIds) }
+                    for (t in act.eventsToggle) {
+                        assertTrue("toggleEventId must belong to copy", t.toggleEventId in bulkEventIds)
+                    }
+                    // Legacy hidden toggle row under toggleAll == true must be stripped.
+                    if (act.action.name == "Hidden Toggle All") {
+                        assertTrue(act.eventsToggle.isEmpty())
+                    }
+                }
+            }
+
+            // Structure and counters match legacy copy exactly.
+            assertEquals(legacySorted.size, bulkSorted.size)
+            assertEquals(
+                legacyCopy.counters.map { it.name to it.startingValue }.sortedBy { it.first },
+                bulkCopy.counters.map { it.name to it.startingValue }.sortedBy { it.first },
+            )
+            assertEquals(
+                legacySorted.map { ev -> ev.event.name to ev.actions.sortedBy { it.action.priority }.map { it.action.name to it.eventsToggle.size } },
+                bulkSorted.map { ev -> ev.event.name to ev.actions.sortedBy { it.action.priority }.map { it.action.name to it.eventsToggle.size } },
+            )
+        } finally {
+            useBulkEntityCopy = prevBulk
+            db.close()
+        }
+    }
 }

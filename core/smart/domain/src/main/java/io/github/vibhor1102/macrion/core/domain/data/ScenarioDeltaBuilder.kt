@@ -123,11 +123,21 @@ object ScenarioDeltaBuilder {
         if (base::class != edited::class) return true
         return when {
             base is ScreenEvent && edited is ScreenEvent ->
-                base.copy(conditions = emptyList(), actions = emptyList()) !=
-                    edited.copy(conditions = emptyList(), actions = emptyList())
+                base.id != edited.id ||
+                    base.scenarioId != edited.scenarioId ||
+                    base.name != edited.name ||
+                    base.conditionOperator != edited.conditionOperator ||
+                    base.enabledOnStart != edited.enabledOnStart ||
+                    base.priority != edited.priority ||
+                    base.keepDetecting != edited.keepDetecting ||
+                    base.cooldownMs != edited.cooldownMs ||
+                    base.folder != edited.folder
             base is TriggerEvent && edited is TriggerEvent ->
-                base.copy(conditions = emptyList(), actions = emptyList()) !=
-                    edited.copy(conditions = emptyList(), actions = emptyList())
+                base.id != edited.id ||
+                    base.scenarioId != edited.scenarioId ||
+                    base.name != edited.name ||
+                    base.conditionOperator != edited.conditionOperator ||
+                    base.enabledOnStart != edited.enabledOnStart
             else -> true
         }
     }
@@ -220,11 +230,27 @@ object ScenarioDeltaBuilder {
         if (base::class != edited::class) return true
         return when {
             base is Intent && edited is Intent ->
-                base.copy(extras = null) != edited.copy(extras = null)
+                base.id != edited.id ||
+                    base.eventId != edited.eventId ||
+                    base.name != edited.name ||
+                    base.priority != edited.priority ||
+                    base.isAdvanced != edited.isAdvanced ||
+                    base.isBroadcast != edited.isBroadcast ||
+                    base.intentAction != edited.intentAction ||
+                    base.componentName != edited.componentName ||
+                    base.flags != edited.flags
             base is ToggleEvent && edited is ToggleEvent ->
-                base.copy(eventToggles = emptyList()) != edited.copy(eventToggles = emptyList())
+                base.id != edited.id ||
+                    base.eventId != edited.eventId ||
+                    base.name != edited.name ||
+                    base.priority != edited.priority ||
+                    base.toggleAll != edited.toggleAll ||
+                    base.toggleAllType != edited.toggleAllType
             base is SplitAction && edited is SplitAction ->
-                base.copy(subActions = emptyList()) != edited.copy(subActions = emptyList())
+                base.id != edited.id ||
+                    base.eventId != edited.eventId ||
+                    base.name != edited.name ||
+                    base.priority != edited.priority
             else -> base != edited
         }
     }

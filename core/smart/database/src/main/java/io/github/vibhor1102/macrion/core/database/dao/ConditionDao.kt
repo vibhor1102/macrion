@@ -68,7 +68,7 @@ abstract class ConditionDao {
         INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
         WHERE events.scenario_id = :scenarioId
             AND events.type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
-        ORDER BY conditions.eventId, conditions.id
+        ORDER BY conditions.eventId, conditions.priority, conditions.id
     """)
     abstract suspend fun getScenarioConditions(scenarioId: Long): List<ConditionEntity>
 
