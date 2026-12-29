@@ -337,4 +337,121 @@ class ZeroCopyBatchedPipelineTests {
         assertFalse(eval is ScenarioProcessor.BorrowedFrameEvaluation.Matched)
         assertTrue(eval is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch)
     }
+
+    @Test
+    fun coldTemplateFallback_doesNotCommitPriorConditionRateLimitedResult() = runTest {
+        val detector = FakeBatchedDetector().apply {
+            colorResult = true
+            imageCached = false
+            imageResult = false
+        }
+        val rateLimitedColor = colorCond(1L, 1L).copy(computeRate = 1.0)
+        val coldImage = imageCond(2L, 1L)
+        val event = screenEvent(1L, AND, listOf(rateLimitedColor, coldImage))
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(event),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888) },
+            androidExecutor = mockk(relaxed = true),
+            onStopRequested = {},
+            progressListener = null,
+        )
+
+        // Frame A: color matches, image is cold -> NeedsFallback with zero committed state.
+        val evalA = processor.evaluateBorrowedScreenEvents(frameGeneration = -1L)
+        assertTrue(evalA is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback)
+        assertTrue(processor.requiresSameImageFallback(evalA))
+
+        // Frame B (<1s later): color no longer matches, image now matches -> MUST NOT fire AND event.
+        detector.colorResult = false
+        detector.imageCached = true
+        detector.imageResult = true
+        val evalB = processor.evaluateBorrowedScreenEvents(frameGeneration = -2L)
+        assertTrue(evalB is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch)
+    }
+
+    @Test
+    fun keepDetectingMatch_withFollowingDisabledEventWithConditions_requestsSameImageContinuation() {
+        val detector = FakeBatchedDetector().apply { colorResult = true }
+        val eventA = screenEvent(1L, AND, listOf(colorCond(1L, 1L))).copy(keepDetecting = true)
+        val eventB = screenEvent(2L, AND, listOf(colorCond(2L, 2L))).copy(enabledOnStart = false)
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(eventA, eventB),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockk(relaxed = true),
+            onStopRequested = {},
+            progressListener = null,
+        )
+
+        val eval = processor.evaluateBorrowedScreenEvents(frameGeneration = -1L)
+        assertTrue(eval is ScenarioProcessor.BorrowedFrameEvaluation.Matched)
+        assertTrue((eval as ScenarioProcessor.BorrowedFrameEvaluation.Matched).needsSameImageContinuation)
+        assertTrue(processor.requiresSameImageFallback(eval))
+    }
+
+    @Test
+    fun allEventsDisabled_returnsDisabledAndBlocksPreAcquisition() {
+        val detector = FakeBatchedDetector()
+        val disabledEvent = screenEvent(1L, AND, listOf(colorCond(1L, 1L))).copy(enabledOnStart = false)
+        var stopCalled = false
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(disabledEvent),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockk(relaxed = true),
+            onStopRequested = { stopCalled = true },
+            progressListener = null,
+        )
+
+        assertFalse(processor.canAttemptBorrowedEvaluation())
+        val eval = processor.evaluateBorrowedScreenEvents(frameGeneration = -1L)
+        assertTrue(eval is ScenarioProcessor.BorrowedFrameEvaluation.AllEventsDisabled)
+        processor.handleAllEventsDisabled()
+        assertTrue(stopCalled)
+    }
+
+    @Test
+    fun noMatch_commitsStagedUpdatesForRateLimitedReuse() = runTest {
+        val detector = FakeBatchedDetector().apply { colorResult = false }
+        val event = screenEvent(1L, AND, listOf(colorCond(1L, 1L).copy(computeRate = 1.0)))
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(event),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockk(relaxed = true),
+            onStopRequested = {},
+            progressListener = null,
+        )
+
+        val eval = processor.evaluateBorrowedScreenEvents(frameGeneration = -1L)
+        assertTrue(eval is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch)
+        processor.completeBorrowedFrameNoMatch(eval as ScenarioProcessor.BorrowedFrameEvaluation.NoMatch)
+        assertEquals(1, detector.batchCalls)
+
+        // Second call within 1s reuses the committed rate-limited result without calling native again.
+        val eval2 = processor.evaluateBorrowedScreenEvents(frameGeneration = -2L)
+        assertTrue(eval2 is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch)
+        assertEquals(1, detector.batchCalls)
+    }
 }

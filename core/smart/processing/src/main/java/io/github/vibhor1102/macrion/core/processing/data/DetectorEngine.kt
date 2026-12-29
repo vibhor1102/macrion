@@ -609,64 +609,72 @@ class DetectorEngine @Inject constructor(
             }
             val processor = scenarioProcessor
             val detector = imageDetector
-            if (experimentalZeroCopyBatchedEnabled && processor != null && detector != null && !debugSessionStarted) {
+            if (experimentalZeroCopyBatchedEnabled &&
+                processor != null &&
+                detector != null &&
+                !debugSessionStarted &&
+                processor.canAttemptBorrowedEvaluation()
+            ) {
                 val borrowedGen = -(++borrowedFrameSeq)
-                var borrowOutcome: FrameBorrowOutcome<ScenarioProcessor.BorrowedFrameEvaluation>? = null
-                val evalDurationNs = measureNanoTime {
-                    borrowOutcome = displayRecorder.withBorrowedFrame { buffer, offset, width, height, rowStride, pixelStride ->
+                var hasFrame = true
+                var broadcastSnapshottedInBorrow = false
+                val processingDurationNs = measureNanoTime {
+                    val borrowOutcome = displayRecorder.withBorrowedFrame(
+                        needsSameImageFallback = processor::requiresSameImageFallback,
+                        retainBitmapForReplay = processor::shouldRetainFrameForReplay,
+                    ) { buffer, offset, width, height, rowStride, pixelStride ->
                         if (!detector.setScreenBuffer(buffer, offset, width, height, rowStride, pixelStride, appComponentsProvider.originalAppId)) {
                             return@withBorrowedFrame null
                         }
                         try {
+                            broadcastSnapshottedInBorrow = true
                             processor.evaluateBorrowedScreenEvents(borrowedGen)
                         } finally {
                             detector.clearScreenImage()
                         }
                     }
-                }
-                when (val outcome = borrowOutcome) {
-                    is FrameBorrowOutcome.Borrowed -> {
-                        when (val eval = outcome.value) {
-                            is ScenarioProcessor.BorrowedFrameEvaluation.Matched -> {
-                                // Image is already closed before any suspending action runs.
-                                processor.completeBorrowedFrameMatch(eval)
-                            }
-                            is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback -> {
-                                displayRecorder.acquireLatestFrame()?.let { fallbackFrame ->
-                                    if (isReadyToProcessFrame()) {
-                                        processor.process(fallbackFrame.bitmap, fallbackFrame.generation)
-                                    }
+                    when (borrowOutcome) {
+                        is FrameBorrowOutcome.Borrowed -> {
+                            when (val eval = borrowOutcome.value) {
+                                is ScenarioProcessor.BorrowedFrameEvaluation.Matched -> {
+                                    // Image is already closed before any suspending action runs.
+                                    processor.completeBorrowedFrameMatch(eval)
                                 }
+                                is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> {
+                                    processor.completeBorrowedFrameNoMatch(eval)
+                                }
+                                is ScenarioProcessor.BorrowedFrameEvaluation.AllEventsDisabled -> {
+                                    processor.handleAllEventsDisabled()
+                                }
+                                is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback -> Unit
                             }
-                            is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> Unit
                         }
-                        activeDebugReportTimingListener?.onDetectionLoopProcessed(evalDurationNs)
-                        val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, evalDurationNs)
-                        if (waitMs > 0) {
-                            delayProcessingLoop(
-                                delayMs = waitMs,
-                                timingListener = activeDebugReportTimingListener,
-                                isExecutionLimiterEnabled = limiterInterval != null,
-                            )
-                        }
-                    }
-                    is FrameBorrowOutcome.Fallback -> {
-                        if (isReadyToProcessFrame()) {
-                            val processingDurationNs = measureNanoTime {
-                                processor.process(outcome.frame.bitmap, outcome.frame.generation)
-                            }
-                            activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
-                            val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
-                            if (waitMs > 0) {
-                                delayProcessingLoop(
-                                    delayMs = waitMs,
-                                    timingListener = activeDebugReportTimingListener,
-                                    isExecutionLimiterEnabled = limiterInterval != null,
+                        is FrameBorrowOutcome.Fallback -> {
+                            if (isReadyToProcessFrame()) {
+                                processor.process(
+                                    screenFrame = borrowOutcome.frame.bitmap,
+                                    frameGeneration = borrowOutcome.frame.generation,
+                                    snapshotBroadcasts = !broadcastSnapshottedInBorrow,
                                 )
                             }
                         }
+                        is FrameBorrowOutcome.NoFrame -> {
+                            hasFrame = false
+                        }
                     }
-                    is FrameBorrowOutcome.NoFrame, null -> delay(NO_IMAGE_DELAY_MS.milliseconds)
+                }
+                if (hasFrame) {
+                    activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
+                    val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
+                    if (waitMs > 0) {
+                        delayProcessingLoop(
+                            delayMs = waitMs,
+                            timingListener = activeDebugReportTimingListener,
+                            isExecutionLimiterEnabled = limiterInterval != null,
+                        )
+                    }
+                } else {
+                    delay(NO_IMAGE_DELAY_MS.milliseconds)
                 }
                 continue
             }

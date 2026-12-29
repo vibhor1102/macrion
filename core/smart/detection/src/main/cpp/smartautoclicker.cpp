@@ -450,6 +450,7 @@ extern "C" {
             jobject self,
             jobject buffer,
             jint offset,
+            jint limit,
             jint width,
             jint height,
             jint rowStride,
@@ -457,18 +458,21 @@ extern "C" {
             jstring metricsTag
     ) {
         auto detector = getDetectorFromJavaRef(env, self);
-        if (!detector || !buffer || !metricsTag || pixelStride != 4 || width <= 0 || height <= 0 || offset < 0) {
+        if (!detector || !buffer || !metricsTag || pixelStride != 4 || width <= 0 || height <= 0 ||
+                offset < 0 || limit < offset) {
             return JNI_FALSE;
         }
         auto* base = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
         const jlong capacity = env->GetDirectBufferCapacity(buffer);
-        if (!base || capacity <= 0) return JNI_FALSE;
+        if (!base || capacity <= 0 || static_cast<int64_t>(limit) > static_cast<int64_t>(capacity)) {
+            return JNI_FALSE;
+        }
 
         const int64_t rowBytes = static_cast<int64_t>(width) * 4;
         if (rowStride < rowBytes) return JNI_FALSE;
         const int64_t required = static_cast<int64_t>(offset) +
                                  static_cast<int64_t>(height - 1) * rowStride + rowBytes;
-        if (required < 0 || capacity < required) return JNI_FALSE;
+        if (required < 0 || required > static_cast<int64_t>(limit)) return JNI_FALSE;
 
         const char* nativeMetricsTag = env->GetStringUTFChars(metricsTag, nullptr);
         if (!nativeMetricsTag) return JNI_FALSE;
@@ -502,11 +506,17 @@ extern "C" {
     ) {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector || !cacheKey) return -1;
-        const char* nativeKey = env->GetStringUTFChars(cacheKey, nullptr);
-        if (!nativeKey) return -1;
-        const int handle = detector->registerTemplateKey(std::string(nativeKey), expectedWidth, expectedHeight);
-        env->ReleaseStringUTFChars(cacheKey, nativeKey);
-        return handle;
+        const ScopedUtfChars nativeKey(env, cacheKey);
+        if (!nativeKey.get()) return -1;
+        try {
+            return detector->registerTemplateKey(std::string(nativeKey.get()), expectedWidth, expectedHeight);
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return -1;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Template key registration failed");
+            return -1;
+        }
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTemplateKeysNative(
@@ -527,9 +537,18 @@ extern "C" {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector || !conditionText || !recognitionModelId) return -1;
         const ScopedUtfChars nativeText(env, conditionText);
+        if (!nativeText.get()) return -1;
         const ScopedUtfChars nativeModelId(env, recognitionModelId);
-        if (!nativeText.get() || !nativeModelId.get()) return -1;
-        return detector->registerTextQuery(std::string(nativeText.get()), std::string(nativeModelId.get()));
+        if (!nativeModelId.get()) return -1;
+        try {
+            return detector->registerTextQuery(std::string(nativeText.get()), std::string(nativeModelId.get()));
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return -1;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Text query registration failed");
+            return -1;
+        }
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTextQueryHandlesNative(
@@ -553,24 +572,49 @@ extern "C" {
         if (!detector || !descriptors || !outResults || count <= 0) return 0;
         const jsize descLen = env->GetArrayLength(descriptors);
         const jsize outLen = env->GetArrayLength(outResults);
-        if (descLen < count * kCondDescStride || outLen < count * kCondResultStride) return 0;
-
-        std::vector<jint> descBuf(static_cast<size_t>(count) * kCondDescStride);
-        std::vector<jdouble> outBuf(static_cast<size_t>(count) * kCondResultStride, 0.0);
-        env->GetIntArrayRegion(descriptors, 0, static_cast<jsize>(descBuf.size()), descBuf.data());
+        // Divide before comparing to prevent signed int32 overflow in count * stride.
+        if (descLen < 0 || outLen < 0 ||
+                descLen / kCondDescStride < count || outLen / kCondResultStride < count) {
+            return 0;
+        }
 
         int evaluated = 0;
         try {
-            evaluated = detector->evaluateConditionsBatch(op, descBuf.data(), count, outBuf.data());
+            constexpr jint kStackBatchCap = 32;
+            const size_t descSize = static_cast<size_t>(count) * static_cast<size_t>(kCondDescStride);
+            const size_t outSize = static_cast<size_t>(count) * static_cast<size_t>(kCondResultStride);
+            jint stackDesc[kStackBatchCap * kCondDescStride];
+            jdouble stackOut[kStackBatchCap * kCondResultStride];
+            std::vector<jint> heapDesc;
+            std::vector<jdouble> heapOut;
+            jint* descPtr = stackDesc;
+            jdouble* outPtr = stackOut;
+            if (count > kStackBatchCap) {
+                heapDesc.resize(descSize);
+                heapOut.resize(outSize, 0.0);
+                descPtr = heapDesc.data();
+                outPtr = heapOut.data();
+            } else {
+                std::fill_n(stackOut, outSize, 0.0);
+            }
+            env->GetIntArrayRegion(descriptors, 0, static_cast<jsize>(descSize), descPtr);
+            if (env->ExceptionCheck()) return 0;
+
+            evaluated = detector->evaluateConditionsBatch(op, descPtr, count, outPtr);
+            if (env->ExceptionCheck()) return 0;
+            if (evaluated > 0 && evaluated <= count) {
+                const jsize writeLen = static_cast<jsize>(static_cast<size_t>(evaluated) * static_cast<size_t>(kCondResultStride));
+                env->SetDoubleArrayRegion(outResults, 0, writeLen, outPtr);
+                if (env->ExceptionCheck()) return 0;
+            } else if (evaluated < 0 || evaluated > count) {
+                return 0;
+            }
         } catch (const std::exception& error) {
             if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
             return 0;
         } catch (...) {
             if (!env->ExceptionCheck()) throwRuntimeException(env, "Batch condition evaluation failed");
             return 0;
-        }
-        if (evaluated > 0) {
-            env->SetDoubleArrayRegion(outResults, 0, evaluated * kCondResultStride, outBuf.data());
         }
         return evaluated;
     }

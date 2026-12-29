@@ -114,6 +114,28 @@ internal class ConditionsVerifier(
     }
 
     /**
+     * Staged condition-run and same-frame recognition cache updates accumulated during a
+     * synchronous borrowed-Image evaluation pass. Committed atomically ONLY when the pass
+     * succeeds without falling back to the bitmap path, preventing cross-frame splicing.
+     */
+    internal class StagedBatchUpdates {
+        val conditionRuns = mutableListOf<Triple<Identifier, Long, ProcessedConditionResult.Screen>>()
+        val screenCache = mutableMapOf<Identifier, ProcessedConditionResult.Screen>()
+        val numberCache = mutableMapOf<Identifier, DetectionResult>()
+        var hadRateLimitedCondition: Boolean = false
+    }
+
+    internal fun commitStagedUpdates(staged: StagedBatchUpdates) {
+        for ((condId, timestampNs, result) in staged.conditionRuns) {
+            state.recordConditionRun(condId, timestampNs, result)
+        }
+        if (cachedFrameGeneration != null) {
+            cachedScreenResults.putAll(staged.screenCache)
+            cachedNumberDetections.putAll(staged.numberCache)
+        }
+    }
+
+    /**
      * Synchronous, zero-suspension batch evaluation of a single screen event's conditions against
      * an already-bound zero-copy direct screen buffer.
      *
@@ -121,14 +143,15 @@ internal class ConditionsVerifier(
      * - exact condition order and AND/OR short-circuit semantics,
      * - condition rate-limiter eligibility and cached results,
      * - dynamic counter comparisons on NUMBER conditions (via FLAG_STOP_AFTER_EVAL),
-     * - zero debug string allocations when [progressListener] is null.
+     * - zero state/cache mutation if `null` (CACHE_MISS) is returned (all updates go into [staged]).
      *
-     * Returns `null` if any eligible IMAGE template is cold (CACHE_MISS) so the caller can close
-     * the borrowed Image cleanly and fall back to the bitmap path to prepare it.
+     * Returns `null` if any eligible IMAGE template is cold (CACHE_MISS) so the caller can
+     * convert the exact same open Image into a Bitmap and fall back without splicing frames.
      */
     fun verifyScreenConditionsBatchedSync(
         @ConditionOperator operator: Int,
         conditions: List<Condition>,
+        staged: StagedBatchUpdates = StagedBatchUpdates(),
     ): ConditionsResults? {
         verificationResults.reset()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
@@ -154,6 +177,7 @@ internal class ConditionsVerifier(
             if (cond !is ScreenCondition) return null
 
             if (!state.isConditionEligible(cond.id, cond.computeRate, currentTsNs)) {
+                staged.hadRateLimitedCondition = true
                 val cached = state.getCachedConditionResult(cond.id) ?: cond.toUnfulfilledConditionResult()
                 verificationResults.addResult(cond.id, cached)
                 if (operator == OR && cached.isFulfilled) {
@@ -168,9 +192,9 @@ internal class ConditionsVerifier(
                 continue
             }
 
-            // Reuse same-frame cached recognition result without touching native code.
+            // Reuse same-frame staged or cached recognition result without touching native code.
             val cachedScreen = if (cond is ScreenCondition.Number) {
-                cachedNumberDetections[cond.id]?.let { det ->
+                (staged.numberCache[cond.id] ?: cachedNumberDetections[cond.id])?.let { det ->
                     val number = det.numberDetected
                     if (!det.isDetected || number == null) {
                         det.toUnmatchedOcrConditionResult(cond)
@@ -181,7 +205,7 @@ internal class ConditionsVerifier(
                     }
                 }
             } else {
-                cachedScreenResults[cond.id]
+                staged.screenCache[cond.id] ?: cachedScreenResults[cond.id]
             }
             if (cachedScreen != null) {
                 verificationResults.addResult(cond.id, cachedScreen)
@@ -204,8 +228,11 @@ internal class ConditionsVerifier(
                 val c = conditions[idx]
                 if (c !is ScreenCondition) break
                 if (!state.isConditionEligible(c.id, c.computeRate, currentTsNs)) break
-                val alreadyCached = if (c is ScreenCondition.Number) cachedNumberDetections.containsKey(c.id)
-                    else cachedScreenResults.containsKey(c.id)
+                val alreadyCached = if (c is ScreenCondition.Number) {
+                    staged.numberCache.containsKey(c.id) || cachedNumberDetections.containsKey(c.id)
+                } else {
+                    staged.screenCache.containsKey(c.id) || cachedScreenResults.containsKey(c.id)
+                }
                 if (alreadyCached) break
 
                 val dBase = runLen * BATCH_DESC_STRIDE
@@ -256,7 +283,7 @@ internal class ConditionsVerifier(
                 )
 
                 val result = if (c is ScreenCondition.Number) {
-                    if (cachedFrameGeneration != null) cachedNumberDetections[c.id] = detection
+                    staged.numberCache[c.id] = detection
                     if (!detection.isDetected || numDetected == null) {
                         detection.toUnmatchedOcrConditionResult(c)
                     } else {
@@ -266,11 +293,14 @@ internal class ConditionsVerifier(
                     }
                 } else {
                     val res = detection.toConditionResult(c)
-                    if (cachedFrameGeneration != null) cachedScreenResults[c.id] = res
+                    staged.screenCache[c.id] = res
                     res
                 }
 
-                state.recordConditionRun(c.id, currentTsNs, result)
+                if (c.computeRate != null) {
+                    staged.hadRateLimitedCondition = true
+                }
+                staged.conditionRuns.add(Triple(c.id, currentTsNs, result))
                 verificationResults.addResult(c.id, result)
 
                 if (operator == OR && result.isFulfilled) {

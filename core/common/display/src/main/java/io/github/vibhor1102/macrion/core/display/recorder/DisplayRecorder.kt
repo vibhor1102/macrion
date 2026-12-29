@@ -257,6 +257,8 @@ class DisplayRecorder @Inject internal constructor(
      *   returns [FrameBorrowOutcome.Fallback] converted from that exact same open Image.
      */
     suspend fun <T> withBorrowedFrame(
+        needsSameImageFallback: (T) -> Boolean = { false },
+        retainBitmapForReplay: (T) -> Boolean = { false },
         borrow: (
             buffer: java.nio.ByteBuffer,
             offset: Int,
@@ -267,7 +269,7 @@ class DisplayRecorder @Inject internal constructor(
         ) -> T?,
     ): FrameBorrowOutcome<T> = mutex.withLock {
         if (!isCaptureGeometryReady()) return@withLock FrameBorrowOutcome.NoFrame
-        val outcome = imageReaderProxy.withLatestImagePlane(borrow)
+        val outcome = imageReaderProxy.withLatestImagePlane(needsSameImageFallback, retainBitmapForReplay, borrow)
         if (!isCaptureGeometryReady()) FrameBorrowOutcome.NoFrame else outcome
     }
 

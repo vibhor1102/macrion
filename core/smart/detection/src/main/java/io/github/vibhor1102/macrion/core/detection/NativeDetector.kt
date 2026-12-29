@@ -282,7 +282,9 @@ class NativeDetector private constructor() : ImageDetector {
         metadata: String,
     ): Boolean {
         if (isClosed || !buffer.isDirect) return false
-        val bound = setScreenBufferNative(buffer, offset, width, height, rowStride, pixelStride, metadata)
+        val limit = buffer.limit()
+        if (offset < 0 || offset > limit) return false
+        val bound = setScreenBufferNative(buffer, offset, limit, width, height, rowStride, pixelStride, metadata)
         if (bound) {
             screenDimensions.set(width, height)
         }
@@ -327,6 +329,7 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setScreenBufferNative(
         buffer: java.nio.ByteBuffer,
         offset: Int,
+        limit: Int,
         width: Int,
         height: Int,
         rowStride: Int,

@@ -38,6 +38,8 @@ internal class ImageReaderProxy @Inject constructor(
     private var imageReader: ImageReader? = null
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
+    /** Generation corresponding specifically to [lastFrame] (0 when no reusable bitmap is held). */
+    private var lastFrameGeneration: Long = 0L
     /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
     private var frameGeneration: Long = 0L
 
@@ -56,6 +58,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = replacement
         fallbackArgbPixels = null
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
         previous?.close()
     }
@@ -64,6 +67,7 @@ internal class ImageReaderProxy @Inject constructor(
         val reader = imageReader
         imageReader = null
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
         fallbackArgbPixels = null
         reader?.close()
@@ -73,7 +77,7 @@ internal class ImageReaderProxy @Inject constructor(
 
     fun getLastFrameWithGeneration(): CapturedFrame? {
         val bitmap = readLastFrame(reuseRecorderBitmap = true) ?: return null
-        return CapturedFrame(bitmap = bitmap, generation = frameGeneration)
+        return CapturedFrame(bitmap = bitmap, generation = lastFrameGeneration)
     }
 
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
@@ -82,9 +86,14 @@ internal class ImageReaderProxy @Inject constructor(
     /**
      * Experiment: synchronously borrow the latest direct RGBA_8888 plane without copying into a
      * Bitmap. Guaranteed to close the Image in finally; returns [FrameBorrowOutcome.Fallback]
-     * with a Bitmap converted from that same open Image if [borrow] returns null.
+     * with a Bitmap converted from that same open Image if [borrow] returns null or
+     * [needsSameImageFallback] returns true. When [retainBitmapForReplay] returns true on a
+     * successful borrow, converts the same open Image into [lastFrame] before closing it so
+     * subsequent empty-queue polls on a static display never stall or replay superseded pixels.
      */
     fun <T> withLatestImagePlane(
+        needsSameImageFallback: (T) -> Boolean = { false },
+        retainBitmapForReplay: (T) -> Boolean = { false },
         borrow: (
             buffer: ByteBuffer,
             offset: Int,
@@ -98,6 +107,11 @@ internal class ImageReaderProxy @Inject constructor(
         var unclaimedFallback: Bitmap? = null
         try {
             return reader.acquireLatestImage()?.use { image ->
+                if (image.format != PixelFormat.RGBA_8888 || image.planes.isEmpty()) {
+                    lastFrame = null
+                    lastFrameGeneration = 0L
+                    return@use FrameBorrowOutcome.NoFrame
+                }
                 val plane = image.planes[0]
                 val rawBuffer = plane.buffer
                 val rawOffset = rawBuffer.position()
@@ -109,25 +123,40 @@ internal class ImageReaderProxy @Inject constructor(
                     plane.rowStride,
                     plane.pixelStride,
                 )
-                if (borrowed != null) {
-                    frameGeneration++
+                if (borrowed != null && !needsSameImageFallback(borrowed)) {
+                    if (retainBitmapForReplay(borrowed)) {
+                        val bitmap = image.toBitmap(reuseRecorderBitmap = true)
+                        unclaimedFallback = bitmap
+                        lastFrame = bitmap
+                        frameGeneration++
+                        lastFrameGeneration = frameGeneration
+                        unclaimedFallback = null
+                    } else {
+                        // Retire any superseded bitmap so an empty queue cannot replay an older frame.
+                        lastFrame = null
+                        lastFrameGeneration = 0L
+                        frameGeneration++
+                    }
                     FrameBorrowOutcome.Borrowed(frameGeneration, borrowed)
                 } else {
                     val bitmap = image.toBitmap(reuseRecorderBitmap = true)
                     unclaimedFallback = bitmap
                     lastFrame = bitmap
                     frameGeneration++
+                    lastFrameGeneration = frameGeneration
                     unclaimedFallback = null
-                    FrameBorrowOutcome.Fallback(CapturedFrame(bitmap, frameGeneration))
+                    FrameBorrowOutcome.Fallback(CapturedFrame(bitmap, lastFrameGeneration))
                 }
-            } ?: lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, frameGeneration)) }
+            } ?: lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, lastFrameGeneration)) }
                 ?: FrameBorrowOutcome.NoFrame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Unsupported screen format", error)
             return FrameBorrowOutcome.NoFrame
         } catch (error: RuntimeException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {
@@ -152,14 +181,17 @@ internal class ImageReaderProxy @Inject constructor(
             // A frame is usable only after its Image has been closed successfully.
             lastFrame = frame
             frameGeneration++
+            lastFrameGeneration = frameGeneration
             unclaimedScreenshot = null
             return frame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Unsupported screen format", error)
             return null
         } catch (error: RuntimeException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {
