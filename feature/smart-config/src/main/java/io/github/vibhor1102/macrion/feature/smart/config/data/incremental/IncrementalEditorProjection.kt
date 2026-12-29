@@ -686,6 +686,25 @@ class IncrementalEditorSession {
             current.triggerEventOrder
         }
 
+        // Normalize priorities for surviving screen events so subsequent inserts never duplicate priorities.
+        if (removed.isScreenEvent) {
+            for ((index, survivingId) in newScreenOrder.withIndex()) {
+                val node = newEventsById[survivingId] ?: continue
+                if (node.priority != index || (node.event as? ScreenEvent)?.priority != index) {
+                    val updatedEvent = (node.event as ScreenEvent).copy(priority = index)
+                    val updatedNode = node.copy(
+                        priority = index,
+                        event = updatedEvent,
+                        isDirty = referenceEventsById[survivingId] != updatedEvent,
+                        revision = current.version + 1L,
+                    )
+                    dirtyDelta += (if (updatedNode.isDirty) 1 else 0) - (if (node.isDirty) 1 else 0)
+                    newEventsById = PersistentOverlayMap.put(newEventsById, survivingId, updatedNode)
+                    updatedIds.add(survivingId)
+                }
+            }
+        }
+
         val delta = EditorGraphDelta(
             fromVersion = current.version,
             toVersion = current.version + 1L,

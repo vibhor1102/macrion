@@ -134,8 +134,12 @@ class IncrementalEditorProjectionTest {
         assertFalse(v4.hasChanged)
 
         val v5 = session.deleteEvent(dbId(10L))
-        assertEquals(1, v5.lastDelta?.recomputedNodes)
-        assertEquals(48, v5.lastDelta?.reusedNodes)
+        // Event 1 (toggle cleanup) + events 11..50 (priority shift 10..49 -> 9..48) = 41 updated; events 2..9 (8) reused.
+        assertEquals(41, v5.lastDelta?.recomputedNodes)
+        assertEquals(8, v5.lastDelta?.reusedNodes)
+        assertEquals(0, v5.eventsById[dbId(1L)]?.priority)
+        assertEquals(9, v5.eventsById[dbId(11L)]?.priority)
+        assertEquals(9, (v5.eventsById[dbId(11L)]?.event as ScreenEvent).priority)
         assertFalse(v5.isEventReferenced(dbId(10L)))
         assertTrue(v5.isEventReferenced(dbId(11L)))
         val toggle = (v5.eventsById[dbId(1L)]!!.event.actions[1] as ToggleEvent)
@@ -177,12 +181,35 @@ class IncrementalEditorProjectionTest {
         val snap2 = checkNotNull(editor.projectionSnapshot.value)
         assertEquals(listOf(tmpId(3L), tmpId(1L), tmpId(2L)), snap2.screenEventOrder)
 
-        // Deleting temp 2 updates temp 1's toggle edge and preserves temp 3.
+        // Deleting temp 2 updates temp 1's toggle edge, normalizes priorities, and preserves temp 3.
         editor.deleteEvent(t2)
         val snap3 = checkNotNull(editor.projectionSnapshot.value)
         assertEquals(2, snap3.eventsById.size)
         assertFalse(editor.isReferenced(t2))
         assertEquals(listOf(tmpId(3L), tmpId(1L)), snap3.screenEventOrder)
+        assertEquals(listOf(0, 1), snap3.screenEventOrder.map { snap3.eventsById[it]?.priority })
+    }
+
+    @Test
+    fun directSessionDeleteNormalizesPrioritiesForSubsequentInsert() {
+        val scenario = makeScenario(name = "Delete Renumber")
+        val e1 = makeScreenEvent(id = dbId(1L), priority = 0)
+        val e2 = makeScreenEvent(id = dbId(2L), priority = 1)
+        val e3 = makeScreenEvent(id = dbId(3L), priority = 2)
+
+        val session = IncrementalEditorSession()
+        session.load(scenario, listOf(e1, e2, e3), emptyList())
+        val afterDelete = session.deleteEvent(dbId(1L))
+        assertEquals(0, afterDelete.eventsById[dbId(2L)]?.priority)
+        assertEquals(0, (afterDelete.eventsById[dbId(2L)]?.event as ScreenEvent).priority)
+        assertEquals(1, afterDelete.eventsById[dbId(3L)]?.priority)
+        assertEquals(1, (afterDelete.eventsById[dbId(3L)]?.event as ScreenEvent).priority)
+        assertTrue(afterDelete.lastDelta?.updatedEventIds?.containsAll(setOf(dbId(2L), dbId(3L))) == true)
+
+        val e4 = makeScreenEvent(id = dbId(4L), priority = 99)
+        val afterInsert = session.upsertEvent(e4)
+        assertEquals(2, afterInsert.eventsById[dbId(4L)]?.priority)
+        assertEquals(listOf(0, 1, 2), afterInsert.screenEventOrder.map { afterInsert.eventsById[it]?.priority })
     }
 
     @Test

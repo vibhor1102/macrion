@@ -286,6 +286,88 @@ class AssetManifestStore(
         }
     }
 
+    /**
+     * Registers a committed claim for `(ownerKey, digest)` idempotently (at most 1 committed
+     * claim per `(ownerKey, digest)`). Used by adapters whose callers deduplicate paths and
+     * request deletion only once when the final reference disappears.
+     */
+    fun registerUniqueCommittedAsset(
+        ownerKey: String,
+        digest: String,
+        width: Int,
+        height: Int,
+        byteSize: Long,
+        crc32: Long,
+        fileName: String,
+        orientationDeg: Int = 0,
+        nowMs: Long = System.currentTimeMillis(),
+    ): AssetRegistrationResult = synchronized(lock) {
+        val normRot = normalizeRotation(orientationDeg)
+        db.beginTransactionNonExclusive()
+        try {
+            val existing = queryBlobLocked(digest)
+            val wasDeduplicated = existing != null
+            if (!wasDeduplicated) {
+                val values = ContentValues().apply {
+                    put("digest", digest)
+                    put("version", ASSET_RECORD_VERSION)
+                    put("width", width)
+                    put("height", height)
+                    put("byte_size", byteSize)
+                    put("crc32", crc32)
+                    put("file_name", fileName)
+                    put("ref_count", 0)
+                    put("atlas_slot", NO_ATLAS_SLOT)
+                    put("atlas_tier_px", 0)
+                    put("atlas_gen", 0L)
+                    put("created_at_ms", nowMs)
+                }
+                db.insertOrThrow("asset_blob", null, values)
+            }
+
+            val existingCounts = queryOwnerCountsLocked(ownerKey, digest)
+            if (existingCounts == null) {
+                val ownerValues = ContentValues().apply {
+                    put("owner_key", ownerKey)
+                    put("digest", digest)
+                    put("orientation_deg", normRot)
+                    put("committed_count", 1)
+                    put("staged_count", 0)
+                }
+                db.insertOrThrow("asset_owner", null, ownerValues)
+                db.execSQL(
+                    "UPDATE asset_blob SET ref_count = ref_count + 1 WHERE digest = ?",
+                    arrayOf(digest),
+                )
+            } else if (existingCounts.first == 0) {
+                val ownerValues = ContentValues().apply {
+                    put("orientation_deg", normRot)
+                    put("committed_count", 1)
+                }
+                db.update(
+                    "asset_owner",
+                    ownerValues,
+                    "owner_key = ? AND digest = ?",
+                    arrayOf(ownerKey, digest),
+                )
+                db.execSQL(
+                    "UPDATE asset_blob SET ref_count = ref_count + 1 WHERE digest = ?",
+                    arrayOf(digest),
+                )
+            }
+
+            val updated = checkNotNull(queryBlobLocked(digest))
+            db.setTransactionSuccessful()
+            AssetRegistrationResult(
+                digest = digest,
+                wasDeduplicated = wasDeduplicated,
+                blob = updated,
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** Atomically promotes all staged claims for [ownerKey] to committed and returns total promoted count. */
     fun commitOwner(ownerKey: String): Int = synchronized(lock) {
         db.beginTransactionNonExclusive()
@@ -350,6 +432,38 @@ class AssetManifestStore(
                 db.execSQL(
                     "DELETE FROM asset_owner WHERE owner_key = ? AND committed_count = 0 AND staged_count = 0",
                     arrayOf(ownerKey),
+                )
+            }
+            db.setTransactionSuccessful()
+            stagedDigests
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Rolls back all abandoned staged claims whose `owner_key` starts with [ownerPrefix]
+     * (e.g. `"import:"`) during exclusive startup recovery. Committed claims are never touched.
+     */
+    fun rollbackStagedByPrefix(ownerPrefix: String): List<String> = synchronized(lock) {
+        db.beginTransactionNonExclusive()
+        try {
+            val pattern = "$ownerPrefix%"
+            val stagedDigests = ArrayList<String>()
+            db.rawQuery(
+                "SELECT DISTINCT digest FROM asset_owner WHERE owner_key LIKE ? AND staged_count > 0",
+                arrayOf(pattern),
+            ).use { cursor ->
+                while (cursor.moveToNext()) stagedDigests.add(cursor.getString(0))
+            }
+            if (stagedDigests.isNotEmpty()) {
+                db.execSQL(
+                    "UPDATE asset_owner SET staged_count = 0 WHERE owner_key LIKE ? AND staged_count > 0",
+                    arrayOf(pattern),
+                )
+                db.execSQL(
+                    "DELETE FROM asset_owner WHERE owner_key LIKE ? AND committed_count = 0 AND staged_count = 0",
+                    arrayOf(pattern),
                 )
             }
             db.setTransactionSuccessful()

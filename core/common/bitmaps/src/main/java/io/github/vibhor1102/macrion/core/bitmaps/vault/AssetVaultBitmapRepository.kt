@@ -36,14 +36,14 @@ class AssetVaultBitmapRepository(
 ) : BitmapRepository, ConditionPreviewBitmapProvider {
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
-        vault.ingestBitmap(defaultOwnerKey, bitmap).uri
+        vault.ingestBitmap(defaultOwnerKey, bitmap, uniqueClaimPerOwner = true).uri
 
     override suspend fun conditionImageFilesExist(paths: Set<String>): Boolean {
         val legacy = HashSet<String>()
         for (path in paths) {
             val digest = ContentAddressedAssetVault.parseDigestOrNull(path)
             if (digest != null) {
-                if (vault.manifest.getBlob(digest) == null) return false
+                if (!vault.blobExists(digest)) return false
             } else {
                 legacy.add(path)
             }
@@ -98,7 +98,13 @@ class AssetVaultBitmapRepository(
         path: String,
         width: Int,
         height: Int,
-    ): MigratedConditionBitmap? = fallback.migrateImageConditionBitmap(path, width, height)
+    ): MigratedConditionBitmap? =
+        if (ContentAddressedAssetVault.parseDigestOrNull(path) != null) {
+            // Valid vault URIs are already immutable PNG blobs; skip legacy raw-pixel migration.
+            MigratedConditionBitmap(path = path, wasCreated = false)
+        } else {
+            fallback.migrateImageConditionBitmap(path, width, height)
+        }
 
     override fun clearCache() = fallback.clearCache()
 

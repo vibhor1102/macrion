@@ -593,10 +593,193 @@ class AssetVaultAndAtlasTest {
         assertEquals(uniqueCount, atlas.entryCount)
         assertTrue(atlas.verifyAllSlots().isEmpty())
         println(
-            "=== BOUNDED STREAMING ATLAS REBUILD ($uniqueCount slots @ ${slotPx}px ARGB_8888) ===\n" +
+            "=== DIAGNOSTIC STREAMING ATLAS REBUILD ($uniqueCount slots @ ${slotPx}px ARGB_8888) ===\n" +
                 "atlasFile=${fileBytes / 1024} KB | rawPayloadEst=${expectedRawSlotBytes / 1024} KB | " +
-                "measuredHeapDelta=${(heapAfter - heapBefore) / 1024} KB | singleSlotBuffer=${slotPx * slotPx * 4 / 1024} KB"
+                "postGcHeapDeltaEst=${(heapAfter - heapBefore) / 1024} KB | calculatedSlotBuffer=${slotPx * slotPx * 4 / 1024} KB"
         )
+    }
+
+    @Test
+    fun pinAcquisitionUnderGcBeforeManifestDeleteBlocksDeletion() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s1_pin_gc")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val png = makePatternPng(64, 64, seed = 201)
+            val ingested = vault.ingestPngBytes("owner:1", png)
+            vault.releaseOwner("owner:1")
+
+            val gcInLock = CountDownLatch(1)
+            val releaseGc = CountDownLatch(1)
+            val pinAcquiredBeforeGcReleased = AtomicBoolean(false)
+            vault.faultInjector = { stage, d ->
+                if (stage == "gc_before_manifest_delete" && d == ingested.digest) {
+                    gcInLock.countDown()
+                    releaseGc.await()
+                }
+            }
+
+            val gcJob = async(Dispatchers.IO) {
+                vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
+            }
+            gcInLock.await()
+            val pinJob = async(Dispatchers.IO) {
+                vault.acquirePin(ingested.digest)
+                try {
+                    if (releaseGc.count > 0L) {
+                        pinAcquiredBeforeGcReleased.set(true)
+                    }
+                } finally {
+                    vault.releasePin(ingested.digest)
+                }
+            }
+            Thread.sleep(30)
+            assertFalse("Pin acquired while GC held digestLock", pinAcquiredBeforeGcReleased.get())
+            releaseGc.countDown()
+            val report = gcJob.await()
+            pinJob.await()
+            vault.faultInjector = null
+
+            assertEquals(1, report.deletedBlobCount)
+            assertNull(vault.manifest.getBlob(ingested.digest))
+            assertEquals(0, vault.getPinCount(ingested.digest))
+
+            // Also verify the symmetric direction: an active pin prevents GC from deleting the blob.
+            val live = vault.ingestPngBytes("owner:2", png)
+            vault.releaseOwner("owner:2")
+            vault.acquirePin(live.digest)
+            try {
+                val skipped = vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
+                assertEquals(0, skipped.deletedBlobCount)
+                assertEquals(1, skipped.skippedPinnedCount)
+                assertArrayEquals(png, vault.exportOriginalBytes(live.digest))
+            } finally {
+                vault.releasePin(live.digest)
+            }
+        }
+    }
+
+    @Test
+    fun gcOrphanSweepDoesNotDeleteActiveIngestStagingTempFile() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s2_active_stage")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val png = makePatternPng(64, 64, seed = 202)
+            val paused = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            vault.faultInjector = { stage, _ ->
+                if (stage == "before_blob_publish") {
+                    paused.countDown()
+                    resume.await()
+                }
+            }
+
+            val ingestJob = async(Dispatchers.IO) { vault.ingestPngBytes("owner:active", png) }
+            paused.await()
+            // Live GC runs sweepOrphans=true while ingest is paused with its staging temp file on disk.
+            val gc = vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = true)
+            assertEquals(0, gc.orphanFilesRemoved)
+            resume.countDown()
+            val result = ingestJob.await()
+            vault.faultInjector = null
+
+            assertArrayEquals(png, vault.exportOriginalBytes(result.digest))
+        }
+    }
+
+    @Test
+    fun secondVaultInstanceOnSameRootIsRejected() {
+        val vaultDir = tempFolder.newFolder("vault_s3_exclusive")
+        val first = ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO)
+        var rejected = false
+        try {
+            ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).close()
+        } catch (_: IllegalStateException) {
+            rejected = true
+        }
+        assertTrue("Expected second vault instance on same root to fail closed", rejected)
+        first.close()
+
+        // After closing the first instance, reopening succeeds cleanly.
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).close()
+    }
+
+    @Test
+    fun adapterDeduplicatedPathSemanticsFileCheckAndLegacyMigrationBypass() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s4_s5_s6")
+        val legacyDir = tempFolder.newFolder("legacy_s4_s5_s6")
+        val fallback = BitmapRepositoryImpl(
+            bitmapLRUCache = BitmapLRUCache(),
+            conditionBitmapsDataSource = ConditionBitmapsDataSource(Dispatchers.IO, legacyDir),
+        )
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val repo = AssetVaultBitmapRepository(vault, fallback, defaultOwnerKey = "default")
+            val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+            val uri1 = repo.createImageConditionBitmap(bmp)
+            val uri2 = repo.createImageConditionBitmap(bmp)
+            bmp.recycle()
+            assertEquals(uri1, uri2)
+
+            val digest = checkNotNull(ContentAddressedAssetVault.parseDigestOrNull(uri1))
+            // S4: adapter holds at most 1 committed claim per digest for final-path deletion parity.
+            assertEquals(1 to 0, vault.manifest.getOwnerClaimCount("default", digest))
+            assertTrue(repo.conditionImageFilesExist(setOf(uri1)))
+
+            // S6: valid vault URI bypasses legacy raw-pixel migrator cleanly.
+            val migrated = repo.migrateImageConditionBitmap(uri1, 48, 48)
+            assertEquals(MigratedConditionBitmap(uri1, wasCreated = false), migrated)
+
+            // S5: missing physical PNG behind a live manifest row returns false.
+            val blobFile = File(vaultDir, "blobs/${digest.take(2)}/$digest.png")
+            assertTrue(blobFile.delete())
+            assertFalse(repo.conditionImageFilesExist(setOf(uri1)))
+
+            // Final deletion removes the sole claim and lets GC reclaim the manifest row.
+            repo.deleteImageConditionBitmaps(listOf(uri1))
+            assertNull(vault.manifest.getBlob(digest))
+        }
+    }
+
+    @Test
+    fun startupRecoveryRollsBackAbandonedStagedImportsOnly() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s7_import_recovery")
+        val sharedPng = makePatternPng(48, 48, seed = 301)
+        val abandonedPng = makePatternPng(48, 48, seed = 302)
+        val sharedDigest: String
+        val abandonedDigest: String
+
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            val bridge = AssetVaultBackupBridge(vault)
+            sharedDigest = vault.ingestPngBytes("scenario:1", sharedPng).digest
+            abandonedDigest = ContentAddressedAssetVault.sha256Hex(abandonedPng)
+            // Simulate interrupted import: stage both shared and new asset without committing.
+            bridge.stageImportedAsset("crash-tx", sharedDigest, sharedPng)
+            bridge.stageImportedAsset("crash-tx", abandonedDigest, abandonedPng)
+            assertEquals(0 to 1, vault.manifest.getOwnerClaimCount("import:crash-tx", abandonedDigest))
+        }
+
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { reopened ->
+            assertEquals(0 to 0, reopened.manifest.getOwnerClaimCount("import:crash-tx", abandonedDigest))
+            assertEquals(1, reopened.manifest.getBlob(sharedDigest)?.refCount)
+            val gc = reopened.runGarbageCollection()
+            assertEquals(1, gc.deletedBlobCount)
+            assertNull(reopened.manifest.getBlob(abandonedDigest))
+            assertArrayEquals(sharedPng, reopened.exportOriginalBytes(sharedDigest))
+        }
+    }
+
+    @Test
+    fun concurrentAtlasRebuildsProduceMonotonicGenerations() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_s9_concurrent_rebuild")
+        ContentAddressedAssetVault(vaultDir, atlasSlotSizePx = 64, ioDispatcher = Dispatchers.IO).use { vault ->
+            repeat(5) { idx ->
+                vault.ingestPngBytes("cond:$idx", makePatternPng(64, 64, seed = 400 + idx))
+            }
+            val results = (0 until 4).map {
+                async(Dispatchers.IO) { vault.rebuildThumbnailAtlas() }
+            }.awaitAll()
+            val gens = results.map { it.generation }.sorted()
+            assertEquals(listOf(1L, 2L, 3L, 4L), gens)
+            assertEquals(4L, vault.manifest.getAtlasGeneration())
+            assertEquals(4L, vault.getMetrics().atlasGeneration)
+        }
     }
 
     @Test

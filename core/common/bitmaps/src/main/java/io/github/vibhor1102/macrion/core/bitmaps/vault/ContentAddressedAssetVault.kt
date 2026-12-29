@@ -15,6 +15,9 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -79,11 +82,15 @@ class ContentAddressedAssetVault(
 
     private val blobsDir = File(rootDir, "blobs").apply { mkdirs() }
     private val atlasFile = File(rootDir, "thumbnails.mat2")
-    val manifest = AssetManifestStore(File(rootDir, "manifest.db"))
+    private val canonicalRootKey: String = rootDir.canonicalPath
+    private val lockFile = File(rootDir, VAULT_LOCK_FILE_NAME)
+    private var rootLockChannel: FileChannel? = null
+    private var rootFileLock: FileLock? = null
+    val manifest: AssetManifestStore
 
     private val atlasLock = Any()
     @Volatile
-    private var currentAtlas: PackedThumbnailAtlas? = PackedThumbnailAtlas.openOrNull(atlasFile)
+    private var currentAtlas: PackedThumbnailAtlas? = null
 
     /** Fixed-size stripe lock array serializing publish/GC/orphan-sweep per digest without leaks. */
     private val digestLocks = Array(DIGEST_LOCK_STRIPES) { ReentrantLock() }
@@ -107,9 +114,51 @@ class ContentAddressedAssetVault(
     private val peakActiveDecodeBytes = AtomicLong(0)
 
     init {
-        if (recoverOnOpen) {
-            recoverOrphanedFilesSync()
+        acquireExclusiveRootLock()
+        var openedManifest: AssetManifestStore? = null
+        try {
+            openedManifest = AssetManifestStore(File(rootDir, "manifest.db"))
+            manifest = openedManifest
+            currentAtlas = PackedThumbnailAtlas.openOrNull(atlasFile)
+            if (recoverOnOpen) {
+                openedManifest.rollbackStagedByPrefix(IMPORT_OWNER_PREFIX)
+                recoverOrphanedFilesSync(includeTempFiles = true)
+            }
+        } catch (error: Throwable) {
+            runCatching { currentAtlas?.close() }
+            currentAtlas = null
+            runCatching { openedManifest?.close() }
+            releaseExclusiveRootLock()
+            throw error
         }
+    }
+
+    private fun acquireExclusiveRootLock() {
+        rootDir.mkdirs()
+        if (activeVaultRoots.putIfAbsent(canonicalRootKey, true) != null) {
+            throw IllegalStateException("Asset vault root is already open in this process: $canonicalRootKey")
+        }
+        try {
+            val channel = RandomAccessFile(lockFile, "rw").channel
+            val fileLock = channel.tryLock()
+            if (fileLock == null) {
+                channel.close()
+                throw IllegalStateException("Asset vault root is locked by another process: $canonicalRootKey")
+            }
+            rootLockChannel = channel
+            rootFileLock = fileLock
+        } catch (error: Throwable) {
+            activeVaultRoots.remove(canonicalRootKey)
+            throw error
+        }
+    }
+
+    private fun releaseExclusiveRootLock() {
+        runCatching { rootFileLock?.release() }
+        rootFileLock = null
+        runCatching { rootLockChannel?.close() }
+        rootLockChannel = null
+        activeVaultRoots.remove(canonicalRootKey)
     }
 
     private fun digestLock(digest: String): ReentrantLock =
@@ -128,6 +177,7 @@ class ContentAddressedAssetVault(
         pngBytes: ByteArray,
         orientationDeg: Int = 0,
         stageOnly: Boolean = false,
+        uniqueClaimPerOwner: Boolean = false,
     ): IngestedAsset {
         var stagedBlobFile: File? = null
         try {
@@ -144,17 +194,30 @@ class ContentAddressedAssetVault(
 
                     val existing = manifest.getBlob(digest)
                     if (existing != null && blobFile.isFile) {
-                        val reg = manifest.registerOrDeduplicateAsset(
-                            ownerKey = ownerKey,
-                            digest = digest,
-                            width = existing.width,
-                            height = existing.height,
-                            byteSize = existing.byteSize,
-                            crc32 = existing.crc32,
-                            fileName = existing.fileName,
-                            orientationDeg = orientationDeg,
-                            state = state,
-                        )
+                        val reg = if (uniqueClaimPerOwner && !stageOnly) {
+                            manifest.registerUniqueCommittedAsset(
+                                ownerKey = ownerKey,
+                                digest = digest,
+                                width = existing.width,
+                                height = existing.height,
+                                byteSize = existing.byteSize,
+                                crc32 = existing.crc32,
+                                fileName = existing.fileName,
+                                orientationDeg = orientationDeg,
+                            )
+                        } else {
+                            manifest.registerOrDeduplicateAsset(
+                                ownerKey = ownerKey,
+                                digest = digest,
+                                width = existing.width,
+                                height = existing.height,
+                                byteSize = existing.byteSize,
+                                crc32 = existing.crc32,
+                                fileName = existing.fileName,
+                                orientationDeg = orientationDeg,
+                                state = state,
+                            )
+                        }
                         deduplicatedAssets.incrementAndGet()
                         return@withLock IngestedAsset(
                             digest = digest,
@@ -192,17 +255,30 @@ class ContentAddressedAssetVault(
                         }
 
                         faultInjector?.invoke("before_manifest_register", digest)
-                        val reg = manifest.registerOrDeduplicateAsset(
-                            ownerKey = ownerKey,
-                            digest = digest,
-                            width = bounds.outWidth,
-                            height = bounds.outHeight,
-                            byteSize = pngBytes.size.toLong(),
-                            crc32 = crc32,
-                            fileName = relPath,
-                            orientationDeg = orientationDeg,
-                            state = state,
-                        )
+                        val reg = if (uniqueClaimPerOwner && !stageOnly) {
+                            manifest.registerUniqueCommittedAsset(
+                                ownerKey = ownerKey,
+                                digest = digest,
+                                width = bounds.outWidth,
+                                height = bounds.outHeight,
+                                byteSize = pngBytes.size.toLong(),
+                                crc32 = crc32,
+                                fileName = relPath,
+                                orientationDeg = orientationDeg,
+                            )
+                        } else {
+                            manifest.registerOrDeduplicateAsset(
+                                ownerKey = ownerKey,
+                                digest = digest,
+                                width = bounds.outWidth,
+                                height = bounds.outHeight,
+                                byteSize = pngBytes.size.toLong(),
+                                crc32 = crc32,
+                                fileName = relPath,
+                                orientationDeg = orientationDeg,
+                                state = state,
+                            )
+                        }
                         if (reg.wasDeduplicated) {
                             deduplicatedAssets.incrementAndGet()
                         } else {
@@ -243,6 +319,7 @@ class ContentAddressedAssetVault(
         bitmap: Bitmap,
         orientationDeg: Int = 0,
         stageOnly: Boolean = false,
+        uniqueClaimPerOwner: Boolean = false,
     ): IngestedAsset {
         val bytes = withContext(ioDispatcher) {
             coroutineContext.ensureActive()
@@ -252,7 +329,13 @@ class ContentAddressedAssetVault(
             }
             out.toByteArray()
         }
-        return ingestPngBytes(ownerKey, bytes, orientationDeg, stageOnly)
+        return ingestPngBytes(ownerKey, bytes, orientationDeg, stageOnly, uniqueClaimPerOwner)
+    }
+
+    /** Returns `true` only if both the manifest row and its backing PNG file exist. */
+    fun blobExists(digest: String): Boolean = digestLock(digest).withLock {
+        val record = manifest.getBlob(digest) ?: return@withLock false
+        File(blobsDir, record.fileName).isFile
     }
 
     /** Commits all staged claims owned by [ownerKey] and returns the promoted claim count. */
@@ -270,11 +353,10 @@ class ContentAddressedAssetVault(
      */
     suspend fun rebuildThumbnailAtlas(): PackedThumbnailAtlas = withContext(ioDispatcher) {
         coroutineContext.ensureActive()
-        val liveBlobs = manifest.listAllBlobs()
-        val liveDigests = liveBlobs.map { it.digest }
-        val nextGen = manifest.getAtlasGeneration() + 1L
-
         val rebuilt = synchronized(atlasLock) {
+            val liveBlobs = manifest.listAllBlobs()
+            val liveDigests = liveBlobs.map { it.digest }
+            val nextGen = manifest.getAtlasGeneration() + 1L
             val prev = currentAtlas
             val next = PackedThumbnailAtlas.buildAtomic(
                 targetFile = atlasFile,
@@ -412,7 +494,9 @@ class ContentAddressedAssetVault(
         gcCollectedBlobs.addAndGet(deletedBlobCount.toLong())
 
         val orphansRemoved = if (sweepOrphans) {
-            withContext(ioDispatcher) { recoverOrphanedFilesSync() }
+            // Only sweep unreferenced <sha256>.png blobs during live GC; temp staging files
+            // belong to exclusive startup recovery so concurrent writers are never disrupted.
+            withContext(ioDispatcher) { recoverOrphanedFilesSync(includeTempFiles = false) }
         } else {
             0
         }
@@ -436,17 +520,19 @@ class ContentAddressedAssetVault(
         )
     }
 
-    /** Removes leftover staging temp files and unreferenced blob files not tracked by the manifest. */
-    suspend fun recoverOrphanedFiles(): Int = withContext(ioDispatcher) {
-        recoverOrphanedFilesSync()
+    /** Removes unreferenced orphan blob files not tracked by the manifest. */
+    suspend fun recoverOrphanedFiles(includeTempFiles: Boolean = false): Int = withContext(ioDispatcher) {
+        recoverOrphanedFilesSync(includeTempFiles = includeTempFiles)
     }
 
-    private fun recoverOrphanedFilesSync(): Int {
+    private fun recoverOrphanedFilesSync(includeTempFiles: Boolean): Int {
         var removed = 0
-        // Clean leftover atlas staging temp files in rootDir.
-        rootDir.listFiles()?.forEach { file ->
-            if (file.isFile && file.name.startsWith(PackedThumbnailAtlas.STAGING_PREFIX)) {
-                if (file.delete()) removed++
+        if (includeTempFiles) {
+            // Clean leftover atlas staging temp files in rootDir (exclusive startup only).
+            rootDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith(PackedThumbnailAtlas.STAGING_PREFIX)) {
+                    if (file.delete()) removed++
+                }
             }
         }
 
@@ -456,7 +542,7 @@ class ContentAddressedAssetVault(
             if (!file.isFile) return@forEach
             val name = file.name
             if (name.startsWith(BLOB_STAGE_PREFIX) && name.endsWith(BLOB_STAGE_SUFFIX)) {
-                if (file.delete()) removed++
+                if (includeTempFiles && file.delete()) removed++
                 return@forEach
             }
             if (name.endsWith(".png") && name.length == 68) {
@@ -563,7 +649,10 @@ class ContentAddressedAssetVault(
     }
 
     internal fun acquirePin(digest: String) {
-        inFlightPins.compute(digest) { _, current -> (current ?: 0) + 1 }
+        // Hold the digest stripe lock so pin acquisition cannot race GC's isPinned()+delete+unlink.
+        digestLock(digest).withLock {
+            inFlightPins.compute(digest) { _, current -> (current ?: 0) + 1 }
+        }
     }
 
     internal fun releasePin(digest: String) {
@@ -586,19 +675,26 @@ class ContentAddressedAssetVault(
     }
 
     override fun close() {
-        synchronized(atlasLock) {
-            currentAtlas?.close()
-            currentAtlas = null
+        try {
+            synchronized(atlasLock) {
+                currentAtlas?.close()
+                currentAtlas = null
+            }
+            manifest.close()
+        } finally {
+            releaseExclusiveRootLock()
         }
-        manifest.close()
     }
 
     companion object {
         const val DEFAULT_ATLAS_SLOT_PX = 96
         const val URI_PREFIX = "vault:"
         private const val DIGEST_LOCK_STRIPES = 64
+        private const val VAULT_LOCK_FILE_NAME = ".vault.lock"
+        private const val IMPORT_OWNER_PREFIX = "import:"
         internal const val BLOB_STAGE_PREFIX = "blob-stage-"
         internal const val BLOB_STAGE_SUFFIX = ".tmp"
+        private val activeVaultRoots = ConcurrentHashMap<String, Boolean>()
 
         fun assetUri(digest: String): String = "$URI_PREFIX$digest"
 
