@@ -67,6 +67,7 @@ void Detector::setOhpcSearchMode(int rawMode) {
         // Clear cached templates so subsequent prepares build or drop OHPC descriptors cleanly.
         preparedTemplates.clear();
     }
+    selectiveRoiTracker.invalidateQueryOutcomes();
     templateMatcher->setOhpcSearchMode(mode);
 }
 
@@ -91,6 +92,7 @@ void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
+    selectiveRoiTracker.invalidateQueryOutcomes();
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -114,6 +116,7 @@ int Detector::registerTemplateKey(const std::string& cacheKey, int expectedWidth
 void Detector::clearTemplateKeys() {
     registeredTemplates.clear();
     templateKeyToHandle.clear();
+    selectiveRoiTracker.invalidateQueryOutcomes();
 }
 
 int Detector::registerTextQuery(const std::string& conditionText, const std::string& recognitionModelId) {
@@ -129,6 +132,7 @@ int Detector::registerTextQuery(const std::string& conditionText, const std::str
 void Detector::clearTextQueries() {
     registeredTextQueries.clear();
     textQueryToHandle.clear();
+    selectiveRoiTracker.invalidateQueryOutcomes();
 }
 
 int Detector::evaluateConditionsBatch(
@@ -168,14 +172,68 @@ int Detector::evaluateConditionsBatch(
         out[6] = 0.0;
         out[7] = nanVal;
 
-        auto writeCommonResult = [&](const DetectionResult* res) {
-            out[0] = static_cast<double>(BATCH_STATUS_EVALUATED);
+        auto writeCommonResult = [&](const DetectionResult* res, int status = BATCH_STATUS_EVALUATED) {
+            out[0] = static_cast<double>(status);
             out[1] = res->isDetected() ? 1.0 : 0.0;
             out[2] = res->getResultConfidence();
             out[3] = static_cast<double>(res->getResultAreaCenterX());
             out[4] = static_cast<double>(res->getResultAreaCenterY());
             out[5] = static_cast<double>(res->getResultAreaWidth());
             out[6] = static_cast<double>(res->getResultAreaHeight());
+        };
+
+        // Check byte-exact selective ROI tracker before invoking any matcher.
+        bool roiCheckAllRetained = false;
+        uint64_t roiMaxTileModFrame = 0;
+        demand_driven::CachedQueryKey cacheKey;
+        const bool canUseSelectiveRoi = selectiveRoiTrackingEnabled &&
+                !screenImage->getColorMat().empty() &&
+                screenImage->getColorMat().type() == CV_8UC4;
+        if (canUseSelectiveRoi) {
+            // OCR queries use a small boundary margin for preprocessing/padding safety.
+            const int marginPx = (type == BATCH_COND_TEXT || type == BATCH_COND_NUMBER) ? 2 : 0;
+            const cv::Mat& screenColor = screenImage->getColorMat();
+            const bool roiClean = selectiveRoiTracker.isRoiUnchanged(
+                    screenColor.data,
+                    screenColor.step,
+                    4,
+                    roi,
+                    marginPx,
+                    &roiMaxTileModFrame,
+                    &roiCheckAllRetained);
+            cacheKey = selectiveRoiTracker.makeKey(type, handleOrColor, roi, threshold, decisionOnly);
+            if (roiClean) {
+                if (const auto* cached = selectiveRoiTracker.lookupCachedOutcome(
+                        cacheKey, roiCheckAllRetained, roiMaxTileModFrame)) {
+                    out[0] = static_cast<double>(BATCH_STATUS_SKIPPED_CLEAN_ROI);
+                    out[1] = cached->isDetected ? 1.0 : 0.0;
+                    out[2] = cached->confidence;
+                    out[3] = static_cast<double>(cached->centerX);
+                    out[4] = static_cast<double>(cached->centerY);
+                    out[5] = static_cast<double>(cached->width);
+                    out[6] = static_cast<double>(cached->height);
+                    out[7] = cached->parsedNumber;
+
+                    const bool cachedFulfilled = (cached->isDetected == shouldBeDetected);
+                    if (stopAfterEval) return inspected;
+                    if (conditionOperator == OPERATOR_AND && !cachedFulfilled) return inspected;
+                    if (conditionOperator == OPERATOR_OR && cachedFulfilled) return inspected;
+                    continue;
+                }
+            }
+        }
+
+        auto storeIfTracked = [&](const DetectionResult* res, double parsedNum) {
+            if (!canUseSelectiveRoi) return;
+            demand_driven::CachedQueryOutcome outcome;
+            outcome.isDetected = res->isDetected();
+            outcome.confidence = res->getResultConfidence();
+            outcome.centerX = res->getResultAreaCenterX();
+            outcome.centerY = res->getResultAreaCenterY();
+            outcome.width = res->getResultAreaWidth();
+            outcome.height = res->getResultAreaHeight();
+            outcome.parsedNumber = parsedNum;
+            selectiveRoiTracker.storeQueryOutcome(cacheKey, outcome);
         };
 
         bool isDetected = false;
@@ -194,12 +252,14 @@ int Detector::evaluateConditionsBatch(
                 }
                 isDetected = res->isDetected();
                 writeCommonResult(res);
+                storeIfTracked(res, nanVal);
                 break;
             }
             case BATCH_COND_COLOR: {
                 const ColorMatchingResult* res = detectColor(handleOrColor, roi, threshold);
                 isDetected = res->isDetected();
                 writeCommonResult(res);
+                storeIfTracked(res, nanVal);
                 break;
             }
             case BATCH_COND_TEXT: {
@@ -211,6 +271,7 @@ int Detector::evaluateConditionsBatch(
                 const TextMatchingResult* res = detectText(q.text.c_str(), q.modelId.c_str(), roi, threshold);
                 isDetected = res->isDetected();
                 writeCommonResult(res);
+                storeIfTracked(res, nanVal);
                 break;
             }
             case BATCH_COND_NUMBER: {
@@ -219,7 +280,9 @@ int Detector::evaluateConditionsBatch(
                 isDetected = res->isDetected();
                 writeCommonResult(res);
                 const double num = res->getRecognizedNumber();
-                out[7] = (num == std::numeric_limits<double>::lowest()) ? nanVal : num;
+                const double parsed = (num == std::numeric_limits<double>::lowest()) ? nanVal : num;
+                out[7] = parsed;
+                storeIfTracked(res, parsed);
                 break;
             }
             default:

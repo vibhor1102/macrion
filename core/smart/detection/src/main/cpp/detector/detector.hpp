@@ -107,6 +107,9 @@ namespace smartautoclicker {
         void setSelectiveRoiTrackingEnabled(bool enabled);
         void invalidateTrackedRoi(const cv::Rect& roi);
         void resetSelectiveRoiTracker();
+        [[nodiscard]] const demand_driven::SelectiveRoiStats& getSelectiveRoiStats() const noexcept {
+            return selectiveRoiTracker.stats();
+        }
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();

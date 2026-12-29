@@ -33,10 +33,12 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType as DomainNumberFormatType
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.mockk.every
@@ -69,6 +71,7 @@ class DemandDrivenArchitectureTests {
         var batchCalls = 0
         val lastBatchDecisionOnlyFlags = mutableListOf<Boolean>()
         var forceBatchCacheMiss = false
+        var nextBatchStatus = 1.0 // BATCH_STATUS_EVALUATED
 
         override fun init() {}
         override fun close() {}
@@ -96,7 +99,7 @@ class DemandDrivenArchitectureTests {
                     return i + 1
                 }
                 val rBase = i * 8
-                outResults[rBase] = 1.0 // BATCH_STATUS_EVALUATED
+                outResults[rBase] = nextBatchStatus
                 when (type) {
                     2 -> {
                         colorCalls++
@@ -157,6 +160,7 @@ class DemandDrivenArchitectureTests {
     }
 
     private fun makeScalingManager(): ScalingManager = mockk(relaxed = true) {
+        every { scaleUpDetectionResult(any()) } answers { firstArg() }
         every { getScreenConditionScalingInfo(any<ScreenCondition.Color>()) } answers {
             val c = firstArg<ScreenCondition.Color>()
             ScreenConditionScalingInfo.Color(screenCondition = c, detectionArea = Rect(c.detectionArea))
@@ -411,5 +415,85 @@ class DemandDrivenArchitectureTests {
         assertEquals(baseDetector.numberCalls, exactDetector.numberCalls)
         // Idle scenario with no timers/cooldowns sleeps indefinitely until external wakeup.
         assertEquals(Long.MAX_VALUE, exactProcessor.computeNextWakeupNs())
+    }
+
+    @Test
+    fun skippedCleanRoi_preservesExactMetadataAndMixedTriggerDisablesBorrowing() = runTest {
+        val clickedCond = makeColorCondition(1L, 10L)
+        val clickAction = Click(
+            id = Identifier(databaseId = 1L),
+            eventId = Identifier(databaseId = 10L),
+            name = "clk",
+            priority = 0,
+            positionType = Click.PositionType.ON_DETECTED_CONDITION,
+            clickOnConditionId = clickedCond.id,
+        )
+        val event = makeEvent(10L, listOf(clickedCond), listOf(clickAction))
+        val detector = RecordingDetector(
+            colorResult = DetectionResult(isDetected = true, position = Point(77, 88), size = Point(24, 24), confidenceRate = 0.94),
+        ).apply {
+            nextBatchStatus = 3.0 // BATCH_STATUS_SKIPPED_CLEAN_ROI
+        }
+
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(event),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockk<AndroidActionExecutor>(relaxed = true),
+            onStopRequested = {},
+            progressListener = null,
+            demandDrivenMode = DemandDrivenMode.EXACT,
+        )
+        processor.onScenarioStart(context)
+        val eval = processor.evaluateBorrowedScreenEvents(frameGeneration = -1L)
+        assertTrue(eval is ScenarioProcessor.BorrowedFrameEvaluation.Matched)
+        val matched = eval as ScenarioProcessor.BorrowedFrameEvaluation.Matched
+        // Since clickedCond is consumed by Click(ON_DETECTED_CONDITION), decisionOnly MUST be false.
+        assertEquals(listOf(false), detector.lastBatchDecisionOnlyFlags)
+        val condResult = matched.results.getAllScreenConditionsResults().single()
+        assertTrue(condResult.isFulfilled)
+        assertEquals(0.94, condResult.confidenceRate, 1e-6)
+        assertEquals(Point(77, 88), condResult.position)
+        assertEquals(Point(24, 24), condResult.size)
+
+        // When an enabled trigger event exists, borrowed evaluation conservatively declines (no silent claim).
+        val triggerEvent = TriggerEvent(
+            id = Identifier(databaseId = 99L),
+            scenarioId = scenarioId,
+            name = "timerTrigger",
+            conditionOperator = AND,
+            enabledOnStart = true,
+            conditions = listOf(
+                TriggerCondition.OnTimerReached(
+                    id = Identifier(databaseId = 199L),
+                    eventId = Identifier(databaseId = 99L),
+                    name = "t1",
+                    durationMs = 5000L,
+                    restartWhenReached = false,
+                ),
+            ),
+            actions = emptyList(),
+        )
+        val mixedProcessor = ScenarioProcessor(
+            processingTag = "mixed",
+            imageDetector = detector,
+            scalingManager = makeScalingManager(),
+            randomize = false,
+            screenEvents = listOf(event),
+            triggerEvents = listOf(triggerEvent),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockk<AndroidActionExecutor>(relaxed = true),
+            onStopRequested = {},
+            progressListener = null,
+            demandDrivenMode = DemandDrivenMode.EXACT,
+        )
+        mixedProcessor.onScenarioStart(context)
+        assertFalse(mixedProcessor.canAttemptBorrowedEvaluation())
     }
 }

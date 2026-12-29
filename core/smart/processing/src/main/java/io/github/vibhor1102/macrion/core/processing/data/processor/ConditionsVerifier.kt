@@ -52,6 +52,7 @@ private const val BATCH_COND_TEXT = 4
 private const val BATCH_FLAG_STOP_AFTER_EVAL = 1 shl 0
 private const val BATCH_FLAG_DECISION_ONLY = 1 shl 1
 private const val BATCH_STATUS_EVALUATED = 1
+private const val BATCH_STATUS_SKIPPED_CLEAN_ROI = 3
 private const val BATCH_DESCRIPTOR_STRIDE = 10
 private const val BATCH_RESULT_STRIDE = 8
 
@@ -313,7 +314,7 @@ internal class ConditionsVerifier(
             for (k in 0 until inspected) {
                 val rBase = k * BATCH_RESULT_STRIDE
                 val status = batchResults[rBase].toInt()
-                if (status != BATCH_STATUS_EVALUATED) return null
+                if (status != BATCH_STATUS_EVALUATED && status != BATCH_STATUS_SKIPPED_CLEAN_ROI) return null
                 val cond = pendingConditions[k]
                 val isDetected = batchResults[rBase + 1] != 0.0
                 val confidence = batchResults[rBase + 2]
