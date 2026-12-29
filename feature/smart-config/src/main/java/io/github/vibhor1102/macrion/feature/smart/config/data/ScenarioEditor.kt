@@ -17,6 +17,8 @@
 package io.github.vibhor1102.macrion.feature.smart.config.data
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioDeltaBuilder
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveDelta
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -24,6 +26,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.EventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.ScreenEventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.TriggerEventsEditor
@@ -49,6 +52,8 @@ internal class ScenarioEditor {
 
     var currentEventDraft: EventDraft? = null
         private set
+
+    private var baselineSnapshot: ScenarioContent? = null
 
     private val referenceScenario: MutableStateFlow<Scenario?> = MutableStateFlow(null)
     private val _editedScenario: MutableStateFlow<Scenario?> = MutableStateFlow(null)
@@ -90,14 +95,39 @@ internal class ScenarioEditor {
     val editedTriggerEventState: Flow<EditedElementState<TriggerEvent>> = triggerEventsEditor.editedItemState
 
 
-    fun startEdition(scenario: Scenario, screenEvents: List<ScreenEvent>, triggerEvents: List<TriggerEvent>, counters: List<Counter>) {
+    fun startEdition(
+        scenario: Scenario,
+        screenEvents: List<ScreenEvent>,
+        triggerEvents: List<TriggerEvent>,
+        counters: List<Counter>,
+        graphRevision: Long = 0L,
+    ) {
         currentScenarioDraft = ScenarioDraft()
+        baselineSnapshot = ScenarioContent(
+            scenario = scenario,
+            screenEvents = screenEvents,
+            triggerEvents = triggerEvents,
+            counters = counters,
+            graphRevision = graphRevision,
+        )
         referenceScenario.value = scenario
         _editedScenario.value = scenario
 
         counterListEditor.startEdition(counters)
         imageEventsEditor.startEdition(screenEvents)
         triggerEventsEditor.startEdition(triggerEvents)
+    }
+
+    /** Compute the minimal write-set diff against the snapshot loaded at [startEdition]. */
+    fun buildSaveDelta(): ScenarioSaveDelta? {
+        val baseline = baselineSnapshot ?: return null
+        val edited = _editedScenario.value ?: return null
+        return ScenarioDeltaBuilder.build(
+            baseline = baseline,
+            editedScenario = edited,
+            editedEvents = getAllEditedEvents(),
+            editedCounters = getAllEditedCounters(),
+        )
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -223,6 +253,7 @@ internal class ScenarioEditor {
     fun stopEdition() {
         currentEventDraft = null
         currentScenarioDraft = null
+        baselineSnapshot = null
         imageEventsEditor.stopEdition()
         triggerEventsEditor.stopEdition()
         counterListEditor.stopEdition()

@@ -106,68 +106,120 @@ abstract class ActionDao {
     @Update
     abstract suspend fun updateActions(actions: List<ActionEntity>)
 
-    /**
-     * Update a list of intent extra in the database.
-     * @param extras the intent extras to be updated.
-     */
+    @Update
+    abstract suspend fun updateActionsChecked(actions: List<ActionEntity>): Int
+
     @Update
     abstract suspend fun updateIntentExtras(extras: List<IntentExtraEntity>)
 
-    /**
-     * Update a list of event toggle in the database.
-     * @param eventToggles the event toggles to be updated.
-     */
+    @Update
+    abstract suspend fun updateIntentExtrasChecked(extras: List<IntentExtraEntity>): Int
+
     @Update
     abstract suspend fun updateEventToggles(eventToggles: List<EventToggleEntity>)
 
-    /**
-     * Delete a list of actions in the database.
-     * @param actions the actions to be removed.
-     */
+    @Update
+    abstract suspend fun updateEventTogglesChecked(eventToggles: List<EventToggleEntity>): Int
+
     @Delete
     abstract suspend fun deleteActions(actions: List<ActionEntity>)
 
-    /**
-     * Delete a list of intent extras in the database.
-     * @param extras the intent extras to be removed.
-     */
+    @Query("DELETE FROM $ACTION_TABLE WHERE id IN (:actionIds)")
+    protected abstract suspend fun deleteActionsByIdsBatch(actionIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteActionsByIds(actionIds: List<Long>): Int =
+        actionIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+            deleteActionsByIdsBatch(batch)
+        }
+
     @Delete
     abstract suspend fun deleteIntentExtras(extras: List<IntentExtraEntity>)
 
-    /**
-     * Delete a list of event toggle in the database.
-     * @param eventToggles the event toggles to be removed.
-     */
+    @Query("DELETE FROM $INTENT_EXTRA_TABLE WHERE id IN (:extraIds)")
+    protected abstract suspend fun deleteIntentExtrasByIdsBatch(extraIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteIntentExtrasByIds(extraIds: List<Long>): Int =
+        extraIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+            deleteIntentExtrasByIdsBatch(batch)
+        }
+
     @Delete
     abstract suspend fun deleteEventToggles(eventToggles: List<EventToggleEntity>)
 
-    /**
-     * Get the list of split action items for a given action.
-     *
-     * @param actionId the identifier of the action to get the split action items from.
-     * @return the list of split action items for the action.
-     */
+    @Query("DELETE FROM $EVENT_TOGGLE_TABLE WHERE id IN (:toggleIds)")
+    protected abstract suspend fun deleteEventTogglesByIdsBatch(toggleIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteEventTogglesByIds(toggleIds: List<Long>): Int =
+        toggleIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+            deleteEventTogglesByIdsBatch(batch)
+        }
+
+    @Query("SELECT * FROM $ACTION_TABLE WHERE eventId IN (:eventIds) ORDER BY eventId, priority")
+    protected abstract suspend fun getActionsForEventsBatch(eventIds: List<Long>): List<ActionEntity>
+
+    @Transaction
+    open suspend fun getActionsForEvents(eventIds: List<Long>): List<ActionEntity> = buildList {
+        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getActionsForEventsBatch(batch))
+        }
+    }
+
+    @Query("SELECT * FROM $INTENT_EXTRA_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, id")
+    protected abstract suspend fun getIntentExtrasForActionsBatch(actionIds: List<Long>): List<IntentExtraEntity>
+
+    @Transaction
+    open suspend fun getIntentExtrasForActions(actionIds: List<Long>): List<IntentExtraEntity> = buildList {
+        actionIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getIntentExtrasForActionsBatch(batch))
+        }
+    }
+
+    @Query("SELECT * FROM $EVENT_TOGGLE_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, id")
+    protected abstract suspend fun getEventTogglesForActionsBatch(actionIds: List<Long>): List<EventToggleEntity>
+
+    @Transaction
+    open suspend fun getEventTogglesForActions(actionIds: List<Long>): List<EventToggleEntity> = buildList {
+        actionIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getEventTogglesForActionsBatch(batch))
+        }
+    }
+
+    @Query("SELECT * FROM $SPLIT_ACTION_ITEM_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, priority, id")
+    protected abstract suspend fun getSplitActionItemsForActionsBatch(actionIds: List<Long>): List<SplitActionItemEntity>
+
+    @Transaction
+    open suspend fun getSplitActionItemsForActions(actionIds: List<Long>): List<SplitActionItemEntity> = buildList {
+        actionIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getSplitActionItemsForActionsBatch(batch))
+        }
+    }
+
     @Query("SELECT * FROM $SPLIT_ACTION_ITEM_TABLE WHERE action_id=:actionId ORDER BY priority, id")
     abstract suspend fun getSplitActionItems(actionId: Long): List<SplitActionItemEntity>
 
-    /**
-     * Add a list of split action items to the database.
-     * @param splitItems the split items to be added.
-     */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun addSplitActionItems(splitItems: List<SplitActionItemEntity>): List<Long>
 
-    /**
-     * Update a list of split action items in the database.
-     * @param splitItems the split items to be updated.
-     */
     @Update
     abstract suspend fun updateSplitActionItems(splitItems: List<SplitActionItemEntity>)
 
-    /**
-     * Delete a list of split action items in the database.
-     * @param splitItems the split items to be removed.
-     */
+    @Update
+    abstract suspend fun updateSplitActionItemsChecked(splitItems: List<SplitActionItemEntity>): Int
+
     @Delete
     abstract suspend fun deleteSplitActionItems(splitItems: List<SplitActionItemEntity>)
+
+    @Query("DELETE FROM $SPLIT_ACTION_ITEM_TABLE WHERE id IN (:itemIds)")
+    protected abstract suspend fun deleteSplitActionItemsByIdsBatch(itemIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteSplitActionItemsByIds(itemIds: List<Long>): Int =
+        itemIds.chunked(SQLITE_MAX_BIND_PARAMETERS).sumOf { batch ->
+            deleteSplitActionItemsByIdsBatch(batch)
+        }
 }
+
+private const val SQLITE_MAX_BIND_PARAMETERS = 999
