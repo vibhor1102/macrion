@@ -109,7 +109,13 @@ internal class ConditionsVerifier(
         }
     }
 
-    fun invalidateScreenResults(conditionIds: Collection<Identifier>) {
+    fun invalidateScreenResults(
+        conditionIds: Collection<Identifier>,
+        clearObservationCache: Boolean = true,
+    ) {
+        if (clearObservationCache && conditionIds.isNotEmpty()) {
+            observationCache?.clear()
+        }
         for (id in conditionIds) {
             cachedScreenResults.remove(id)
             cachedNumberDetections.remove(id)

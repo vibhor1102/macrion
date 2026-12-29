@@ -269,7 +269,10 @@ internal class ScenarioProcessor(
             processingState.startCooldownIfNeeded(match.event)
             val conditionIds = match.event.conditions.map { it.id }
             processingState.invalidateConditionResults(conditionIds)
-            conditionsVerifier.invalidateScreenResults(conditionIds)
+            conditionsVerifier.invalidateScreenResults(
+                conditionIds = conditionIds,
+                clearObservationCache = match.event.actions.isNotEmpty(),
+            )
         }
         actionExecutor.onScenarioLoopFinished()
     }
@@ -283,27 +286,39 @@ internal class ScenarioProcessor(
         onStopRequested()
     }
 
-    /** Compute the earliest monotonic nanosecond wakeup deadline (timer or cooldown) when idle. */
+    /** Compute the earliest monotonic nanosecond wakeup deadline (timer, cooldown, or rate limiter) when idle. */
     fun computeNextWakeupNs(): Long {
         if (compiledGraph == null) return Long.MAX_VALUE
         val nowMs = elapsedRealtimeMs()
         val nowNs = elapsedRealtimeNanos()
-        var minDeltaMs = Long.MAX_VALUE
+        var minWakeupNs = Long.MAX_VALUE
         processingState.timersState.getEarliestTimerEndMs()?.let { endMs ->
-            val delta = (endMs + 1L) - nowMs
-            if (delta < minDeltaMs) minDeltaMs = delta
+            val deltaMs = (endMs + 1L) - nowMs
+            val candidateNs = if (deltaMs <= 0L) nowNs
+                else if (Long.MAX_VALUE - deltaMs * 1_000_000L < nowNs) Long.MAX_VALUE
+                else nowNs + deltaMs * 1_000_000L
+            if (candidateNs < minWakeupNs) minWakeupNs = candidateNs
         }
         for (event in processingState.getScreenEvents()) {
             if (!processingState.isEventEnabled(event.id)) continue
             processingState.cooldownState.getActiveCooldownEndMs(event)?.let { endMs ->
-                val delta = endMs - nowMs
-                if (delta < minDeltaMs) minDeltaMs = delta
+                val deltaMs = endMs - nowMs
+                val candidateNs = if (deltaMs <= 0L) nowNs
+                    else if (Long.MAX_VALUE - deltaMs * 1_000_000L < nowNs) Long.MAX_VALUE
+                    else nowNs + deltaMs * 1_000_000L
+                if (candidateNs < minWakeupNs) minWakeupNs = candidateNs
+            }
+            for (condition in event.conditions) {
+                processingState.conditionLimitersState.getNextEligibleNs(
+                    conditionId = condition.id,
+                    computeRate = condition.computeRate,
+                    currentTsNs = nowNs,
+                )?.let { eligibleNs ->
+                    if (eligibleNs < minWakeupNs) minWakeupNs = eligibleNs
+                }
             }
         }
-        if (minDeltaMs == Long.MAX_VALUE) return Long.MAX_VALUE
-        if (minDeltaMs <= 0L) return nowNs
-        val deltaNs = minDeltaMs * 1_000_000L
-        return if (Long.MAX_VALUE - deltaNs < nowNs) Long.MAX_VALUE else nowNs + deltaNs
+        return minWakeupNs
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
@@ -407,7 +422,10 @@ internal class ScenarioProcessor(
                     processingState.startCooldownIfNeeded(screenEvent)
                     val conditionIds = screenEvent.conditions.map { it.id }
                     processingState.invalidateConditionResults(conditionIds)
-                    conditionsVerifier.invalidateScreenResults(conditionIds)
+                    conditionsVerifier.invalidateScreenResults(
+                        conditionIds = conditionIds,
+                        clearObservationCache = screenEvent.actions.isNotEmpty(),
+                    )
                     if (!screenEvent.keepDetecting) break
                 }
 

@@ -46,7 +46,7 @@ namespace smartautoclicker {
         BATCH_COND_TEXT = 4,
     };
 
-    /** Evaluation flags packed into descriptor offset +7. */
+    /** Evaluation flags packed into descriptor offset +8. */
     enum BatchConditionFlags : int {
         BATCH_FLAG_NONE = 0,
         BATCH_FLAG_STOP_AFTER_EVAL = 1 << 0,

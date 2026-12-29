@@ -63,6 +63,8 @@ public:
     void reset() {
         frameWidth_ = 0;
         frameHeight_ = 0;
+        lastRowStride_ = 0;
+        lastPixelStride_ = 0;
         tilesX_ = 0;
         tilesY_ = 0;
         hasPreviousFrame_ = false;
@@ -140,6 +142,13 @@ public:
             ++stats_.roiQueriesDirty;
             return false;
         }
+        if (lastRowStride_ != 0 && (rowStride != lastRowStride_ || pixelStride != lastPixelStride_)) {
+            std::fill(tileEpoch_.begin(), tileEpoch_.end(), 0);
+            std::fill(tileDirty_.begin(), tileDirty_.end(), 1);
+            hasPreviousFrame_ = false;
+        }
+        lastRowStride_ = rowStride;
+        lastPixelStride_ = pixelStride;
         const cv::Rect clamped = roi & cv::Rect(0, 0, frameWidth_, frameHeight_);
         if (clamped.empty()) {
             ++stats_.roiQueriesClean;
@@ -270,6 +279,8 @@ private:
     int tileSize_;
     int frameWidth_ = 0;
     int frameHeight_ = 0;
+    size_t lastRowStride_ = 0;
+    int lastPixelStride_ = 0;
     int tilesX_ = 0;
     int tilesY_ = 0;
     bool hasPreviousFrame_ = false;

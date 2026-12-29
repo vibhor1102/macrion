@@ -586,8 +586,10 @@ extern "C" {
 
         const jsize descLen = env->GetArrayLength(descriptors);
         const jsize outLen = env->GetArrayLength(outResults);
-        if (descLen < static_cast<jsize>(count) * BATCH_DESCRIPTOR_STRIDE ||
-            outLen < static_cast<jsize>(count) * BATCH_RESULT_STRIDE) {
+        const int64_t requiredDescLen = static_cast<int64_t>(count) * BATCH_DESCRIPTOR_STRIDE;
+        const int64_t requiredOutLen = static_cast<int64_t>(count) * BATCH_RESULT_STRIDE;
+        if (static_cast<int64_t>(descLen) < requiredDescLen ||
+            static_cast<int64_t>(outLen) < requiredOutLen) {
             return 0;
         }
 

@@ -119,34 +119,46 @@ internal object DemandDrivenContractCompiler {
         if (hasObservableListener) return event.conditions.mapTo(mutableSetOf(), Condition::id)
         val required = mutableSetOf<Identifier>()
         for (action in event.actions) {
-            when (action) {
-                is Click -> {
-                    val condId = action.clickOnConditionId
-                    if (action.positionType == Click.PositionType.ON_DETECTED_CONDITION && condId != null) {
-                        required.add(condId)
-                    }
-                }
-                is ChangeCounter -> {
-                    val opValue = action.operationValue
-                    if (opValue is CounterOperationValue.ConditionPosition) {
-                        opValue.conditionId?.let(required::add)
-                    }
-                }
-                is Swipe,
-                is Pause,
-                is Intent,
-                is ToggleEvent,
-                is SystemAction,
-                is SetText,
-                is CaptureScreenshot,
-                is SplitAction,
-                -> Unit
-                else -> {
-                    // Conservatively promote all event conditions to FULL_RESULT for unknown action types.
-                    for (cond in event.conditions) required.add(cond.id)
-                }
-            }
+            collectFullResultConditionIdsFromAction(action, event, required)
         }
         return required
+    }
+
+    private fun collectFullResultConditionIdsFromAction(
+        action: Action,
+        event: Event,
+        required: MutableSet<Identifier>,
+    ) {
+        when (action) {
+            is Click -> {
+                val condId = action.clickOnConditionId
+                if (action.positionType == Click.PositionType.ON_DETECTED_CONDITION && condId != null) {
+                    required.add(condId)
+                }
+            }
+            is ChangeCounter -> {
+                val opValue = action.operationValue
+                if (opValue is CounterOperationValue.ConditionPosition) {
+                    opValue.conditionId?.let(required::add)
+                }
+            }
+            is SplitAction -> {
+                for (subAction in action.subActions) {
+                    collectFullResultConditionIdsFromAction(subAction, event, required)
+                }
+            }
+            is Swipe,
+            is Pause,
+            is Intent,
+            is ToggleEvent,
+            is SystemAction,
+            is SetText,
+            is CaptureScreenshot,
+            -> Unit
+            else -> {
+                // Conservatively promote all event conditions to FULL_RESULT for unknown action types.
+                for (cond in event.conditions) required.add(cond.id)
+            }
+        }
     }
 }

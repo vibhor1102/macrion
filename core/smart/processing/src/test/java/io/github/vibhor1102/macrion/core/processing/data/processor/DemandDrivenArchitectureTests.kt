@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType as DomainNumberFormatType
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
@@ -216,6 +217,7 @@ class DemandDrivenArchitectureTests {
         val guardCond = makeColorCondition(1L, 10L)
         val clickedCond = makeColorCondition(2L, 11L)
         val numCond = makeNumberCondition(3L, 12L, "score")
+        val splitClickedCond = makeColorCondition(4L, 13L)
 
         val events = listOf(
             makeEvent(10L, listOf(guardCond), listOf(Pause(Identifier(databaseId = 1L), Identifier(databaseId = 10L), "p", 0, 10L))),
@@ -234,14 +236,37 @@ class DemandDrivenArchitectureTests {
                 ),
             ),
             makeEvent(12L, listOf(numCond), listOf(Pause(Identifier(databaseId = 3L), Identifier(databaseId = 12L), "p", 0, 10L))),
+            makeEvent(
+                13L,
+                listOf(splitClickedCond),
+                listOf(
+                    SplitAction(
+                        id = Identifier(databaseId = 4L),
+                        eventId = Identifier(databaseId = 13L),
+                        name = "split",
+                        priority = 0,
+                        subActions = listOf(
+                            Click(
+                                id = Identifier(databaseId = 5L),
+                                eventId = Identifier(databaseId = 13L),
+                                name = "nestedClk",
+                                priority = 0,
+                                positionType = Click.PositionType.ON_DETECTED_CONDITION,
+                                clickOnConditionId = splitClickedCond.id,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
         val contracts = DemandDrivenContractCompiler.compile(events, emptyList(), hasObservableListener = false)
         assertTrue(contracts.isDecisionOnly(guardCond.id))
         assertFalse(contracts.isDecisionOnly(clickedCond.id))
         assertFalse(contracts.isDecisionOnly(numCond.id))
+        assertFalse(contracts.isDecisionOnly(splitClickedCond.id))
         assertEquals(1, contracts.decisionOnlyCount)
-        assertEquals(2, contracts.fullResultCount)
+        assertEquals(3, contracts.fullResultCount)
 
         // When any listener can observe metadata, ALL conditions MUST be FULL_RESULT.
         val observed = DemandDrivenContractCompiler.compile(events, emptyList(), hasObservableListener = true)

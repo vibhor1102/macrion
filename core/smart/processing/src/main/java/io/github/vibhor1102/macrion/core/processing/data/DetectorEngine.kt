@@ -657,11 +657,15 @@ class DetectorEngine @Inject constructor(
                         detector.clearScreenImage()
                     }
                 }
+                var mustRepeatImmediately = false
                 when (borrowOutcome) {
                     is FrameBorrowOutcome.Borrowed -> {
                         when (val eval = borrowOutcome.value) {
                             is ScenarioProcessor.BorrowedFrameEvaluation.Matched -> processor.completeBorrowedFrameMatch(eval)
-                            is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> processor.completeBorrowedFrameNoMatch(eval)
+                            is ScenarioProcessor.BorrowedFrameEvaluation.NoMatch -> {
+                                mustRepeatImmediately = eval.mustRepeatImmediately
+                                processor.completeBorrowedFrameNoMatch(eval)
+                            }
                             is ScenarioProcessor.BorrowedFrameEvaluation.AllEventsDisabled -> processor.handleAllEventsDisabled()
                             is ScenarioProcessor.BorrowedFrameEvaluation.NeedsFallback -> Unit
                         }
@@ -682,7 +686,7 @@ class DetectorEngine @Inject constructor(
                 val processingDurationNs = (elapsedRealtimeNanos() - startNs).coerceAtLeast(0L)
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
                 val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
-                if (wakeupSignals == null) {
+                if (wakeupSignals == null || mustRepeatImmediately) {
                     if (waitMs > 0) {
                         delayProcessingLoop(
                             delayMs = waitMs,
