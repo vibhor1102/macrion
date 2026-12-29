@@ -22,6 +22,10 @@
 #include <net.h>
 
 #include "text_detector_result.hpp"
+#include "../ocr_dbnet_atlas.hpp"
+#include "../ocr_direct_plane.hpp"
+#include "../ocr_fast_postproc.hpp"
+#include "../ocr_runtime_config.hpp"
 #include "../../../images/screen_image.hpp"
 
 
@@ -53,6 +57,17 @@ namespace smartautoclicker {
          */
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
 
+        /**
+         * OPT-IN: Run DBNet once over a shelf-packed stride-32 atlas canvas containing multiple
+         * dirty ROIs. Any ROI flagged for gutter bleed or near-threshold peak score automatically
+         * falls back to isolated standalone detectText().
+         */
+        std::vector<std::vector<TextDetectorResult>> detectTextsAtlas(
+                const std::vector<cv::Mat>& rgbScreenCrops,
+                OcrRuntimeStats& stats);
+
+        void setRuntimeConfig(const OcrRuntimeConfig& config);
+
     private:
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
@@ -73,6 +88,8 @@ namespace smartautoclicker {
 
         /** NCNN text detector.*/
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
+        OcrRuntimeConfig runtimeConfig;
+        OcrChwFloatBuffer atlasChwBuffer;
 
         /**
          * Performs the neural network inference.

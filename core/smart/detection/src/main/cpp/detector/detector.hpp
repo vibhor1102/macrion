@@ -196,6 +196,13 @@ namespace smartautoclicker {
         TextMatchingResult* detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat);
 
         [[nodiscard]] const TextMatchingResult* getLastTextMatchingResult() const;
+
+        void setOcrRuntimeFlags(uint32_t flags);
+        [[nodiscard]] uint32_t getOcrRuntimeFlags() const;
+        void resetOcrRuntimeStats();
+        [[nodiscard]] OcrRuntimeStats getOcrRuntimeStats() const;
+        void clearOcrCaches();
+        std::vector<OcrBatchResult> detectTextBatch(const std::vector<OcrBatchQuery>& queries);
     };
 }
 

@@ -656,6 +656,139 @@ extern "C" {
         return evaluated;
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setOcrRuntimeFlagsNative(
+            JNIEnv *env,
+            jobject self,
+            jint flags
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setOcrRuntimeFlags(static_cast<uint32_t>(flags));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_resetOcrRuntimeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->resetOcrRuntimeStats();
+    }
+
+    JNIEXPORT jlongArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getOcrRuntimeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        jlongArray out = env->NewLongArray(OcrRuntimeStats::kSlotCount);
+        if (!out) return nullptr;
+        jlong values[OcrRuntimeStats::kSlotCount] = {};
+        if (detector) {
+            int64_t raw[OcrRuntimeStats::kSlotCount] = {};
+            detector->getOcrRuntimeStats().writeToArray(raw);
+            for (int i = 0; i < OcrRuntimeStats::kSlotCount; ++i) values[i] = static_cast<jlong>(raw[i]);
+        }
+        env->SetLongArrayRegion(out, 0, OcrRuntimeStats::kSlotCount, values);
+        return out;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearOcrCachesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearOcrCaches();
+    }
+
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextBatchNative(
+            JNIEnv *env,
+            jobject self,
+            jintArray isNumber,
+            jobjectArray texts,
+            jobjectArray modelIds,
+            jintArray rects,
+            jintArray thresholds,
+            jintArray numberFormats,
+            jdoubleArray outMetrics
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !isNumber || !texts || !modelIds || !rects || !thresholds || !numberFormats || !outMetrics) {
+            return nullptr;
+        }
+        const jsize n = env->GetArrayLength(isNumber);
+        if (env->GetArrayLength(texts) != n || env->GetArrayLength(modelIds) != n ||
+            env->GetArrayLength(rects) != n * 4 || env->GetArrayLength(thresholds) != n ||
+            env->GetArrayLength(numberFormats) != n || env->GetArrayLength(outMetrics) < n * 5) {
+            throwRuntimeException(env, "Invalid OCR batch array lengths");
+            return nullptr;
+        }
+
+        std::vector<jint> isNumBuf(static_cast<size_t>(n));
+        std::vector<jint> rectBuf(static_cast<size_t>(n) * 4);
+        std::vector<jint> thBuf(static_cast<size_t>(n));
+        std::vector<jint> fmtBuf(static_cast<size_t>(n));
+        env->GetIntArrayRegion(isNumber, 0, n, isNumBuf.data());
+        env->GetIntArrayRegion(rects, 0, n * 4, rectBuf.data());
+        env->GetIntArrayRegion(thresholds, 0, n, thBuf.data());
+        env->GetIntArrayRegion(numberFormats, 0, n, fmtBuf.data());
+
+        std::vector<OcrBatchQuery> queries;
+        queries.reserve(static_cast<size_t>(n));
+        for (jsize i = 0; i < n; ++i) {
+            OcrBatchQuery q;
+            q.isNumber = isNumBuf[static_cast<size_t>(i)] != 0;
+            auto jt = static_cast<jstring>(env->GetObjectArrayElement(texts, i));
+            if (jt) {
+                ScopedUtfChars ct(env, jt);
+                if (ct.get()) q.text = ct.get();
+                env->DeleteLocalRef(jt);
+            }
+            auto jm = static_cast<jstring>(env->GetObjectArrayElement(modelIds, i));
+            if (jm) {
+                ScopedUtfChars cm(env, jm);
+                if (cm.get()) q.recognitionModelId = cm.get();
+                env->DeleteLocalRef(jm);
+            }
+            const size_t rb = static_cast<size_t>(i) * 4;
+            q.detectionArea = cv::Rect(rectBuf[rb], rectBuf[rb + 1], rectBuf[rb + 2], rectBuf[rb + 3]);
+            q.threshold = thBuf[static_cast<size_t>(i)];
+            q.numberFormat = static_cast<NumberFormat>(fmtBuf[static_cast<size_t>(i)]);
+            queries.push_back(std::move(q));
+        }
+
+        try {
+            const auto results = detector->detectTextBatch(queries);
+            jclass stringClass = env->FindClass("java/lang/String");
+            if (!stringClass) return nullptr;
+            jobjectArray outTexts = env->NewObjectArray(n, stringClass, nullptr);
+            if (!outTexts) return nullptr;
+            std::vector<jdouble> metrics(static_cast<size_t>(n) * 5, 0.0);
+            for (jsize i = 0; i < n; ++i) {
+                const auto& r = results[static_cast<size_t>(i)];
+                const size_t mb = static_cast<size_t>(i) * 5;
+                metrics[mb + 0] = r.detected ? 1.0 : 0.0;
+                metrics[mb + 1] = r.confidenceRate;
+                metrics[mb + 2] = static_cast<jdouble>(r.centerX);
+                metrics[mb + 3] = static_cast<jdouble>(r.centerY);
+                metrics[mb + 4] = r.numberValue;
+                if (!r.recognizedText.empty()) {
+                    jstring s = env->NewStringUTF(r.recognizedText.c_str());
+                    env->SetObjectArrayElement(outTexts, i, s);
+                    env->DeleteLocalRef(s);
+                }
+            }
+            env->SetDoubleArrayRegion(outMetrics, 0, n * 5, metrics.data());
+            return outTexts;
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            throwRuntimeException(env, "OCR batch detection failed");
+            return nullptr;
+        }
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(
             JNIEnv *env,
             jobject self

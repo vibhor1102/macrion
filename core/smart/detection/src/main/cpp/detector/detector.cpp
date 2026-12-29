@@ -668,3 +668,28 @@ TextMatchingResult* Detector::detectNumber(const cv::Rect& roi, int threshold, N
 const TextMatchingResult* Detector::getLastTextMatchingResult() const {
     return textMatcher ? textMatcher->getMatchingResult() : nullptr;
 }
+
+void Detector::setOcrRuntimeFlags(uint32_t flags) {
+    if (textMatcher) textMatcher->setRuntimeConfig(OcrRuntimeConfig::fromFlags(flags));
+}
+
+uint32_t Detector::getOcrRuntimeFlags() const {
+    return textMatcher ? textMatcher->getRuntimeConfig().toFlags() : 0u;
+}
+
+void Detector::resetOcrRuntimeStats() {
+    if (textMatcher) textMatcher->resetRuntimeStats();
+}
+
+OcrRuntimeStats Detector::getOcrRuntimeStats() const {
+    return textMatcher ? textMatcher->getRuntimeStats() : OcrRuntimeStats{};
+}
+
+void Detector::clearOcrCaches() {
+    if (textMatcher) textMatcher->clearCaches();
+}
+
+std::vector<OcrBatchResult> Detector::detectTextBatch(const std::vector<OcrBatchQuery>& queries) {
+    if (!textMatcher) return {};
+    return textMatcher->matchBatch(*screenImage, queries);
+}
