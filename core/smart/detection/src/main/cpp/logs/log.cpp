@@ -17,10 +17,21 @@
 
 #include "log.h"
 #include <cstdarg>
+#ifndef __ANDROID__
+#include <cstdio>
+#endif
 
 void logMessage(int priority, const char* tag, const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
+#ifdef __ANDROID__
     __android_log_vprint(priority, tag, fmt, args);
+#else
+    if (priority >= ANDROID_LOG_WARN) {
+        std::fprintf(stderr, "[%s] ", tag ? tag : "macrion");
+        std::vfprintf(stderr, fmt, args);
+        std::fputc('\n', stderr);
+    }
+#endif
     va_end(args);
 }

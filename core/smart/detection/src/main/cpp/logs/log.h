@@ -18,7 +18,17 @@
 #ifndef MACRION_LOG_H
 #define MACRION_LOG_H
 
+#ifdef __ANDROID__
 #include <android/log.h>
+#else
+enum {
+    ANDROID_LOG_VERBOSE = 2,
+    ANDROID_LOG_DEBUG = 3,
+    ANDROID_LOG_INFO = 4,
+    ANDROID_LOG_WARN = 5,
+    ANDROID_LOG_ERROR = 6,
+};
+#endif
 
 // Macros to filter verbose and debug logs in Release mode
 #ifdef NDEBUG

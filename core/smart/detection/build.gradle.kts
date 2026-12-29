@@ -32,6 +32,13 @@ val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 val macrionAbiProperty = providers.gradleProperty("macrionAbi").orNull?.trim()
     ?: providers.gradleProperty("macrionDebugAbi").orNull?.trim()
+val macrionDebugUseCcache = !isReleaseBuild && (
+    providers.gradleProperty("macrionUseCcache").map { it.toBooleanStrict() }.orNull
+        ?: providers.environmentVariable("PATH").orNull
+            ?.split(File.pathSeparator)
+            ?.any { File(it, "ccache").canExecute() }
+        ?: false
+)
 val targetAbiFilter = when {
     macrionAbiProperty == null -> if (isReleaseBuild) emptyList() else listOf("arm64-v8a")
     macrionAbiProperty.equals("all", ignoreCase = true) -> emptyList()
@@ -84,7 +91,7 @@ android {
                 if (targetAbiFilter.isNotEmpty()) {
                     abiFilters.addAll(targetAbiFilter)
                 }
-                if (System.getenv("USE_CCACHE") == "true") {
+                if (macrionDebugUseCcache) {
                     arguments.addAll(
                         listOf(
                             "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
