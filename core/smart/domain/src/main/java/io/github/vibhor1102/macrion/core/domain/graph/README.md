@@ -18,7 +18,23 @@ Opt-in, zero-production-default storage and in-memory graph prototype exploring 
 | `CompiledScenarioGraph.kt` | `StringPool`, `ScenarioSummaryHeader`, SoA + CSR compiled tables (`CompiledEvents`, `CompiledConditions`, `CompiledActions`, extras/toggles/split items/counters/folders), `RuntimeGraphIndex`, `CompiledScenarioSnapshot`, `LazyScenarioHandle`. |
 | `ClickDatabaseBridge.kt` | 100% lossless bidirectional compiler/materializer between Room's `ClickDatabase` (`CompleteScenario`) and `CompiledScenarioSnapshot`, plus lazy per-event/condition/action materialization. |
 | `ScenarioDelta.kt` | Compact binary delta frames (`CSD1`) with CRC32, structural-sharing patch application, cascade delete (`RemoveEvent` -> toggles + `SET NULL` condition refs), safe reorder, and usage tracking. |
-| `CompiledScenarioStore.kt` | Opt-in 3-table WAL SQLite sidecar store with single-row delta commits, automatic compaction, batched content-addressed asset ref counting, corruption recovery (`recoverScenario`), and transparent SQL/byte metrics. |
+| `CompiledScenarioStore.kt` | Opt-in 3-table WAL SQLite sidecar store with single-row delta commits, automatic compaction, batched content-addressed asset ref counting, `reconcileAssetRefs`, `healthCheck`, `synchronousMode` (`NORMAL`/`FULL`), `ReentrantReadWriteLock`, schema downgrade guard, and transparent SQL/byte metrics. |
+| `CompiledRuntimePlan.kt` | Direct compiled runtime execution view built straight from SoA + CSR arrays with zero full `Event`/`Condition`/`Action` object-tree reconstruction; exposes `ReactiveGraphDescriptor` matching #120/#130's dense slot, inverted index, and reachability bitset contract. |
+| `CompiledScenarioBackend.kt` | Opt-in alternative backend gateway (`ROOM_DEFAULT` vs `CSG_OPT_IN`) wiring overview, lazy `EditorGraphSession` delta commits, and direct `CompiledRuntimePlan` start-scenario paths with an explicit isolated import/export/rollback boundary and **zero dual-writes**. |
+
+## Extended Benchmarks: Portfolio, Compaction, WAL Sync & #117 Comparison
+
+Measured via `CompiledScenarioPortfolioBenchmarkTest`:
+
+| Benchmark | Baseline (ms) | CSG-v1 (ms) | Speedup | Notes |
+|---|---:|---:|---:|---|
+| Portfolio 200 scenarios overview (cold) | 178.92 | 10.59 | **16.9×** | Room: 736 KiB vs CSG: 432 KiB |
+| Portfolio 200 scenarios overview (warm) | 49.82 | 1.47 | **34.0×** | 1 SQL, `summary_blob` only |
+| 100 edits + 3 compactions (NORMAL sync, 120 ev) | 16,140.1 (est) | 46.69 | **345.7×** | 3 full compactions included |
+| 100 edits + 3 compactions (FULL fsync, 120 ev) | 16,140.1 (est) | 38.69 | **417.1×** | 3 full compactions included |
+| Start-run runtime plan (120 ev, zero obj tree) | 12.94 | 2.27 | **5.7×** | Direct `ReactiveGraphDescriptor` for #120/#130 |
+| Import 250 ev: Room std vs CSG putSnapshot | 140.90 | 7.61 | **18.5×** | Single BLOB write |
+| Import 250 ev: #117 multi-row vs CSG putSnapshot | 20.18 | 7.61 | **2.7×** | 1 BLOB vs multi-row SQL |
 
 ## Matched Real Room/SQLite (WAL) vs CSG-v1 Benchmark
 

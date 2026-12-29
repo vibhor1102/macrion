@@ -7,6 +7,27 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+
+/** Thrown when attempting to open a CSG store created by a newer, incompatible code version. */
+class CsgUnsupportedVersionException(message: String) : RuntimeException(message)
+
+data class AssetReconciliationReport(
+    val scenariosScanned: Int,
+    val expectedUniqueAssets: Int,
+    val repairedEntries: Int,
+    val removedStaleEntries: Int,
+)
+
+data class StoreHealthReport(
+    val sqliteIntegrityOk: Boolean,
+    val scenarioCount: Int,
+    val corruptBaseScenarios: List<Long>,
+    val scenariosWithCorruptDeltas: List<Long>,
+    val driftedAssetRefCount: Int,
+)
 
 /** Exact statement/IO metrics for transparent benchmarking against Room/SQLite. */
 data class StoreMetrics(
@@ -48,13 +69,18 @@ class CompiledScenarioStore(
     databaseName: String? = "macrion_csg_store.db", // null = in-memory
     private val compactionDeltaThreshold: Int = 64,
     private val compactionByteRatio: Double = 0.5,
+    private val synchronousMode: String = "NORMAL", // "FULL" or "NORMAL"
 ) : Closeable {
+
+    private val rwLock = ReentrantReadWriteLock()
 
     private val helper = object : SQLiteOpenHelper(context, databaseName, null, STORE_SCHEMA_VERSION) {
         override fun onConfigure(db: SQLiteDatabase) {
             super.onConfigure(db)
             if (databaseName != null) {
                 db.enableWriteAheadLogging()
+                val safeSync = if (synchronousMode.equals("FULL", ignoreCase = true)) "FULL" else "NORMAL"
+                db.rawQuery("PRAGMA synchronous=$safeSync", null).use { it.moveToFirst() }
             }
         }
 
@@ -102,7 +128,16 @@ class CompiledScenarioStore(
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion > newVersion) {
+                throw CsgUnsupportedVersionException("Cannot upgrade CSG store from v$oldVersion to v$newVersion")
+            }
             // Opt-in experimental store v1
+        }
+
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            throw CsgUnsupportedVersionException(
+                "CSG store schema v$oldVersion is newer than supported v$newVersion; refuse silent downgrade"
+            )
         }
     }
 
@@ -222,8 +257,142 @@ class CompiledScenarioStore(
         )
     }
 
-    /** Load full snapshot including replaying all committed deltas. */
-    fun loadSnapshot(scenarioId: Long): CompiledScenarioSnapshot? = loadSnapshotInternal(db, scenarioId)
+    /** Load full snapshot including replaying all committed deltas. Safe for concurrent readers. */
+    fun loadSnapshot(scenarioId: Long): CompiledScenarioSnapshot? = rwLock.read {
+        loadSnapshotInternal(db, scenarioId)
+    }
+
+    /**
+     * Recompute content-addressed asset reference counts from all valid committed snapshots
+     * (replaying deltas) and atomically repair any missing, stale, or drifted rows.
+     */
+    fun reconcileAssetRefs(): AssetReconciliationReport = rwLock.write {
+        val database = db
+        database.beginTransaction()
+        try {
+            val expected = HashMap<String, Int>()
+            val ids = ArrayList<Long>()
+            database.rawQuery("SELECT id FROM csg_scenario ORDER BY id ASC", null).use { cursor ->
+                while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+            }
+            sqlCounter.incrementAndGet()
+            for (id in ids) {
+                val snap = loadSnapshotInternal(database, id) ?: continue
+                for ((path, count) in snap.imagePathRefCounts()) {
+                    expected[path] = (expected[path] ?: 0) + count
+                }
+            }
+
+            val existing = HashMap<String, Int>()
+            database.rawQuery("SELECT path, ref_count FROM csg_asset_ref", null).use { cursor ->
+                while (cursor.moveToNext()) existing[cursor.getString(0)] = cursor.getInt(1)
+            }
+            sqlCounter.incrementAndGet()
+
+            var repaired = 0
+            var removed = 0
+            val upsert = database.compileStatement(
+                "INSERT INTO csg_asset_ref (path, ref_count) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET ref_count = excluded.ref_count"
+            )
+            upsert.use { stmt ->
+                for ((path, count) in expected) {
+                    if (existing[path] != count) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, path)
+                        stmt.bindLong(2, count.toLong())
+                        stmt.execute()
+                        sqlCounter.incrementAndGet()
+                        repaired++
+                    }
+                }
+            }
+            val stalePaths = existing.keys.filter { it !in expected }
+            if (stalePaths.isNotEmpty()) {
+                for (chunk in stalePaths.chunked(900)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    database.delete("csg_asset_ref", "path IN ($placeholders)", chunk.toTypedArray())
+                    sqlCounter.incrementAndGet()
+                }
+                removed = stalePaths.size
+            }
+
+            database.setTransactionSuccessful()
+            AssetReconciliationReport(
+                scenariosScanned = ids.size,
+                expectedUniqueAssets = expected.size,
+                repairedEntries = repaired,
+                removedStaleEntries = removed,
+            )
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    /** Run a non-destructive integrity audit across SQLite, base snapshots, delta logs, and asset refs. */
+    fun healthCheck(): StoreHealthReport = rwLock.read {
+        val database = db
+        val integrityOk = database.rawQuery("PRAGMA quick_check", null).use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)
+        }
+        val ids = ArrayList<Long>()
+        database.rawQuery("SELECT id FROM csg_scenario ORDER BY id ASC", null).use { cursor ->
+            while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+        }
+        val corruptBases = ArrayList<Long>()
+        val corruptDeltaScenarios = ArrayList<Long>()
+        val expectedAssets = HashMap<String, Int>()
+        for (id in ids) {
+            val baseBlob = readBaseBlob(database, id)
+            val base = try {
+                if (baseBlob == null) null else CompiledScenarioSnapshot.decode(baseBlob, verifyCrc = true)
+            } catch (_: CsgCorruptException) {
+                corruptBases.add(id)
+                continue
+            }
+            if (base == null) {
+                corruptBases.add(id)
+                continue
+            }
+            val deltas = readDeltas(database, id)
+            val effective = try {
+                if (deltas.isEmpty()) base else applyDeltas(base, deltas)
+            } catch (_: CsgCorruptException) {
+                corruptDeltaScenarios.add(id)
+                base
+            }
+            for ((path, count) in effective.imagePathRefCounts()) {
+                expectedAssets[path] = (expectedAssets[path] ?: 0) + count
+            }
+        }
+        val actualAssets = HashMap<String, Int>()
+        database.rawQuery("SELECT path, ref_count FROM csg_asset_ref", null).use { cursor ->
+            while (cursor.moveToNext()) actualAssets[cursor.getString(0)] = cursor.getInt(1)
+        }
+        var drifted = 0
+        for ((p, c) in expectedAssets) if (actualAssets[p] != c) drifted++
+        for (p in actualAssets.keys) if (p !in expectedAssets) drifted++
+
+        StoreHealthReport(
+            sqliteIntegrityOk = integrityOk,
+            scenarioCount = ids.size,
+            corruptBaseScenarios = corruptBases,
+            scenariosWithCorruptDeltas = corruptDeltaScenarios,
+            driftedAssetRefCount = drifted,
+        )
+    }
+
+    /** Corrupt an asset ref entry — exposed for adversarial reconciliation tests. */
+    internal fun corruptAssetRefForTest(path: String, refCount: Int?) {
+        if (refCount == null) {
+            db.delete("csg_asset_ref", "path = ?", arrayOf(path))
+        } else {
+            val cv = ContentValues().apply {
+                put("path", path)
+                put("ref_count", refCount)
+            }
+            db.insertWithOnConflict("csg_asset_ref", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
 
     /**
      * Append one compact CRC32-protected delta frame inside a single atomic transaction.
