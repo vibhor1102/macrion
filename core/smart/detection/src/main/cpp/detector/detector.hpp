@@ -38,6 +38,8 @@
 #include "images/condition_image.hpp"
 #include "images/prepared_template_cache.hpp"
 #include "images/screen_image.hpp"
+#include "../sustained/native_thread_budget.hpp"
+#include "../sustained/sustained_arena.hpp"
 
 namespace smartautoclicker {
 
@@ -104,6 +106,15 @@ namespace smartautoclicker {
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
         std::unique_ptr<TextMatcher> textMatcher = std::make_unique<TextMatcher>();
+
+        // Opt-in sustained-performance runtime (arena, bounded LRU image pool, thread governor).
+        bool sustainedModeEnabled = false;
+        int sustainedOpenCvThreads = 1;
+        int sustainedNcnnThreads = 1;
+        macrion::sustained::ScratchArena sustainedArena{4 * 1024 * 1024};
+        macrion::sustained::ReusableImagePool sustainedImagePool{16 * 1024 * 1024, 12};
+        macrion::sustained::NativeThreadBudgetController sustainedThreadGovernor{
+                macrion::sustained::NativeThreadBudgetController::Config{}};
 
     public:
 
@@ -203,6 +214,20 @@ namespace smartautoclicker {
         [[nodiscard]] OcrRuntimeStats getOcrRuntimeStats() const;
         void clearOcrCaches();
         std::vector<OcrBatchResult> detectTextBatch(const std::vector<OcrBatchQuery>& queries);
+
+        /**
+         * Opt-in sustained-performance controls.
+         * Never mutates ncnn::Net::opt post-load; uses Extractor pool allocators,
+         * cv::setNumThreads, and ncnn::set_omp_num_threads safely at runtime.
+         */
+        void setSustainedModeEnabled(bool enabled);
+        [[nodiscard]] bool isSustainedModeEnabled() const noexcept { return sustainedModeEnabled; }
+        void applySustainedThreadBudget(int openCvThreads, int ncnnOmpThreads);
+        void trimSustainedNativePools(size_t targetBytes, bool clearCaches);
+        /** Writes up to 10 int64 counters into outStats. */
+        void getSustainedNativeStats(int64_t* outStats, int count) const noexcept;
+        macrion::sustained::ScratchArena& getSustainedArena() noexcept { return sustainedArena; }
+        macrion::sustained::ReusableImagePool& getSustainedImagePool() noexcept { return sustainedImagePool; }
     };
 }
 

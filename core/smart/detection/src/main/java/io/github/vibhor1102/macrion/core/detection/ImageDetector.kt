@@ -247,6 +247,18 @@ interface ImageDetector : AutoCloseable {
             if (q.isNumber) detectNumber(q.detectionArea, q.threshold, q.numberFormatType)
             else detectText(q.text, q.recognitionModelId, q.detectionArea, q.threshold)
         }
+
+    /** Opt-in sustained-performance native controls (default off / no-op). */
+    fun setSustainedModeEnabled(enabled: Boolean) {}
+
+    /** Apply dynamic OpenCV and ncnn OpenMP thread budgets safely (never mutates ncnn::Net::opt post-load). */
+    fun applySustainedThreadBudget(openCvThreads: Int, ncnnOmpThreads: Int) {}
+
+    /** Trim native scratch/image/ncnn tensor allocator pools on Android memory pressure. */
+    fun trimSustainedNativePools(targetBytes: Long, clearCaches: Boolean = false) {}
+
+    /** Read live native arena, pool, and thread counters (10 slots). */
+    fun getSustainedNativeStats(): LongArray = LongArray(10)
 }
 
 /** Independent OCR runtime feature flags matching native `OcrRuntimeFlags`. Default 0 = baseline. */

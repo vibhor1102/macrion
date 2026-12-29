@@ -139,7 +139,13 @@ std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
 
         ncnn::Mat input(batch.canvasWidth, batch.canvasHeight, 3, atlasChwBuffer.data.data());
         ncnn::Extractor extractor = ncnnDetector->create_extractor();
-        if (runtimeConfig.ncnnTuning) extractor.set_light_mode(true);
+        if (usePooledAllocators) {
+            extractor.set_blob_allocator(&blobAllocator);
+            extractor.set_workspace_allocator(&workspaceAllocator);
+            extractor.set_light_mode(true);
+        } else if (runtimeConfig.ncnnTuning) {
+            extractor.set_light_mode(true);
+        }
         ncnn::Mat output;
         ++stats.dbnetCalls;
         ++stats.dbnetAtlasBatches;
@@ -313,7 +319,13 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
 
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
-    if (runtimeConfig.ncnnTuning) extractor.set_light_mode(true);
+    if (usePooledAllocators) {
+        extractor.set_blob_allocator(&blobAllocator);
+        extractor.set_workspace_allocator(&workspaceAllocator);
+        extractor.set_light_mode(true);
+    } else if (runtimeConfig.ncnnTuning) {
+        extractor.set_light_mode(true);
+    }
     if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
         throw std::runtime_error("OCR text detection inference failed");
     }

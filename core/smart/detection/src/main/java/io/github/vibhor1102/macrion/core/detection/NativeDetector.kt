@@ -623,6 +623,34 @@ class NativeDetector private constructor() : ImageDetector {
 
     private external fun clearOcrCachesNative()
 
+    override fun setSustainedModeEnabled(enabled: Boolean) {
+        if (isClosed) return
+        setSustainedModeEnabledNative(enabled)
+    }
+
+    override fun applySustainedThreadBudget(openCvThreads: Int, ncnnOmpThreads: Int) {
+        if (isClosed) return
+        applySustainedThreadBudgetNative(openCvThreads, ncnnOmpThreads)
+    }
+
+    override fun trimSustainedNativePools(targetBytes: Long, clearCaches: Boolean) {
+        if (isClosed) return
+        trimSustainedNativePoolsNative(targetBytes, clearCaches)
+    }
+
+    override fun getSustainedNativeStats(): LongArray {
+        if (isClosed) return LongArray(10)
+        return getSustainedNativeStatsNative() ?: LongArray(10)
+    }
+
+    private external fun setSustainedModeEnabledNative(enabled: Boolean)
+
+    private external fun applySustainedThreadBudgetNative(openCvThreads: Int, ncnnOmpThreads: Int)
+
+    private external fun trimSustainedNativePoolsNative(targetBytes: Long, clearCaches: Boolean)
+
+    private external fun getSustainedNativeStatsNative(): LongArray?
+
     private external fun detectTextBatchNative(
         isNumber: IntArray,
         texts: Array<String>,

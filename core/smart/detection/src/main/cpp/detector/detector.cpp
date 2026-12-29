@@ -16,8 +16,11 @@
  */
 #include <android/log.h>
 #include <android/bitmap.h>
+#include <algorithm>
 #include <cstring>
 #include <memory>
+#include <cpu.h>
+#include <opencv2/core/utility.hpp>
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "../logs/log.h"
@@ -692,4 +695,62 @@ void Detector::clearOcrCaches() {
 std::vector<OcrBatchResult> Detector::detectTextBatch(const std::vector<OcrBatchQuery>& queries) {
     if (!textMatcher) return {};
     return textMatcher->matchBatch(*screenImage, queries);
+}
+
+void Detector::setSustainedModeEnabled(bool enabled) {
+    sustainedModeEnabled = enabled;
+    if (textMatcher) {
+        textMatcher->setPooledAllocatorsEnabled(enabled);
+    }
+    if (!enabled) {
+        sustainedArena.reset();
+        sustainedImagePool.clear();
+    }
+}
+
+void Detector::applySustainedThreadBudget(int openCvThreads, int ncnnOmpThreads) {
+    const int safeCv = std::max(1, openCvThreads);
+    const int safeNcnn = std::max(1, ncnnOmpThreads);
+    if (safeCv != sustainedOpenCvThreads) {
+        cv::setNumThreads(safeCv);
+        sustainedOpenCvThreads = safeCv;
+    }
+    if (safeNcnn != sustainedNcnnThreads) {
+        // Safe runtime OpenMP thread limit; never mutates ncnn::Net::opt post-load.
+        ncnn::set_omp_num_threads(safeNcnn);
+        sustainedNcnnThreads = safeNcnn;
+    }
+}
+
+void Detector::trimSustainedNativePools(size_t targetBytes, bool clearCaches) {
+    sustainedImagePool.trimToBytes(targetBytes);
+    sustainedArena.reset();
+    if (textMatcher) {
+        textMatcher->trimAllocatorPools(clearCaches);
+    }
+    if (clearCaches) {
+        lastMatchAnchors.clear();
+        haloCaches.clear();
+        queryCaches.clear();
+    }
+}
+
+void Detector::getSustainedNativeStats(int64_t* outStats, int count) const noexcept {
+    if (!outStats || count <= 0) return;
+    const auto& a = sustainedArena.stats();
+    const auto& p = sustainedImagePool.stats();
+    const int64_t values[10] = {
+            static_cast<int64_t>(a.allocations),
+            static_cast<int64_t>(a.arenaHits),
+            static_cast<int64_t>(a.overflowAllocs),
+            static_cast<int64_t>(a.highWaterBytes),
+            static_cast<int64_t>(p.acquires),
+            static_cast<int64_t>(p.exactHits + p.capacityReuseHits),
+            static_cast<int64_t>(p.trims),
+            static_cast<int64_t>(p.peakRetainedBytes),
+            static_cast<int64_t>(sustainedOpenCvThreads),
+            static_cast<int64_t>(sustainedNcnnThreads),
+    };
+    const int n = std::min(count, 10);
+    for (int i = 0; i < n; ++i) outStats[i] = values[i];
 }

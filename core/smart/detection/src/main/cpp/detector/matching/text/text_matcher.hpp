@@ -134,6 +134,19 @@ namespace smartautoclicker {
 
         void clearCaches();
 
+        void setPooledAllocatorsEnabled(bool enabled) noexcept {
+            if (textLocator) textLocator->setPooledAllocatorsEnabled(enabled);
+        }
+
+        void trimAllocatorPools(bool clearRoiCaches = false) noexcept {
+            if (textLocator) textLocator->trimAllocatorPools();
+            if (clearRoiCaches) {
+                sharedRoiCache.clear();
+                ocrRoiCache.clear();
+                if (textRecognizer) textRecognizer->clearCropCache();
+            }
+        }
+
         TextMatchingResult* matchText(
                 const ScreenImage& screenImage,
                 const std::string& conditionText,

@@ -789,6 +789,55 @@ extern "C" {
         }
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setSustainedModeEnabledNative(
+            JNIEnv *env,
+            jobject self,
+            jboolean enabled
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setSustainedModeEnabled(enabled == JNI_TRUE);
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_applySustainedThreadBudgetNative(
+            JNIEnv *env,
+            jobject self,
+            jint openCvThreads,
+            jint ncnnOmpThreads
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->applySustainedThreadBudget(static_cast<int>(openCvThreads), static_cast<int>(ncnnOmpThreads));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_trimSustainedNativePoolsNative(
+            JNIEnv *env,
+            jobject self,
+            jlong targetBytes,
+            jboolean clearCaches
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        const size_t bytes = targetBytes > 0 ? static_cast<size_t>(targetBytes) : 0u;
+        detector->trimSustainedNativePools(bytes, clearCaches == JNI_TRUE);
+    }
+
+    JNIEXPORT jlongArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getSustainedNativeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+        int64_t raw[10] = {};
+        detector->getSustainedNativeStats(raw, 10);
+        jlongArray out = env->NewLongArray(10);
+        if (!out) return nullptr;
+        jlong jraw[10];
+        for (int i = 0; i < 10; ++i) jraw[i] = static_cast<jlong>(raw[i]);
+        env->SetLongArrayRegion(out, 0, 10, jraw);
+        return out;
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(
             JNIEnv *env,
             jobject self

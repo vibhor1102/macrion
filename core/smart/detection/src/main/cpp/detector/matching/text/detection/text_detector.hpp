@@ -19,6 +19,7 @@
 
 #include <opencv2/core/types.hpp>
 #include <utility>
+#include <allocator.h>
 #include <net.h>
 
 #include "text_detector_result.hpp"
@@ -68,6 +69,23 @@ namespace smartautoclicker {
 
         void setRuntimeConfig(const OcrRuntimeConfig& config);
 
+        /**
+         * Opt-in reusable ncnn::UnlockedPoolAllocator instances attached to Extractors
+         * (safe post-load; never mutates ncnn::Net::opt). Call trimAllocatorPools() on
+         * Android onTrimMemory to immediately release idle tensor memory back to the OS.
+         */
+        void setPooledAllocatorsEnabled(bool enabled) noexcept {
+            usePooledAllocators = enabled;
+            if (!enabled) {
+                trimAllocatorPools();
+            }
+        }
+        [[nodiscard]] bool isPooledAllocatorsEnabled() const noexcept { return usePooledAllocators; }
+        void trimAllocatorPools() noexcept {
+            blobAllocator.clear();
+            workspaceAllocator.clear();
+        }
+
     private:
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
@@ -90,6 +108,9 @@ namespace smartautoclicker {
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
         OcrRuntimeConfig runtimeConfig;
         OcrChwFloatBuffer atlasChwBuffer;
+        bool usePooledAllocators = false;
+        mutable ncnn::UnlockedPoolAllocator blobAllocator;
+        mutable ncnn::UnlockedPoolAllocator workspaceAllocator;
 
         /**
          * Performs the neural network inference.

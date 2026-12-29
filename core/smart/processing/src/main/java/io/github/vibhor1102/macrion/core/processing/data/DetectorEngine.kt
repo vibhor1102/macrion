@@ -42,6 +42,15 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProcessor
 import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.WakeupSignals
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.AndroidPressureSnapshot
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.AndroidSustainedPlatformHooks
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.LatencyRingBuffer
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.MemoryPressureLevel
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.SustainedConfig
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.SustainedExecutionMode
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.SustainedPlatformHooks
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.ThermalPacingController
+import io.github.vibhor1102.macrion.core.processing.data.processor.sustained.WorkloadKind
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -151,6 +160,20 @@ class DetectorEngine @Inject constructor(
     internal var experimentalZeroCopyBatchedEnabled: Boolean = false
     /** Master switch enabling the full unified next-gen engine (reactive + zero-copy + batched JNI + halo + CSE). */
     internal var experimentalUnifiedEngineEnabled: Boolean = false
+    /**
+     * Opt-in sustained-performance engine mode.
+     * Production default is [SustainedExecutionMode.BASELINE] (completely untouched).
+     * - [SustainedExecutionMode.EXACT_SUSTAINED]: real thermal/memory hooks, native pools/arena,
+     *   safe dynamic thread budgets (never mutates ncnn::Net::opt post-load), zero semantic skipping.
+     * - [SustainedExecutionMode.ADAPTIVE_BUDGET_OPT_IN]: opt-in latency-aware frame pacing.
+     */
+    internal var experimentalSustainedMode: SustainedExecutionMode = SustainedExecutionMode.BASELINE
+    /** Optional override for host tests; defaults to real [AndroidSustainedPlatformHooks] when enabled. */
+    internal var sustainedPlatformHooksFactory: (Context) -> SustainedPlatformHooks = ::AndroidSustainedPlatformHooks
+    private var activeSustainedHooks: SustainedPlatformHooks? = null
+    private var activeSustainedGovernor: ThermalPacingController? = null
+    private val sustainedLatencyRing = LatencyRingBuffer(4096)
+    @Volatile private var lastSustainedPressure: AndroidPressureSnapshot? = null
     /** Active wakeup coordinator when [reactiveSchedulerEnabled] is true. */
     private var reactiveWakeupSignals: WakeupSignals? = null
     /** Injectable monotonic millisecond clock (overridden in deterministic host tests). */
@@ -311,6 +334,31 @@ class DetectorEngine @Inject constructor(
                 displayRecorder.resizeDisplay(display, scaledScreenSize)
                 activeScreenEvents = screenEvents
                 applyCacheBudgets(detector, scaledScreenSize, screenEvents)
+                if (experimentalSustainedMode != SustainedExecutionMode.BASELINE) {
+                    val config = SustainedConfig(
+                        mode = experimentalSustainedMode,
+                        totalCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+                    )
+                    val governor = ThermalPacingController(config)
+                    val hooks = sustainedPlatformHooksFactory(context)
+                    activeSustainedGovernor = governor
+                    activeSustainedHooks = hooks
+                    sustainedLatencyRing.clear()
+                    detector.setSustainedModeEnabled(true)
+                    hooks.registerListener { snapshot ->
+                        lastSustainedPressure = snapshot
+                    }
+                    val initial = hooks.currentPressureSnapshot()
+                    lastSustainedPressure = initial
+                    val decision = governor.evaluate(initial, WorkloadKind.TEMPLATE_LARGE, elapsedRealtimeMs())
+                    detector.applySustainedThreadBudget(decision.openCvThreads, decision.ncnnThreads)
+                    Log.i(
+                        TAG,
+                        "Sustained engine started mode=${experimentalSustainedMode.name} " +
+                            "thermal=${initial.thermalLevel} mem=${initial.memoryPressure} " +
+                            "cvThreads=${decision.openCvThreads} ncnnThreads=${decision.ncnnThreads}",
+                    )
+                }
                 currentCoroutineContext().ensureActive()
 
                 val interval = executionIntervalNs(scenario.computeRate)
@@ -565,6 +613,30 @@ class DetectorEngine @Inject constructor(
         reactiveWakeupSignals = null
         processingJob?.cancelAndJoin()
         processingJob = null
+        if (activeSustainedHooks != null || activeSustainedGovernor != null) {
+            val lat = sustainedLatencyRing.snapshot()
+            val pressure = lastSustainedPressure ?: activeSustainedHooks?.currentPressureSnapshot()
+            val nativeStats = imageDetector?.getSustainedNativeStats() ?: LongArray(10)
+            Log.i(
+                TAG,
+                "Sustained telemetry frames=${lat.sampleCount} " +
+                    "p50Us=${lat.p50Ns / 1_000L} p95Us=${lat.p95Ns / 1_000L} " +
+                    "p99Us=${lat.p99Ns / 1_000L} maxUs=${lat.maxNs / 1_000L} " +
+                    "thermal=${pressure?.thermalLevel} mem=${pressure?.memoryPressure} " +
+                    "availMiB=${(pressure?.availableMemoryBytes ?: -1L) / (1024L * 1024L)} " +
+                    "battTempC=${pressure?.batteryTempTenthsC?.let { if (it != Int.MIN_VALUE) it / 10.0 else null }} " +
+                    "battCurrUa=${pressure?.batteryCurrentMicroAmps?.takeIf { it != Long.MIN_VALUE }} " +
+                    "arenaHwm=${nativeStats.getOrElse(3) { 0L }} " +
+                    "poolHits=${nativeStats.getOrElse(5) { 0L }}/${nativeStats.getOrElse(4) { 0L }} " +
+                    "poolTrims=${nativeStats.getOrElse(6) { 0L }} " +
+                    "cvThreads=${nativeStats.getOrElse(8) { 0L }} ncnnThreads=${nativeStats.getOrElse(9) { 0L }}",
+            )
+            attemptCaptureStep("unregister sustained platform hooks") { activeSustainedHooks?.unregisterListener() }
+            activeSustainedHooks = null
+            activeSustainedGovernor = null
+            lastSustainedPressure = null
+            sustainedLatencyRing.clear()
+        }
         attemptCaptureStep("close the image detector") { imageDetector?.close() }
         imageDetector = null
         attemptCaptureStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
@@ -622,6 +694,8 @@ class DetectorEngine @Inject constructor(
         val frameGeometryRevision = appliedGeometryRevision
         val wakeupSignals = reactiveWakeupSignals
         val useZeroCopyBatched = experimentalZeroCopyBatchedEnabled || experimentalUnifiedEngineEnabled
+        val sustainedGovernor = activeSustainedGovernor
+        val sustainedHooks = activeSustainedHooks
         // Monotonic negative IDs never collide with ImageReaderProxy's non-negative frameGeneration,
         // ensuring same-frame cache reuse within one borrowed frame and zero stale reuse across frames.
         var borrowedFrameSeq = 0L
@@ -636,6 +710,20 @@ class DetectorEngine @Inject constructor(
             }
             val processor = scenarioProcessor
             val detector = imageDetector
+            if (sustainedGovernor != null && detector != null) {
+                val pressure = lastSustainedPressure ?: sustainedHooks?.currentPressureSnapshot()
+                if (pressure != null) {
+                    val decision = sustainedGovernor.evaluate(pressure, WorkloadKind.TEMPLATE_LARGE, elapsedRealtimeMs())
+                    detector.applySustainedThreadBudget(decision.openCvThreads, decision.ncnnThreads)
+                    if (decision.shouldTrimCaches) {
+                        val clearCaches = pressure.memoryPressure >= MemoryPressureLevel.CRITICAL
+                        detector.trimSustainedNativePools(decision.poolTargetBytes, clearCaches)
+                        if (clearCaches) {
+                            bitmapRepository.clearCache()
+                        }
+                    }
+                }
+            }
             if (useZeroCopyBatched && processor != null && detector != null && !debugSessionStarted) {
                 wakeupSignals?.drain()
                 val borrowedGen = -(++borrowedFrameSeq)
@@ -675,6 +763,7 @@ class DetectorEngine @Inject constructor(
                             }
                         }
                         val processingDurationNs = (elapsedRealtimeNanos() - startNs).coerceAtLeast(0L)
+                        if (sustainedGovernor != null) sustainedLatencyRing.record(processingDurationNs)
                         activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
                         val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
                         if (wakeupSignals == null || repeatImmediately) {
@@ -742,6 +831,7 @@ class DetectorEngine @Inject constructor(
                 val startNs = elapsedRealtimeNanos()
                 val outcome = scenarioProcessor?.processWithOutcome(screenFrame.bitmap, screenFrame.generation)
                 val processingDurationNs = (elapsedRealtimeNanos() - startNs).coerceAtLeast(0L)
+                if (sustainedGovernor != null) sustainedLatencyRing.record(processingDurationNs)
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 
                 val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
