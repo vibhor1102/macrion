@@ -41,6 +41,11 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreCallbacks
 import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreError
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.cas.CasBackupExporter
+import io.github.vibhor1102.macrion.feature.backup.data.cas.CasBackupImportPlan
+import io.github.vibhor1102.macrion.feature.backup.data.cas.CasBackupImporter
+import io.github.vibhor1102.macrion.feature.backup.data.cas.CasExportPolicy
+import io.github.vibhor1102.macrion.feature.backup.data.cas.shouldUseCasV2Export
 import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import dagger.hilt.android.qualifiers.ApplicationContext
 
@@ -73,6 +78,14 @@ class BackupRepository @Inject constructor(
     )
 
     private val archiveWriter = BackupArchiveWriter(context.filesDir, context.cacheDir, context.contentResolver)
+    private val casExporter = CasBackupExporter(context.filesDir, context.cacheDir, context.contentResolver)
+    private val casImporter = CasBackupImporter(
+        cacheDir = context.cacheDir,
+        resolver = context.contentResolver,
+        appDataDir = context.filesDir,
+        conditionImageWrites = conditionImageWrites,
+        discardUnreferencedImages = smartRepository::discardUnreferencedConditionImages,
+    )
     private val downloadsDestination = BackupDownloadsDestination(context.contentResolver)
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
     private val cleanup = BackupCleanup(context.cacheDir, ioDispatcher, smartRepository::discardUnreferencedConditionImages)
@@ -82,6 +95,12 @@ class BackupRepository @Inject constructor(
     internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan {
         cleanup.awaitInitialCleanup()
         return importPreparer.prepare(uri)
+    }
+
+    /** Opt-in single-pass streaming import supporting CAS v2, native v1, and Klick'r archives. */
+    internal suspend fun prepareCasScenarioImport(uri: Uri): CasBackupImportPlan {
+        cleanup.awaitInitialCleanup()
+        return casImporter.prepare(uri)
     }
 
     internal fun releasePreparedImport(plan: BackupImportPlan): Job = cleanup.releaseImport(plan)
@@ -141,14 +160,21 @@ class BackupRepository @Inject constructor(
         zipFileUri: Uri,
         prepared: PreparedBackupExport,
         screenSize: Point,
+        casExportPolicy: CasExportPolicy = CasExportPolicy.LEGACY_V1_DEFAULT,
     ) = channelFlow {
         val plan = prepared.value
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
         cleanup.awaitInitialCleanup()
-        val written = archiveWriter.write(zipFileUri, plan, screenSize) { current, total ->
-            send(Backup.Loading(current, total))
+        val written = if (shouldUseCasV2Export(plan, casExportPolicy)) {
+            casExporter.write(zipFileUri, plan, screenSize) { current, total ->
+                send(Backup.Loading(current, total))
+            }.success
+        } else {
+            archiveWriter.write(zipFileUri, plan, screenSize) { current, total ->
+                send(Backup.Loading(current, total))
+            }
         }
         if (written) {
             send(Backup.Completed(
@@ -181,15 +207,23 @@ class BackupRepository @Inject constructor(
         fileName: String,
         prepared: PreparedBackupExport,
         screenSize: Point,
+        casExportPolicy: CasExportPolicy = CasExportPolicy.LEGACY_V1_DEFAULT,
     ) = channelFlow {
         val plan = prepared.value
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
         cleanup.awaitInitialCleanup()
+        val useCas = shouldUseCasV2Export(plan, casExportPolicy)
         val result = downloadsDestination.withPendingExport(fileName) { uri ->
-            archiveWriter.write(uri, plan, screenSize) { current, total ->
-                send(Backup.Loading(current, total))
+            if (useCas) {
+                casExporter.write(uri, plan, screenSize) { current, total ->
+                    send(Backup.Loading(current, total))
+                }.success
+            } else {
+                archiveWriter.write(uri, plan, screenSize) { current, total ->
+                    send(Backup.Loading(current, total))
+                }
             }
         }
         when (result) {
@@ -204,6 +238,40 @@ class BackupRepository @Inject constructor(
             DownloadsExportResult.Unsupported,
             DownloadsExportResult.Failed -> send(Backup.Error())
         }
+    }
+
+    internal fun restorePreparedCasScenarioBackup(
+        plan: CasBackupImportPlan,
+        screenSize: Point,
+        allowPartial: Boolean = false,
+    ) = channelFlow {
+        casImporter.restore(
+            plan,
+            screenSize,
+            callbacks = BackupRestoreCallbacks(
+                onError = { error ->
+                    send(Backup.Error(malformedArchive = error == BackupRestoreError.MALFORMED_ARCHIVE))
+                },
+                onProgressChanged = { current -> send(Backup.Loading(current)) },
+                onVerification = { send(Backup.Verification) },
+                onVerified = { verified ->
+                    val simpleCopies = verified.simpleScenarios.count { scenario ->
+                        insertScenarioCopy(dumbDatabase) { dumbRepository.addDumbScenarioCopy(scenario) }
+                    }
+                    val smartCopies = verified.smartScenarios.count { scenario ->
+                        insertScenarioCopy(smartDatabase) { smartRepository.addScenarioCopy(scenario) }
+                    }
+                    val successCount = simpleCopies + smartCopies
+                    val failedCopies = verified.simpleScenarios.size + verified.smartScenarios.size - successCount
+                    send(Backup.Completed(
+                        successCount = successCount,
+                        failureCount = verified.failureCount + failedCopies,
+                        compatWarning = verified.compatWarning,
+                    ))
+                },
+            ),
+            allowPartial = allowPartial,
+        )
     }
 
     internal fun restorePreparedScenarioBackup(plan: BackupImportPlan, screenSize: Point, allowPartial: Boolean = false) = channelFlow {
