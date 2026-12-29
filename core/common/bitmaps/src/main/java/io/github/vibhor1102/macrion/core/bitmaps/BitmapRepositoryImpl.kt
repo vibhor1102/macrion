@@ -27,7 +27,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.PrintWriter
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -35,6 +37,7 @@ import javax.inject.Inject
 internal class BitmapRepositoryImpl(
     private val bitmapLRUCache: BitmapLRUCache,
     private val conditionBitmapsDataSource: ConditionBitmapsDataSource,
+    private val maxConcurrentDecodes: Int = defaultMaxConcurrentDecodes(),
     private val decodeLoader: suspend (path: String, width: Int, height: Int) -> Bitmap? =
         conditionBitmapsDataSource::loadBitmap,
 ) : BitmapRepository {
@@ -46,13 +49,19 @@ internal class BitmapRepositoryImpl(
     ) : this(
         bitmapLRUCache = bitmapLRUCache,
         conditionBitmapsDataSource = conditionBitmapsDataSource,
+        maxConcurrentDecodes = defaultMaxConcurrentDecodes(),
         decodeLoader = conditionBitmapsDataSource::loadBitmap,
     )
+
+    init {
+        require(maxConcurrentDecodes >= 1) { "maxConcurrentDecodes must be >= 1, got $maxConcurrentDecodes" }
+    }
 
     private class InFlightDecode(
         val key: BitmapCacheKey.Condition,
         val startedEpoch: Long,
         val clearEpoch: Long,
+        val estimatedBytes: Long,
         val deferred: CompletableDeferred<Bitmap?> = CompletableDeferred(),
         var waiters: Int = 1,
         var job: Job? = null,
@@ -60,6 +69,7 @@ internal class BitmapRepositoryImpl(
 
     // Metadata mutex is held only for in-memory map/epoch updates, never across disk IO or PNG decode.
     private val stateMutex = Mutex()
+    private val decodeSemaphore = Semaphore(maxConcurrentDecodes)
     private val decodeScope = CoroutineScope(SupervisorJob() + conditionBitmapsDataSource.dispatcher)
     private val inFlight = mutableMapOf<BitmapCacheKey.Condition, InFlightDecode>()
     private val deletingPaths = mutableSetOf<String>()
@@ -67,6 +77,10 @@ internal class BitmapRepositoryImpl(
     private val pathDeletedEpoch = mutableMapOf<String, Long>()
     private val epochCounter = AtomicLong(0L)
     private val cacheClearEpoch = AtomicLong(0L)
+    private val activeDecodeBytes = AtomicLong(0L)
+
+    /** Estimated ARGB_8888 pixel bytes currently allocated inside active (permit-holding) decodes. */
+    internal val activeInFlightDecodeBytes: Long get() = activeDecodeBytes.get()
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
         conditionBitmapsDataSource.createConditionBitmap(bitmap)
@@ -93,10 +107,12 @@ internal class BitmapRepositoryImpl(
                         existing.waiters += 1
                         entry = existing
                     } else {
+                        val estimated = if (width > 0 && height > 0) width.toLong() * height * 4L else 0L
                         val created = InFlightDecode(
                             key = key,
                             startedEpoch = epochCounter.incrementAndGet(),
                             clearEpoch = cacheClearEpoch.get(),
+                            estimatedBytes = estimated,
                         )
                         inFlight[key] = created
                         created.job = launchDecode(created)
@@ -130,7 +146,14 @@ internal class BitmapRepositoryImpl(
         var decoded: Bitmap? = null
         var failure: Throwable? = null
         try {
-            decoded = decodeLoader(entry.key.path, entry.key.width, entry.key.height)
+            decodeSemaphore.withPermit {
+                activeDecodeBytes.addAndGet(entry.estimatedBytes)
+                try {
+                    decoded = decodeLoader(entry.key.path, entry.key.width, entry.key.height)
+                } finally {
+                    activeDecodeBytes.addAndGet(-entry.estimatedBytes)
+                }
+            }
         } catch (cancelled: CancellationException) {
             failure = cancelled
         } catch (error: Throwable) {
@@ -154,15 +177,16 @@ internal class BitmapRepositoryImpl(
             } else if (invalidatedByDelete) {
                 entry.deferred.complete(null)
             } else {
-                if (!invalidatedByClear && decoded != null) {
+                val result = decoded
+                if (!invalidatedByClear && result != null) {
                     bitmapLRUCache.putImageConditionBitmap(
                         entry.key.path,
                         entry.key.width,
                         entry.key.height,
-                        decoded,
+                        result,
                     )
                 }
-                entry.deferred.complete(decoded)
+                entry.deferred.complete(result)
             }
         }
     }
@@ -239,9 +263,14 @@ internal class BitmapRepositoryImpl(
             append(contentPrefix)
                 .append("- cacheSize=[${bitmapLRUCache.size()}/${bitmapLRUCache.maxSize()}]; ")
                 .append("hit/miss=[${bitmapLRUCache.hitCount()}/${bitmapLRUCache.missCount()}]; ")
+                .append("maxConcurrentDecodes=$maxConcurrentDecodes; ")
+                .append("inFlightBytes=${activeDecodeBytes.get()}")
                 .println()
         }
     }
 }
+
+internal fun defaultMaxConcurrentDecodes(): Int =
+    Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 
 private const val TAG = "BitmapRepository"

@@ -48,7 +48,7 @@ class PerPathDecodeDedupTest {
         val allEntered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
-        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource) { path, w, h ->
+        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource, maxConcurrentDecodes = 4) { path, w, h ->
             if (entered.incrementAndGet() == 4) allEntered.complete(Unit)
             release.await()
             Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -75,7 +75,7 @@ class PerPathDecodeDedupTest {
         val release = CompletableDeferred<Unit>()
         val expected = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
 
-        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource) { _, _, _ ->
+        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource, maxConcurrentDecodes = 4) { _, _, _ ->
             decodeCalls.incrementAndGet()
             started.complete(Unit)
             release.await()
@@ -103,7 +103,7 @@ class PerPathDecodeDedupTest {
         val release = CompletableDeferred<Unit>()
         val expected = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
 
-        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource) { _, _, _ ->
+        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource, maxConcurrentDecodes = 4) { _, _, _ ->
             decodeCalls.incrementAndGet()
             started.complete(Unit)
             release.await()
@@ -124,6 +124,39 @@ class PerPathDecodeDedupTest {
     }
 
     @Test
+    fun cancellingQueuedWaiterBeforePermitAcquisitionNeverStartsDecode() = runBlocking {
+        val dir = tempFolder.newFolder("queued-cancel")
+        val dataSource = ConditionBitmapsDataSource(Dispatchers.IO, dir)
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val secondInvoked = AtomicInteger(0)
+
+        val repo = BitmapRepositoryImpl(BitmapLRUCache(), dataSource, maxConcurrentDecodes = 1) { path, w, h ->
+            if (path == "Condition_1.png") {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            } else {
+                secondInvoked.incrementAndGet()
+            }
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        }
+
+        val first = async(Dispatchers.IO) { repo.getImageConditionBitmap("Condition_1.png", 32, 32) }
+        firstStarted.await()
+
+        val queued = async(Dispatchers.IO) { repo.getImageConditionBitmap("Condition_2.png", 32, 32) }
+        // Give the coroutine a brief moment to block on the single semaphore permit, then cancel.
+        kotlinx.coroutines.delay(50)
+        queued.cancel()
+        queued.join()
+
+        releaseFirst.complete(Unit)
+        assertNotNull(first.await())
+        assertEquals("Cancelled queued waiter must never enter decodeLoader", 0, secondInvoked.get())
+        assertEquals(0L, repo.activeInFlightDecodeBytes)
+    }
+
+    @Test
     fun deletingOnePathMidDecodeDoesNotBlockOtherAndPreventsCaching() = runBlocking {
         val dir = tempFolder.newFolder("delete-race")
         val dataSource = ConditionBitmapsDataSource(Dispatchers.IO, dir)
@@ -132,8 +165,7 @@ class PerPathDecodeDedupTest {
         val aRelease = CompletableDeferred<Unit>()
         val bStarted = CompletableDeferred<Unit>()
         val cache = BitmapLRUCache()
-
-        val repo = BitmapRepositoryImpl(cache, dataSource) { path, w, h ->
+        val repo = BitmapRepositoryImpl(cache, dataSource, maxConcurrentDecodes = 4) { path, w, h ->
             if (path == "Condition_A.png") {
                 aStarted.complete(Unit)
                 aRelease.await()
@@ -171,7 +203,7 @@ class PerPathDecodeDedupTest {
         val release = CompletableDeferred<Unit>()
         val cache = BitmapLRUCache()
 
-        val repo = BitmapRepositoryImpl(cache, dataSource) { _, w, h ->
+        val repo = BitmapRepositoryImpl(cache, dataSource, maxConcurrentDecodes = 4) { _, w, h ->
             started.complete(Unit)
             release.await()
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -193,7 +225,7 @@ class PerPathDecodeDedupTest {
         val capBytes = 128L * 1024L // 128 KiB cap
         cache.resizeForWorkingSet(requiredBytes = capBytes, maxCacheBytes = capBytes)
 
-        val repo = BitmapRepositoryImpl(cache, dataSource) { _, w, h ->
+        val repo = BitmapRepositoryImpl(cache, dataSource, maxConcurrentDecodes = 4) { _, w, h ->
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         }
 
@@ -261,15 +293,18 @@ class PerPathDecodeDedupTest {
             return Triple(ns / 1_000_000.0, decodes.get(), peak.get())
         }
 
-        suspend fun runDedup(requests: List<String>): Triple<Double, Int, Int> {
+        suspend fun runDedup(requests: List<String>, maxConcurrent: Int): Triple<Double, Int, Int> {
             val cache = BitmapLRUCache()
             val decodes = AtomicInteger(0)
             val active = AtomicInteger(0)
             val peak = AtomicInteger(0)
-            val repo = BitmapRepositoryImpl(cache, dataSource) { p, w, h ->
+            val peakBytes = AtomicInteger(0)
+            val repo = BitmapRepositoryImpl(cache, dataSource, maxConcurrentDecodes = maxConcurrent) { p, w, h ->
                 decodes.incrementAndGet()
                 val now = active.incrementAndGet()
                 peak.updateAndGet { max(it, now) }
+                // Track worst-case active ARGB_8888 bytes for requested target dimensions.
+                peakBytes.updateAndGet { max(it, now * w * h * 4) }
                 try {
                     dataSource.loadBitmap(p, w, h)
                 } finally {
@@ -285,6 +320,8 @@ class PerPathDecodeDedupTest {
                     }.awaitAll()
                 }
             }
+            assertEquals("Active in-flight decode bytes must return to 0", 0L, repo.activeInFlightDecodeBytes)
+            assertTrue("Peak concurrency $peak exceeded bound $maxConcurrent", peak.get() <= maxConcurrent)
             repo.clearCache()
             return Triple(ns / 1_000_000.0, decodes.get(), peak.get())
         }
@@ -293,31 +330,38 @@ class PerPathDecodeDedupTest {
         runBaseline(paths.take(4))
 
         val (baseDistinctMs, baseDistinctDecodes, baseDistinctPeak) = runBaseline(paths)
-        val (newDistinctMs, newDistinctDecodes, newDistinctPeak) = runDedup(paths)
+        val (bound2Ms, bound2Decodes, bound2Peak) = runDedup(paths, maxConcurrent = 2)
+        val (bound4Ms, bound4Decodes, bound4Peak) = runDedup(paths, maxConcurrent = 4)
+        val (unboundedMs, unboundedDecodes, unboundedPeak) = runDedup(paths, maxConcurrent = 48)
 
         val dupStorm = List(4) { paths.take(4) }.flatten()
         val (baseStormMs, baseStormDecodes, baseStormPeak) = runBaseline(dupStorm)
-        val (newStormMs, newStormDecodes, newStormPeak) = runDedup(dupStorm)
+        val (newStormMs, newStormDecodes, newStormPeak) = runDedup(dupStorm, maxConcurrent = 4)
 
         val cores = Runtime.getRuntime().availableProcessors()
+        val perDecodeKb = (256 * 256 * 4) / 1024
         println(
-            "BITMAP_BENCH[distinct count=$pngCount size=${size}x$size cores=$cores]: " +
-                "baseline=${"%.2f".format(baseDistinctMs)}ms decodes=$baseDistinctDecodes peak=$baseDistinctPeak | " +
-                "dedup=${"%.2f".format(newDistinctMs)}ms decodes=$newDistinctDecodes peak=$newDistinctPeak | " +
-                "speedup=${"%.2f".format(baseDistinctMs / newDistinctMs)}x"
+            "BITMAP_BENCH[distinct count=$pngCount size=${size}x$size cores=$cores]:\n" +
+                "  serial(mutex):  ${"%.2f".format(baseDistinctMs)}ms decodes=$baseDistinctDecodes peak=$baseDistinctPeak estPeakInFlight=${baseDistinctPeak * perDecodeKb}KB\n" +
+                "  bounded(max=2): ${"%.2f".format(bound2Ms)}ms decodes=$bound2Decodes peak=$bound2Peak estPeakInFlight=${bound2Peak * perDecodeKb}KB speedup=${"%.2f".format(baseDistinctMs / bound2Ms)}x\n" +
+                "  bounded(max=4): ${"%.2f".format(bound4Ms)}ms decodes=$bound4Decodes peak=$bound4Peak estPeakInFlight=${bound4Peak * perDecodeKb}KB speedup=${"%.2f".format(baseDistinctMs / bound4Ms)}x\n" +
+                "  unbounded(48):  ${"%.2f".format(unboundedMs)}ms decodes=$unboundedDecodes peak=$unboundedPeak estPeakInFlight=${unboundedPeak * perDecodeKb}KB speedup=${"%.2f".format(baseDistinctMs / unboundedMs)}x"
         )
         println(
             "BITMAP_BENCH[dup_storm reqs=${dupStorm.size} unique=4 cores=$cores]: " +
                 "baseline=${"%.2f".format(baseStormMs)}ms decodes=$baseStormDecodes peak=$baseStormPeak | " +
-                "dedup=${"%.2f".format(newStormMs)}ms decodes=$newStormDecodes peak=$newStormPeak | " +
+                "bounded(4)=${"%.2f".format(newStormMs)}ms decodes=$newStormDecodes peak=$newStormPeak | " +
                 "speedup=${"%.2f".format(baseStormMs / newStormMs)}x"
         )
 
-        assertEquals(pngCount, newDistinctDecodes)
+        assertEquals(pngCount, bound4Decodes)
+        assertEquals(pngCount, unboundedDecodes)
         assertEquals(4, newStormDecodes)
         assertEquals(1, baseDistinctPeak)
+        assertTrue(bound2Peak <= 2)
+        assertTrue(bound4Peak <= 4)
         if (cores > 1) {
-            assertTrue("Expected concurrent decodes > 1 on $cores-core host, got $newDistinctPeak", newDistinctPeak > 1)
+            assertTrue("Expected concurrent decodes > 1 on $cores-core host, got $bound4Peak", bound4Peak > 1)
         }
     }
 }
