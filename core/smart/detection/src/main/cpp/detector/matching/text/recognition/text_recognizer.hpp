@@ -78,7 +78,7 @@ namespace smartautoclicker {
         cv::Mat stripBuffer;
         cv::Mat paddedBuffer;
         OcrChwFloatBuffer chwBuffer;
-        OcrSharedLruCache<std::pair<std::string, float>> cropLruCache{64};
+        OcrPixelVerifiedCropCache<std::pair<std::string, float>> cropLruCache{128, 4u * 1024u * 1024u, 256u * 1024u};
 
         ncnn::Mat preprocessSlice(const cv::Mat& slice, bool isRtlAlphabet);
 

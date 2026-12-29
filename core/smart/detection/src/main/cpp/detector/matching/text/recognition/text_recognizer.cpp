@@ -112,7 +112,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
             }
             if (runtimeConfig.exactSharedCache) {
                 OcrSharedCacheKey key{digest.digest, crop.cols, crop.rows, recognitionModelId};
-                if (const auto* cached = cropLruCache.get(key)) {
+                if (const auto* cached = cropLruCache.getVerified(key, crop.data, crop.step, crop.channels())) {
                     if (outStats) ++outStats->sharedCacheHits;
                     if (paddleCtcIsNonBlankRecognition(cached->first, cached->second)) {
                         slotResults[i] = TextRecognizerResult{
@@ -173,7 +173,8 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
                     isolatedIndices.push_back(idx);
                 } else {
                     if (runtimeConfig.exactSharedCache) {
-                        cropLruCache.put(cacheKeys[idx], {r.text, r.confidence});
+                        const cv::Mat& packedCrop = detectionResults[idx].crop;
+                        cropLruCache.put(cacheKeys[idx], packedCrop.data, packedCrop.step, packedCrop.channels(), {r.text, r.confidence});
                     }
                     if (paddleCtcIsNonBlankRecognition(r.text, r.confidence)) {
                         slotResults[idx] = TextRecognizerResult{
@@ -314,7 +315,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeTextIndexed(
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
         if (runtimeConfig.exactSharedCache) {
-            cropLruCache.put(cacheKeys[idx], {recognizedText, confidence});
+            cropLruCache.put(cacheKeys[idx], crop.data, crop.step, crop.channels(), {recognizedText, confidence});
         }
         if (!paddleCtcIsNonBlankRecognition(recognizedText, confidence)) continue;
 

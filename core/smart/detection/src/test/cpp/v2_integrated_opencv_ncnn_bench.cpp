@@ -232,11 +232,20 @@ double median(std::vector<double> v) {
 void compareEventTraces(
         const std::vector<uint8_t>& base,
         const std::vector<uint8_t>& cand,
+        int eventsPerFrame,
+        const char* modeName,
         ScenarioStats& stats) {
     const size_t n = std::min(base.size(), cand.size());
     for (size_t i = 0; i < n; ++i) {
-        if (base[i] && !cand[i]) ++stats.fn;
-        else if (!base[i] && cand[i]) ++stats.fp;
+        if (base[i] != cand[i]) {
+            if (base[i] && !cand[i]) ++stats.fn;
+            else ++stats.fp;
+            int f = static_cast<int>(i) / std::max(1, eventsPerFrame);
+            int e = static_cast<int>(i) % std::max(1, eventsPerFrame);
+            std::printf("    [DIFF %s] frame=%d ev=%d base=%d cand=%d (%s)\n",
+                        modeName, f, e, static_cast<int>(base[i]), static_cast<int>(cand[i]),
+                        base[i] ? "FN" : "FP");
+        }
     }
 }
 
@@ -427,7 +436,10 @@ std::pair<ScenarioStats, std::vector<uint8_t>> runScenario(
     stats.hudHits = ocrStats.hudBankHits;
     stats.sharedCacheHits = ocrStats.sharedCacheHits;
 
-    if (baselineEventTrace) compareEventTraces(*baselineEventTrace, allEventFires, stats);
+    if (baselineEventTrace) {
+        const char* mname = (mode == Mode::ExactV2) ? "EXACT_V2" : (mode == Mode::FastV2) ? "FAST_V2" : "Baseline";
+        compareEventTraces(*baselineEventTrace, allEventFires, static_cast<int>(events.size()), mname, stats);
+    }
     return {stats, allEventFires};
 }
 
@@ -586,6 +598,26 @@ int main() {
             frames.push_back(std::move(fr));
         }
         runSuite("S4: Miss-Heavy 8 Textured + 4 Flat Storm (1080x1920, 100% changing)", frames, qs, evs);
+    }
+
+    // -------------------------------------------------------------------------------
+    // Workload 5: Pixel-Verified Exact Crop Cache Self-Test + Partially-Ticking Multi-Line ROI
+    // -------------------------------------------------------------------------------
+    {
+        // Verify 1-byte mutation under forced identical key is rejected (0% false hit risk)
+        OcrPixelVerifiedCropCache<std::pair<std::string, float>> pCache(4, 1024, 512);
+        std::vector<uint8_t> imgA(16 * 8 * 3, 120);
+        std::vector<uint8_t> imgB = imgA;
+        imgB[42] = 121; // 1-byte diff
+        OcrSharedCacheKey forcedKey{{0x1234, 0x5678}, 16, 8, "LATIN"};
+        pCache.put(forcedKey, imgA.data(), 16 * 3, 3, {"EXACT", 0.99f});
+        const auto* hitA = pCache.getVerified(forcedKey, imgA.data(), 16 * 3, 3);
+        const auto* hitB = pCache.getVerified(forcedKey, imgB.data(), 16 * 3, 3);
+        if (!hitA || hitB != nullptr || pCache.collisionsAvoided() != 1) {
+            std::cerr << "FATAL: OcrPixelVerifiedCropCache self-test failed!\n";
+            std::exit(4);
+        }
+        std::printf("\n[Self-Test] OcrPixelVerifiedCropCache: PASS (1-byte collision rejected, bytes=%zu)\n", pCache.byteSize());
     }
 
     std::printf("\n===================================================================================\n");

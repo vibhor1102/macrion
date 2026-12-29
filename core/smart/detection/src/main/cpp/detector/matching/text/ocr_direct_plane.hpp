@@ -235,6 +235,136 @@ private:
 };
 
 /**
+ * Byte-budgeted, pixel-verified exact LRU cache for OCR line crops.
+ *
+ * Unlike a pure digest-keyed cache, every lookup hit performs a row-by-row memcmp
+ * against the stored contiguous pixel snapshot so hash collisions are mathematically
+ * impossible (0% false-hit risk). Respects both maxEntries and maxBytes budgets.
+ */
+template <typename Value>
+class OcrPixelVerifiedCropCache {
+public:
+    struct Entry {
+        OcrSharedCacheKey key;
+        int channels = 0;
+        std::vector<uint8_t> pixels; // contiguous height * width * channels
+        Value value;
+    };
+
+    explicit OcrPixelVerifiedCropCache(
+            size_t maxEntries = 128,
+            size_t maxBytes = 4u * 1024u * 1024u,
+            size_t maxSingleCropBytes = 256u * 1024u)
+        : maxEntries_(maxEntries),
+          maxBytes_(maxBytes),
+          maxSingleCropBytes_(maxSingleCropBytes) {}
+
+    const Value* getVerified(
+            const OcrSharedCacheKey& key,
+            const uint8_t* data,
+            size_t rowStrideBytes,
+            int channels) {
+        if (!data || channels <= 0 || key.width <= 0 || key.height <= 0) {
+            ++misses_;
+            return nullptr;
+        }
+        auto it = map_.find(key);
+        if (it == map_.end()) {
+            ++misses_;
+            return nullptr;
+        }
+        Entry& e = *it->second;
+        const size_t rowBytes = static_cast<size_t>(key.width) * static_cast<size_t>(channels);
+        if (e.channels != channels || e.pixels.size() != rowBytes * static_cast<size_t>(key.height)) {
+            ++collisionsAvoided_;
+            ++misses_;
+            return nullptr;
+        }
+        for (int y = 0; y < key.height; ++y) {
+            if (std::memcmp(
+                    e.pixels.data() + static_cast<size_t>(y) * rowBytes,
+                    data + static_cast<size_t>(y) * rowStrideBytes,
+                    rowBytes) != 0) {
+                ++collisionsAvoided_;
+                ++misses_;
+                return nullptr;
+            }
+        }
+        ++hits_;
+        order_.splice(order_.begin(), order_, it->second);
+        return &e.value;
+    }
+
+    void put(
+            const OcrSharedCacheKey& key,
+            const uint8_t* data,
+            size_t rowStrideBytes,
+            int channels,
+            Value value) {
+        if (maxEntries_ == 0 || maxBytes_ == 0 || !data || channels <= 0 || key.width <= 0 || key.height <= 0) {
+            return;
+        }
+        const size_t rowBytes = static_cast<size_t>(key.width) * static_cast<size_t>(channels);
+        const size_t totalBytes = rowBytes * static_cast<size_t>(key.height);
+        if (totalBytes > maxSingleCropBytes_ || totalBytes > maxBytes_) return;
+
+        auto it = map_.find(key);
+        if (it != map_.end()) {
+            currentBytes_ -= it->second->pixels.size();
+            order_.erase(it->second);
+            map_.erase(it);
+        }
+
+        while (!order_.empty() && (order_.size() >= maxEntries_ || currentBytes_ + totalBytes > maxBytes_)) {
+            currentBytes_ -= order_.back().pixels.size();
+            map_.erase(order_.back().key);
+            order_.pop_back();
+        }
+
+        Entry e;
+        e.key = key;
+        e.channels = channels;
+        e.pixels.resize(totalBytes);
+        for (int y = 0; y < key.height; ++y) {
+            std::memcpy(
+                    e.pixels.data() + static_cast<size_t>(y) * rowBytes,
+                    data + static_cast<size_t>(y) * rowStrideBytes,
+                    rowBytes);
+        }
+        e.value = std::move(value);
+        currentBytes_ += totalBytes;
+        order_.emplace_front(std::move(e));
+        map_.emplace(order_.front().key, order_.begin());
+    }
+
+    void clear() {
+        map_.clear();
+        order_.clear();
+        currentBytes_ = 0;
+        hits_ = 0;
+        misses_ = 0;
+        collisionsAvoided_ = 0;
+    }
+
+    size_t size() const noexcept { return order_.size(); }
+    size_t byteSize() const noexcept { return currentBytes_; }
+    uint64_t hits() const noexcept { return hits_; }
+    uint64_t misses() const noexcept { return misses_; }
+    uint64_t collisionsAvoided() const noexcept { return collisionsAvoided_; }
+
+private:
+    size_t maxEntries_;
+    size_t maxBytes_;
+    size_t maxSingleCropBytes_;
+    size_t currentBytes_ = 0;
+    std::list<Entry> order_;
+    std::unordered_map<OcrSharedCacheKey, typename std::list<Entry>::iterator, OcrSharedCacheKeyHash> map_;
+    uint64_t hits_ = 0;
+    uint64_t misses_ = 0;
+    uint64_t collisionsAvoided_ = 0;
+};
+
+/**
  * Reusable contiguous CHW float32 tensor buffer (3 planes: R, G, B).
  * Eliminates repeated cv::cvtColor, cv::Mat padding, and ncnn::Mat::from_pixels allocations.
  */
