@@ -742,9 +742,14 @@ class AssetVaultAndAtlasTest {
         val gcJob = async(Dispatchers.IO) {
             vault.runGarbageCollection(compactAtlasIfNeeded = false, sweepOrphans = false)
         }
+        val closeAttempting = CountDownLatch(1)
         val closeJob = try {
             assertTrue("Timed out waiting for GC pause", gcPaused.await(5, TimeUnit.SECONDS))
-            val closer = async(Dispatchers.IO) { vault.close() }
+            val closer = async(Dispatchers.IO) {
+                closeAttempting.countDown()
+                vault.close()
+            }
+            assertTrue("Timed out waiting for closer readiness", closeAttempting.await(5, TimeUnit.SECONDS))
             Thread.sleep(30)
             assertFalse("close() must wait for active GC to finish", closer.isCompleted)
             resumeGc.countDown()

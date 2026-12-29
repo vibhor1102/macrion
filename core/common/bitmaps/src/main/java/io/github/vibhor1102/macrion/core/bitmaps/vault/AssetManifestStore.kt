@@ -449,7 +449,7 @@ class AssetManifestStore(
         if (ownerPrefix.isEmpty()) return emptyList()
         db.beginTransactionNonExclusive()
         try {
-            val prefixLen = ownerPrefix.length
+            val prefixLen = ownerPrefix.codePointCount(0, ownerPrefix.length)
             val stagedDigests = ArrayList<String>()
             // Use substr() for exact, case-sensitive, literal prefix matching (LIKE ignores ASCII case and wildcards).
             db.rawQuery(
