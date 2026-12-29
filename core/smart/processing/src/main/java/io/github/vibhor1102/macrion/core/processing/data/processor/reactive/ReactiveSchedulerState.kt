@@ -173,14 +173,10 @@ internal class ReactiveSchedulerState(
 
     fun markScreenConditionIdsInvalidated(conditionIds: Collection<Identifier>) {
         if (conditionIds.isEmpty()) return
-        for (slot in 0 until graph.screenCount) {
-            if (!getBit(screenCacheUnfulfilledBits, slot)) continue
-            val eventConditionIds = graph.screenConditionIds[slot]
-            for (id in conditionIds) {
-                if (id in eventConditionIds) {
-                    clearBit(screenCacheUnfulfilledBits, slot)
-                    break
-                }
+        for (id in conditionIds) {
+            val slots = graph.conditionIdToScreenSlots[id] ?: continue
+            for (slot in slots) {
+                clearBit(screenCacheUnfulfilledBits, slot)
             }
         }
     }

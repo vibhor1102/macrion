@@ -58,6 +58,7 @@ internal class CompiledScenarioGraph(
     val counterToTriggerSlots: Array<IntArray>
     val counterToNumberScreenSlots: Array<IntArray>
     val broadcastToTriggerSlots: Array<IntArray>
+    val conditionIdToScreenSlots: Map<Identifier, IntArray>
 
     val triggerHasCounter: BooleanArray = BooleanArray(triggerCount)
     val triggerHasBroadcast: BooleanArray = BooleanArray(triggerCount)
@@ -87,6 +88,7 @@ internal class CompiledScenarioGraph(
         val counterTriggers = Array(counters.size) { mutableSetOf<Int>() }
         val counterNumberScreens = Array(counters.size) { mutableSetOf<Int>() }
         val broadcastTriggers = mutableListOf<MutableSet<Int>>()
+        val conditionScreens = mutableMapOf<Identifier, MutableSet<Int>>()
 
         for (slot in 0 until triggerCount) {
             val event = triggerEvents[slot]
@@ -133,6 +135,7 @@ internal class CompiledScenarioGraph(
         for (slot in 0 until screenCount) {
             val event = screenEvents[slot]
             for (condition in event.conditions) {
+                conditionScreens.getOrPut(condition.id) { mutableSetOf() }.add(slot)
                 if (condition is ScreenCondition.Number) {
                     val operand = condition.counterValue
                     if (operand is CounterOperationValue.Counter) {
@@ -147,6 +150,7 @@ internal class CompiledScenarioGraph(
         counterToTriggerSlots = Array(counters.size) { counterTriggers[it].toIntArray() }
         counterToNumberScreenSlots = Array(counters.size) { counterNumberScreens[it].toIntArray() }
         broadcastToTriggerSlots = Array(broadcastTriggers.size) { broadcastTriggers[it].toIntArray() }
+        conditionIdToScreenSlots = conditionScreens.mapValues { it.value.toIntArray() }
 
         hasAnyTimers = timerMap.isNotEmpty()
         hasAnyBroadcasts = broadcastTriggers.isNotEmpty()
