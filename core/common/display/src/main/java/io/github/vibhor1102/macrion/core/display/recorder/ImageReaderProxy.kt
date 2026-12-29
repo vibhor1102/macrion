@@ -42,20 +42,19 @@ internal class ImageReaderProxy @Inject constructor(
     private var frameGeneration: Long = 0L
 
     /**
-     * A pixels row in an image.
-     * Kept to avoid instantiating a new array at each image. It is reset at each [resize] call.
+     * Reusable ARGB frame buffer for the pure-JVM fallback when native direct-buffer copy is
+     * unavailable (e.g. non-direct buffers or JVM tests). Cleared on [resize] and [close].
      */
-    private var copyImageRow: IntArray? = null
+    private var fallbackArgbPixels: IntArray? = null
 
     val surface: Surface
         get() = imageReader!!.surface
 
     fun resize(size: Point) {
-        val row = IntArray(size.x)
         val replacement = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
         val previous = imageReader
         imageReader = replacement
-        copyImageRow = row
+        fallbackArgbPixels = null
         lastFrame = null
         frameGeneration++
         previous?.close()
@@ -66,7 +65,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = null
         lastFrame = null
         frameGeneration++
-        copyImageRow = null
+        fallbackArgbPixels = null
         reader?.close()
     }
 
@@ -114,7 +113,9 @@ internal class ImageReaderProxy @Inject constructor(
 
     private fun Image.toBitmap(reuseRecorderBitmap: Boolean): Bitmap {
         val plane = planes[0]
-        val pixels = plane.buffer.slice().order(ByteOrder.BIG_ENDIAN)
+        val rawBuffer = plane.buffer
+        val rawOffset = rawBuffer.position()
+        val pixels = rawBuffer.slice().order(ByteOrder.BIG_ENDIAN)
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         val rowBytes = (width - 1L) * pixelStride + BYTES_PER_PIXEL
@@ -127,7 +128,7 @@ internal class ImageReaderProxy @Inject constructor(
             else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             require(bitmap.width == width && bitmap.height == height)
-            copyFramePixels(bitmap, pixels, rowBytes, rowStride, pixelStride)
+            copyFramePixels(bitmap, rawBuffer, rawOffset, pixels, rowBytes, rowStride, pixelStride)
             return bitmap
         } catch (error: Throwable) {
             if (!reuseRecorderBitmap) bitmap.recycle()
@@ -137,6 +138,8 @@ internal class ImageReaderProxy @Inject constructor(
 
     private fun copyFramePixels(
         bitmap: Bitmap,
+        rawBuffer: ByteBuffer,
+        rawOffset: Int,
         pixels: ByteBuffer,
         rowBytes: Long,
         rowStride: Int,
@@ -151,32 +154,45 @@ internal class ImageReaderProxy @Inject constructor(
             }
         }
 
-        val row = copyImageRow?.takeIf { it.size == bitmap.width }
-            ?: IntArray(bitmap.width).also { copyImageRow = it }
-        copyRgbaRows(pixels, rowStride, pixelStride, row, bitmap)
+        if (NativeFrameCopy.tryCopy(rawBuffer, rawOffset, rowStride, pixelStride, bitmap)) {
+            return
+        }
+
+        copyRgbaRowsWithSetPixels(pixels, rowStride, pixelStride, bitmap)
     }
 
-    private fun copyRgbaRows(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, row: IntArray, bitmap: Bitmap) {
+    private fun copyRgbaRowsWithSetPixels(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, bitmap: Bitmap) {
+        val width = bitmap.width
+        val height = bitmap.height
+        val totalPixels = width * height
+        val argb = fallbackArgbPixels?.takeIf { it.size == totalPixels }
+            ?: IntArray(totalPixels).also { fallbackArgbPixels = it }
         val packed = if (pixelStride == BYTES_PER_PIXEL && rowStride % BYTES_PER_PIXEL == 0) {
             pixels.asIntBuffer()
         } else null
 
-        for (y in 0 until bitmap.height) {
+        var dstIndex = 0
+        for (y in 0 until height) {
             val rowStart = y * rowStride
             if (packed != null) {
                 packed.position(rowStart / BYTES_PER_PIXEL)
-                packed.get(row)
+                packed.get(argb, dstIndex, width)
             } else {
-                for (x in row.indices) row[x] = pixels.getInt(rowStart + x * pixelStride)
+                for (x in 0 until width) {
+                    argb[dstIndex + x] = pixels.getInt(rowStart + x * pixelStride)
+                }
             }
 
             // ImageReader supplies RGBA bytes. Bitmap.setPixels takes ARGB integers.
-            for (x in row.indices) {
-                val rgba = row[x]
-                row[x] = (rgba ushr 8) or (rgba shl 24)
+            for (x in 0 until width) {
+                val rgba = argb[dstIndex + x]
+                argb[dstIndex + x] = (rgba ushr 8) or (rgba shl 24)
             }
-            bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
+            dstIndex += width
         }
+
+        // Single JNI transition for the whole frame instead of one setPixels call per row.
+        bitmap.setPixels(argb, 0, width, 0, 0, width, height)
     }
 }
 
