@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import io.github.vibhor1102.macrion.feature.tutorial.R as TutorialR
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,7 +111,7 @@ internal fun ComposeScenarioList(
                     if (menu.selectAllItemState.visible) ScenarioToolbarButton(R.drawable.ic_select_all, R.string.menu_item_title_select_all, menu.selectAllItemState.enabled, onSelectAll)
                     if (menu.importExportItemState.visible) ScenarioToolbarButton(R.drawable.ic_load, R.string.menu_item_title_import, menu.importExportItemState.enabled, onImportExport)
                     if (menu.searchItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_search, R.string.menu_item_title_search, menu.searchItemState.enabled, onSearchRequested)
-                    if (menu.tutorialsItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_tutorials, R.string.menu_item_title_tutorials, menu.tutorialsItemState.enabled, onTutorials)
+                    if (menu.tutorialsItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_tutorials, TutorialR.string.tutorial_category_root_name, menu.tutorialsItemState.enabled, onTutorials)
                     if (menu.settingsItemState.visible) ScenarioToolbarButton(UiR.drawable.ic_settings, R.string.menu_item_title_settings, menu.settingsItemState.enabled, onSettings)
                 },
             )

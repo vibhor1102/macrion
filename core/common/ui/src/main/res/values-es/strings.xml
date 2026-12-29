@@ -169,4 +169,5 @@
     <string name="message_gesture_execution_paused">No se confirmó el gesto táctil. Escenario en pausa.</string>
     <string name="error_dialog_message_scenario_saving">Su escenario no se puede guardar debido a un error interno.\n¿Quiere modificarlo o cancelar todas sus modificaciones?</string>
     <string name="message_scenario_list_load_retrying">No se pudieron cargar los escenarios. Reintentando…</string>
+    <string name="content_desc_toggle_overlay_visibility">Ocultar o mostrar la superposición</string>
 </resources>
