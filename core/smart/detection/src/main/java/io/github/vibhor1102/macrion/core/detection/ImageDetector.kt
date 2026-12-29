@@ -131,6 +131,20 @@ interface ImageDetector : AutoCloseable {
     fun clearPreparedTemplates() {}
 
     /**
+     * Opt-in textured-template search mode:
+     * - 0: Disabled (baseline OpenCV matching, default)
+     * - 1: ExactIntegral (provably exact zero-downsampling shared-integral search)
+     * - 2: FastPyramid4Tier (opt-in 8x->4x->2x->exact-1x register-tiled pyramid with verified fallback)
+     */
+    fun setSharedTexturedMode(mode: Int) {}
+
+    /** Returns the active opt-in textured-template search mode (0, 1, or 2). */
+    fun getSharedTexturedMode(): Int = 0
+
+    /** Returns the path code executed by the most recent textured template match (for diagnostics/tests). */
+    fun getLastSharedTexturedPathUsed(): Int = 0
+
+    /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
      */

@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "shared_textured_engine.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,8 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        shared_exp::TexturedSearchMode sharedTexturedMode = shared_exp::TexturedSearchMode::Disabled;
+        int lastSharedPathUsed = 0;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -43,6 +46,9 @@ namespace smartautoclicker {
 
     public:
         void reset();
+        void setSharedTexturedMode(shared_exp::TexturedSearchMode mode) { sharedTexturedMode = mode; }
+        [[nodiscard]] shared_exp::TexturedSearchMode getSharedTexturedMode() const { return sharedTexturedMode; }
+        [[nodiscard]] int getLastSharedPathUsed() const { return lastSharedPathUsed; }
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
                 const cv::Rect& conditionRoi,
@@ -51,7 +57,8 @@ namespace smartautoclicker {
                 const ScreenImage& screenImage,
                 const ConditionImage& condition,
                 const cv::Rect& detectionArea,
-                int threshold);
+                int threshold,
+                shared_exp::QueryCacheState* queryCache = nullptr);
 
         TemplateMatchingResult* getMatchingResults();
 

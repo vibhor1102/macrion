@@ -14,31 +14,66 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define MACRION_HAS_NEON 1
+#else
+#define MACRION_HAS_NEON 0
+#endif
+
 #if defined(__AVX2__)
 #include <immintrin.h>
+#define MACRION_HAS_AVX2 1
+#else
+#define MACRION_HAS_AVX2 0
 #endif
 
 #include "hsv_window_search.hpp"
 
 namespace smartautoclicker::shared_exp {
 
+/**
+ * Explicit mode selection separating provably exact search from opt-in fast heuristic pyramid.
+ *
+ * - Disabled (0):        Original baseline OpenCV matchTemplate + HSV search.
+ * - ExactIntegral (1):   Provably exact zero-downsampling search using shared 1x sum/sqsum
+ *                        integrals and energy-sorted Cauchy-Schwarz early rejection with
+ *                        conservative rounding margin and exact OpenCV fallback on degenerate inputs.
+ * - FastPyramid4Tier (2): Opt-in 8x->4x->2x->exact-1x register-tiled pyramid (NEON/AVX2/scalar).
+ *                        Automatically routes tiny, low-retention, high-frequency, or extreme-threshold
+ *                        templates to exact 1x fallback, and verifies every surviving coarse peak at
+ *                        exact 1x resolution with exact HSV gating and raster argmax tie-breaking.
+ *                        Exposed separately as opt-in because sub-pixel aliasing on adversarial inputs
+ *                        is not mathematically zero-FN without full-resolution verification.
+ */
+enum class TexturedSearchMode : int {
+    Disabled = 0,
+    ExactIntegral = 1,
+    FastPyramid4Tier = 2,
+};
+
 struct ExactMatchResult {
     bool found = false;
     int x = 0;
     int y = 0;
     double score = -std::numeric_limits<double>::infinity();
+    bool hasBestIneligible = false;
+    int bestIneligibleX = 0;
+    int bestIneligibleY = 0;
+    double bestIneligibleScore = -std::numeric_limits<double>::infinity();
     uint64_t coarseCellsEvaluated = 0;
     uint64_t coarsePeaks = 0;
     uint64_t stage2Survived = 0;
     uint64_t fineCandidatesChecked = 0;
     uint64_t hsvChecks = 0;
-    int pathUsed = 0; // 1=shared-4x->2x->1x, 2=shared-2x->1x, 3=exact-1x-fallback, 4=static-tile-cache, 5=shared-8x->4x->2x->1x
+    int pathUsed = 0; // 0=disabled/baseline, 1=4x->2x->1x, 2=2x->1x, 3=exact-1x-opencv-fallback, 4=static-tile-cache, 5=8x->4x->2x->1x, 6=exact-1x-integral
 };
 
 struct FramePerfBreakdown {
     double tileGridMs = 0.0;
     double ensure4xMs = 0.0;
     double ensure2xMs = 0.0;
+    double ensure1xMs = 0.0;
     double coarseScanMs = 0.0;
     double stage2Ms = 0.0;
     double refine1xMs = 0.0;
@@ -58,6 +93,9 @@ inline std::array<double, 3> computeExactHsvMean(
     return {m[0], m[1], m[2]};
 }
 
+/**
+ * Self-contained 64x64 dirty-tile version grid for exact static ROI reuse.
+ */
 struct SimpleTileGrid {
     static constexpr int kTileSize = 64;
     int width = 0;
@@ -69,15 +107,33 @@ struct SimpleTileGrid {
     std::vector<uint64_t> tileVersion;
     std::vector<uint64_t> rowMaxVersion;
 
+    void reset() {
+        width = 0;
+        height = 0;
+        gridW = 0;
+        gridH = 0;
+        currentGen = 0;
+        hashes.clear();
+        tileVersion.clear();
+        rowMaxVersion.clear();
+    }
+
     void update(const cv::Mat& rgba, bool forceReset = false) {
+        if (rgba.empty() || rgba.type() != CV_8UC4) {
+            reset();
+            return;
+        }
         const int W = rgba.cols;
         const int H = rgba.rows;
         const int gw = (W + kTileSize - 1) / kTileSize;
         const int gh = (H + kTileSize - 1) / kTileSize;
         const size_t n = static_cast<size_t>(gw) * gh;
-        const bool reset = forceReset || W != width || H != height || hashes.size() != n;
-        if (reset) {
-            width = W; height = H; gridW = gw; gridH = gh;
+        const bool doReset = forceReset || W != width || H != height || hashes.size() != n;
+        if (doReset) {
+            width = W;
+            height = H;
+            gridW = gw;
+            gridH = gh;
             currentGen = 1;
             hashes.assign(n, 0);
             tileVersion.assign(n, 1);
@@ -110,7 +166,7 @@ struct SimpleTileGrid {
                     }
                 }
                 const size_t idx = static_cast<size_t>(ty) * gw + tx;
-                if (reset || hashes[idx] != h) {
+                if (doReset || hashes[idx] != h) {
                     hashes[idx] = h;
                     tileVersion[idx] = currentGen;
                     rMax = currentGen;
@@ -121,7 +177,7 @@ struct SimpleTileGrid {
     }
 
     bool isRectDirtySince(const cv::Rect& rect, uint64_t lastGen) const {
-        if (lastGen == 0 || lastGen > currentGen) return true;
+        if (lastGen == 0 || lastGen > currentGen || width <= 0 || height <= 0) return true;
         if (lastGen == currentGen) return false;
         const int tx0 = std::max(0, rect.x / kTileSize);
         const int ty0 = std::max(0, rect.y / kTileSize);
@@ -155,15 +211,28 @@ struct CoarseLevelData {
     int k1 = 0, k2 = 0;
     float remNormK1 = 0.0f, remNormK2 = 0.0f;
     float recommendedMargin = 0.25f;
+
+    size_t byteSize() const {
+        return (tplU8.empty() ? 0 : tplU8.total() * tplU8.elemSize())
+                + rowOrder.size() * sizeof(int)
+                + zmData.size() * sizeof(float)
+                + zmRowMajor.size() * sizeof(float)
+                + prefSumT.size() * sizeof(float)
+                + remNorm.size() * sizeof(float);
+    }
 };
 
 struct SharedFrameContext {
     uint64_t frameGen = 0;
+    int lastWidth = 0;
+    int lastHeight = 0;
     cv::Mat rgba;
     cv::Mat gray;
     const SimpleTileGrid* tileGrid = nullptr;
+    SimpleTileGrid ownedTileGrid;
+    bool ownedTileGridUpdated = false;
 
-    // Shared 8x pyramid (135x240 = 32 KB U8, 129 KB F32 -> 100% L1/L2 resident!)
+    // Shared 8x pyramid (135x240 = 32 KB U8, 129 KB F32 on 1080x1920 -> L1/L2 resident)
     bool has8x = false;
     int w8 = 0, h8 = 0;
     cv::Mat gray8x;
@@ -171,7 +240,7 @@ struct SharedFrameContext {
     std::vector<uint32_t> sum8x;
     std::vector<uint64_t> sqsum8x;
 
-    // Shared 4x pyramid (270x480 = 130 KB U8, 518 KB F32 -> L2/L3 resident!)
+    // Shared 4x pyramid (270x480 = 130 KB U8, 518 KB F32 -> L2/L3 resident)
     bool has4x = false;
     int w4 = 0, h4 = 0;
     cv::Mat gray4x;
@@ -179,13 +248,20 @@ struct SharedFrameContext {
     std::vector<uint32_t> sum4x;
     std::vector<uint64_t> sqsum4x;
 
-    // Shared 2x pyramid (540x960 -> Stage-2 peak filtering & small templates!)
+    // Shared 2x pyramid (540x960 -> Stage-2 peak filtering & small templates)
     bool has2x = false;
     int w2 = 0, h2 = 0;
     cv::Mat gray2x;
     cv::Mat gray2xF32;
     std::vector<uint32_t> sum2x;
     std::vector<uint64_t> sqsum2x;
+
+    // Shared 1x exact integrals + float32 buffer (for provably exact ExactIntegral mode)
+    bool has1x = false;
+    int w1 = 0, h1 = 0;
+    cv::Mat gray1xF32;
+    std::vector<uint32_t> sum1x;
+    std::vector<uint64_t> sqsum1x;
 
     // Reusable scratch buffers (zero steady-state heap allocation)
     cv::Mat scratchRgb;
@@ -197,16 +273,53 @@ struct SharedFrameContext {
 
     FramePerfBreakdown* perf = nullptr;
 
+    void invalidate() {
+        frameGen = 0;
+        rgba.release();
+        gray.release();
+        has8x = false;
+        has4x = false;
+        has2x = false;
+        has1x = false;
+        ownedTileGridUpdated = false;
+        tileGrid = nullptr;
+        peaks.clear();
+    }
+
     void beginFrame(uint64_t gen, const cv::Mat& screenRgba, const cv::Mat& screenGray,
-                    const SimpleTileGrid* grid = nullptr, FramePerfBreakdown* p = nullptr) {
+                    const SimpleTileGrid* externalGrid = nullptr, FramePerfBreakdown* p = nullptr) {
+        if (gen == frameGen && frameGen != 0 && !rgba.empty() && !gray.empty() &&
+                rgba.cols == screenRgba.cols && rgba.rows == screenRgba.rows &&
+                rgba.data == screenRgba.data) {
+            perf = p;
+            if (externalGrid != nullptr) tileGrid = externalGrid;
+            return;
+        }
+        const bool dimsChanged = (screenGray.cols != lastWidth || screenGray.rows != lastHeight);
+        if (dimsChanged) {
+            ownedTileGrid.reset();
+            lastWidth = screenGray.cols;
+            lastHeight = screenGray.rows;
+        }
         frameGen = gen;
         rgba = screenRgba;
         gray = screenGray;
-        tileGrid = grid;
+        tileGrid = externalGrid;
+        ownedTileGridUpdated = false;
         perf = p;
         has8x = false;
         has4x = false;
         has2x = false;
+        has1x = false;
+    }
+
+    const SimpleTileGrid* ensureTileGrid() {
+        if (tileGrid != nullptr) return tileGrid;
+        if (!ownedTileGridUpdated && !rgba.empty()) {
+            ownedTileGrid.update(rgba, ownedTileGrid.currentGen == 0);
+            ownedTileGridUpdated = true;
+        }
+        return ownedTileGridUpdated ? &ownedTileGrid : nullptr;
     }
 
     static void buildIntegrals(const cv::Mat& img, std::vector<uint32_t>& sumV, std::vector<uint64_t>& sqV) {
@@ -269,6 +382,15 @@ struct SharedFrameContext {
         buildIntegrals(gray2x, sum2x, sqsum2x);
         has2x = true;
     }
+
+    void ensure1x() {
+        if (has1x) return;
+        w1 = gray.cols;
+        h1 = gray.rows;
+        gray.convertTo(gray1xF32, CV_32F);
+        buildIntegrals(gray, sum1x, sqsum1x);
+        has1x = true;
+    }
 };
 
 struct PreparedTemplate {
@@ -276,19 +398,43 @@ struct PreparedTemplate {
     int height = 0;
     int area = 0;
     cv::Mat grayU8;
+    double mean1x = 0.0;
     double std1x = 0.0;
+    double norm1x = 0.0;
     std::array<double, 3> hsvMean{};
 
+    // Exact 1x energy-sorted representation (for provably exact ExactIntegral mode)
+    bool hasExact1x = false;
+    std::vector<int> rowOrder1x;
+    std::vector<float> zm1xData;
+    std::vector<double> prefSumT1x;
+    std::vector<double> remNorm1x;
+    int k1_1x = 0;
+    int k2_1x = 0;
+
+    // Reusable coarse levels (for opt-in FastPyramid4Tier mode)
     CoarseLevelData lvl8x;
     CoarseLevelData lvl4x;
     CoarseLevelData lvl2x;
+
+    size_t byteSize() const {
+        return sizeof(PreparedTemplate)
+                + (grayU8.empty() ? 0 : grayU8.total() * grayU8.elemSize())
+                + rowOrder1x.size() * sizeof(int)
+                + zm1xData.size() * sizeof(float)
+                + prefSumT1x.size() * sizeof(double)
+                + remNorm1x.size() * sizeof(double)
+                + lvl8x.byteSize()
+                + lvl4x.byteSize()
+                + lvl2x.byteSize();
+    }
 
     static CoarseLevelData buildCoarseLevel(const cv::Mat& gray1x, double mean1x, double std1x, int scale) {
         CoarseLevelData lv;
         lv.scale = scale;
         const int tw = gray1x.cols;
         const int th = gray1x.rows;
-        const int minSide = (scale == 8) ? 88 : (scale * 6);
+        const int minSide = (scale == 8) ? 88 : ((scale == 4) ? 32 : 24);
         if (std::min(tw, th) < minSide || std1x <= 1.0) return lv;
 
         lv.w = std::max(1, tw / scale);
@@ -317,7 +463,6 @@ struct PreparedTemplate {
         }
         lv.norm = static_cast<float>(std::sqrt(totE));
 
-        // Sample sub-pixel shift self-correlation (for scale=8 sample every 2px for fast prepare).
         const int pad = scale;
         const int step = (scale == 8) ? 2 : 1;
         cv::Mat padded(th + pad * 2, tw + pad * 2, CV_8U, cv::Scalar(static_cast<int>(std::lround(mean1x))));
@@ -369,27 +514,70 @@ struct PreparedTemplate {
         return lv;
     }
 
-    static PreparedTemplate prepare(const cv::Mat& rgba, const cv::Mat& gray) {
+    static PreparedTemplate prepareFromGrayAndHsv(const cv::Mat& gray, const std::array<double, 3>& hsvMeanVal) {
         PreparedTemplate t;
         t.width = gray.cols;
         t.height = gray.rows;
         t.area = t.width * t.height;
         t.grayU8 = gray.clone();
+        t.hsvMean = hsvMeanVal;
 
+        cv::Scalar m1, sd1;
+        cv::meanStdDev(gray, m1, sd1);
+        t.mean1x = m1[0];
+        t.std1x = sd1[0];
+
+        if (t.width > 0 && t.height > 0 && t.std1x > 0.0) {
+            cv::Mat f1;
+            gray.convertTo(f1, CV_32F);
+            cv::Mat zm1 = f1 - static_cast<float>(t.mean1x);
+            std::vector<double> rowE(t.height, 0.0);
+            double totE = 0.0;
+            for (int r = 0; r < t.height; ++r) {
+                const float* p = zm1.ptr<float>(r);
+                for (int c = 0; c < t.width; ++c) rowE[r] += static_cast<double>(p[c]) * p[c];
+                totE += rowE[r];
+            }
+            if (totE > 0.0 && std::isfinite(totE)) {
+                t.norm1x = std::sqrt(totE);
+                t.rowOrder1x.resize(t.height);
+                std::iota(t.rowOrder1x.begin(), t.rowOrder1x.end(), 0);
+                std::sort(t.rowOrder1x.begin(), t.rowOrder1x.end(), [&](int a, int b) { return rowE[a] > rowE[b]; });
+                t.zm1xData.resize(t.area);
+                t.prefSumT1x.resize(t.height);
+                t.remNorm1x.resize(t.height);
+                double cumE = 0.0, cumS = 0.0;
+                for (int k = 0; k < t.height; ++k) {
+                    const int r = t.rowOrder1x[k];
+                    const float* p = zm1.ptr<float>(r);
+                    for (int c = 0; c < t.width; ++c) {
+                        t.zm1xData[static_cast<size_t>(k) * t.width + c] = p[c];
+                        cumS += static_cast<double>(p[c]);
+                    }
+                    cumE += rowE[r];
+                    t.prefSumT1x[k] = cumS;
+                    t.remNorm1x[k] = std::sqrt(std::max(0.0, totE - cumE));
+                }
+                t.k1_1x = 0;
+                while (t.k1_1x + 1 < t.height && t.remNorm1x[t.k1_1x] > 0.80 * t.norm1x) ++t.k1_1x;
+                t.k2_1x = t.k1_1x;
+                while (t.k2_1x + 1 < t.height && t.remNorm1x[t.k2_1x] > 0.45 * t.norm1x) ++t.k2_1x;
+                t.hasExact1x = true;
+            }
+        }
+
+        t.lvl2x = buildCoarseLevel(gray, t.mean1x, t.std1x, 2);
+        t.lvl4x = buildCoarseLevel(gray, t.mean1x, t.std1x, 4);
+        t.lvl8x = buildCoarseLevel(gray, t.mean1x, t.std1x, 8);
+        return t;
+    }
+
+    static PreparedTemplate prepare(const cv::Mat& rgba, const cv::Mat& gray) {
         cv::Mat rgb, hsv;
         cv::cvtColor(rgba, rgb, cv::COLOR_RGBA2RGB);
         cv::cvtColor(rgb, hsv, cv::COLOR_RGB2HSV);
         const cv::Scalar mHsv = cv::mean(hsv);
-        t.hsvMean = {mHsv[0], mHsv[1], mHsv[2]};
-
-        cv::Scalar m1, sd1;
-        cv::meanStdDev(gray, m1, sd1);
-        t.std1x = sd1[0];
-
-        t.lvl2x = buildCoarseLevel(gray, m1[0], t.std1x, 2);
-        t.lvl4x = buildCoarseLevel(gray, m1[0], t.std1x, 4);
-        t.lvl8x = buildCoarseLevel(gray, m1[0], t.std1x, 8);
-        return t;
+        return prepareFromGrayAndHsv(gray, {mHsv[0], mHsv[1], mHsv[2]});
     }
 };
 
@@ -402,13 +590,37 @@ struct QueryCacheState {
     void invalidate() { valid = false; lastFrameGen = 0; }
 };
 
+/**
+ * Portable float32 dot product accelerated with ARM64 NEON or x86_64 AVX2/FMA.
+ */
 inline float dotF32(const float* a, const float* b, int n) {
-#if defined(__AVX2__)
+#if MACRION_HAS_NEON
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+        const float32x4_t va = vld1q_f32(a + i);
+        const float32x4_t vb = vld1q_f32(b + i);
+#if defined(__aarch64__)
+        acc = vfmaq_f32(acc, va, vb);
+#else
+        acc = vmlaq_f32(acc, va, vb);
+#endif
+    }
+#if defined(__aarch64__)
+    float sum = vaddvq_f32(acc);
+#else
+    float32x2_t sum2 = vadd_f32(vget_low_f32(acc), vget_high_f32(acc));
+    sum2 = vpadd_f32(sum2, sum2);
+    float sum = vget_lane_f32(sum2, 0);
+#endif
+    for (; i < n; ++i) sum += a[i] * b[i];
+    return sum;
+#elif MACRION_HAS_AVX2
     __m256 acc = _mm256_setzero_ps();
     int i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m256 va = _mm256_loadu_ps(a + i);
-        __m256 vb = _mm256_loadu_ps(b + i);
+        const __m256 va = _mm256_loadu_ps(a + i);
+        const __m256 vb = _mm256_loadu_ps(b + i);
 #if defined(__FMA__)
         acc = _mm256_fmadd_ps(va, vb, acc);
 #else
@@ -469,6 +681,14 @@ inline float maxLocalCoarseNcc(
     return best;
 }
 
+/**
+ * Exact full-resolution OpenCV baseline fallback matching Macrion's exact semantics:
+ * - effectiveThreshold = max(threshold, 1)
+ * - minimumConfidence = (100.0 - effectiveThreshold) / 100.0
+ * - strict rank > minimumConfidence, std::isfinite(rank)
+ * - HSV mean diff <= effectiveThreshold
+ * - first-in-raster tie-breaking on equal rank
+ */
 inline ExactMatchResult runExactOpenCvFallback(
         SharedFrameContext& ctx,
         const PreparedTemplate& tpl,
@@ -481,7 +701,7 @@ inline ExactMatchResult runExactOpenCvFallback(
     const double minConf = (100.0 - effThresh) / 100.0;
     const cv::Mat grayCrop = ctx.gray(roi);
     const cv::Mat colorCrop = ctx.rgba(roi);
-    if (tpl.width > grayCrop.cols || tpl.height > grayCrop.rows) return out;
+    if (tpl.width <= 0 || tpl.height <= 0 || tpl.width > grayCrop.cols || tpl.height > grayCrop.rows) return out;
 
     const int resRows = grayCrop.rows - tpl.height + 1;
     const int resCols = grayCrop.cols - tpl.width + 1;
@@ -493,6 +713,10 @@ inline ExactMatchResult runExactOpenCvFallback(
     cv::minMaxLoc(ctx.scratchFallbackRes, nullptr, &maxVal, nullptr, &maxLoc);
     if (std::isfinite(maxVal)) {
         if (maxVal <= minConf) {
+            out.hasBestIneligible = true;
+            out.bestIneligibleX = roi.x + maxLoc.x;
+            out.bestIneligibleY = roi.y + maxLoc.y;
+            out.bestIneligibleScore = maxVal;
             out.score = maxVal;
             return out;
         }
@@ -531,9 +755,8 @@ inline ExactMatchResult runExactOpenCvFallback(
 }
 
 /**
- * Register-tiled AVX2 Stage-1 horizontal coarse scanner!
- * Keeps 4x8 = 32 accumulators ENTIRELY in YMM registers across the entire (k, c) loop,
- * eliminating ~99% of L1 cache loads/stores compared to naive row accumulation!
+ * Register-tiled Stage-1 horizontal coarse scanner with NEON (16-wide, 4x float32x4_t),
+ * AVX2/FMA (32-wide, 4x __m256), and portable scalar fallback.
  */
 inline void scanCoarseRegisterTiled(
         SharedFrameContext& ctx,
@@ -581,8 +804,10 @@ inline void scanCoarseRegisterTiled(
     const float* zm = lv.zmData.data();
     const int* rowOrd = lv.rowOrder.data();
 
-    const int suppressW = std::max(2, twC / 2);
-    const int suppressH = std::max(2, thC / 2);
+    // Keep inline NMS tight (<= 2 coarse cells) so periodic plaid / repeated-pattern peaks
+    // are never merged into a neighboring decoy peak.
+    const int suppressW = std::max(1, std::min(2, twC / 4));
+    const int suppressH = std::max(1, std::min(2, thC / 4));
 
     const float diff1 = needF - remK1;
     const bool sqShort1 = (diff1 > 0.0f);
@@ -628,7 +853,6 @@ inline void scanCoarseRegisterTiled(
         }
     };
 
-    // Precompute row base pointers for Stage-1 rows relative to v.
     std::array<const float*, 64> s1Ptrs{};
     const int k1Count = std::min(k1 + 1, 64);
 
@@ -643,8 +867,70 @@ inline void scanCoarseRegisterTiled(
         outCellsEval += static_cast<uint64_t>(searchW);
 
         int i = 0;
-#if defined(__AVX2__)
-        // Register-tiled 32-position block (4 YMM accumulators, zero L1 score spilling!).
+#if MACRION_HAS_NEON
+        // Register-tiled 16-position ARM64 NEON block (4 float32x4_t accumulators in registers).
+        alignas(16) float dots[16];
+        for (; i + 16 <= searchW; i += 16) {
+            float32x4_t a0 = vdupq_n_f32(0.0f);
+            float32x4_t a1 = vdupq_n_f32(0.0f);
+            float32x4_t a2 = vdupq_n_f32(0.0f);
+            float32x4_t a3 = vdupq_n_f32(0.0f);
+
+            for (int k = 0; k < k1Count; ++k) {
+                const float* gRow = s1Ptrs[k] + i;
+                const float* tRow = zm + static_cast<size_t>(k) * twC;
+                for (int c = 0; c < twC; ++c) {
+                    const float32x4_t vw = vdupq_n_f32(tRow[c]);
+                    const float* p = gRow + c;
+#if defined(__aarch64__)
+                    a0 = vfmaq_f32(a0, vld1q_f32(p), vw);
+                    a1 = vfmaq_f32(a1, vld1q_f32(p + 4), vw);
+                    a2 = vfmaq_f32(a2, vld1q_f32(p + 8), vw);
+                    a3 = vfmaq_f32(a3, vld1q_f32(p + 12), vw);
+#else
+                    a0 = vmlaq_f32(a0, vld1q_f32(p), vw);
+                    a1 = vmlaq_f32(a1, vld1q_f32(p + 4), vw);
+                    a2 = vmlaq_f32(a2, vld1q_f32(p + 8), vw);
+                    a3 = vmlaq_f32(a3, vld1q_f32(p + 12), vw);
+#endif
+                }
+            }
+            for (int k = k1Count; k <= k1; ++k) {
+                const float* gRow = gF + static_cast<size_t>(v + rowOrd[k]) * gStride + uStart + i;
+                const float* tRow = zm + static_cast<size_t>(k) * twC;
+                for (int c = 0; c < twC; ++c) {
+                    const float32x4_t vw = vdupq_n_f32(tRow[c]);
+                    const float* p = gRow + c;
+#if defined(__aarch64__)
+                    a0 = vfmaq_f32(a0, vld1q_f32(p), vw);
+                    a1 = vfmaq_f32(a1, vld1q_f32(p + 4), vw);
+                    a2 = vfmaq_f32(a2, vld1q_f32(p + 8), vw);
+                    a3 = vfmaq_f32(a3, vld1q_f32(p + 12), vw);
+#else
+                    a0 = vmlaq_f32(a0, vld1q_f32(p), vw);
+                    a1 = vmlaq_f32(a1, vld1q_f32(p + 4), vw);
+                    a2 = vmlaq_f32(a2, vld1q_f32(p + 8), vw);
+                    a3 = vmlaq_f32(a3, vld1q_f32(p + 12), vw);
+#endif
+                }
+            }
+
+            vst1q_f32(dots, a0);
+            vst1q_f32(dots + 4, a1);
+            vst1q_f32(dots + 8, a2);
+            vst1q_f32(dots + 12, a3);
+
+            for (int j = 0; j < 16; ++j) {
+                const int u = uStart + i + j;
+                const uint32_t s = sBot[u + twC] - sBot[u] - sTop[u + twC] + sTop[u];
+                const uint64_t q = qBot[u + twC] - qBot[u] - qTop[u + twC] + qTop[u];
+                const float mu = static_cast<float>(s) * invArea;
+                const float eS = static_cast<float>(static_cast<double>(q) - (static_cast<double>(s) * s) * invArea);
+                handleSurvivor(u, v, dots[j], mu, eS);
+            }
+        }
+#elif MACRION_HAS_AVX2
+        // Register-tiled 32-position AVX2/FMA block (4 YMM accumulators in registers).
         alignas(32) float dots[32];
         for (; i + 32 <= searchW; i += 32) {
             __m256 a0 = _mm256_setzero_ps();
@@ -671,7 +957,6 @@ inline void scanCoarseRegisterTiled(
 #endif
                 }
             }
-            // Also handle any rows beyond k1Count=64 (rare huge templates).
             for (int k = k1Count; k <= k1; ++k) {
                 const float* gRow = gF + static_cast<size_t>(v + rowOrd[k]) * gStride + uStart + i;
                 const float* tRow = zm + static_cast<size_t>(k) * twC;
@@ -707,7 +992,7 @@ inline void scanCoarseRegisterTiled(
             }
         }
 #endif
-        // Tail (portable)
+        // Portable scalar tail
         for (; i < searchW; ++i) {
             const int u = uStart + i;
             float dot = 0.0f;
@@ -725,7 +1010,140 @@ inline void scanCoarseRegisterTiled(
 }
 
 /**
- * Shared 4-Tier Hierarchical Engine: 8x -> 4x -> 2x -> Exact 1x (with Static Dirty-Tile Cache).
+ * Provably exact 1x Cauchy-Schwarz integral search (zero downsampling, zero false negatives!).
+ *
+ * Proof of exactness for any window S with centered energy E_S > kMinVar and template T~:
+ *   Let P be the prefix of energy-sorted rows 0..k and R be the remaining rows k+1..h-1.
+ *   Then <S~, T~> = <S_P - mu, T_P> + <S_R - mu, T_R>
+ *                <= dotP - mu * sum(T_P) + ||T_R||_2 * ||S_R - mu||_2
+ *                <= dotP - mu * sum(T_P) + ||T_R||_2 * sqrt(E_S).
+ *   Rejecting only when dotP - mu * sum(T_P) + (||T_R||_2 + roundMargin) * sqrt(E_S)
+ *                        <= (minConf - kEps) * ||T~||_2 * sqrt(E_S)
+ *   cannot reject any candidate with true float32 NCC > minConf.
+ *
+ * Falls back conservatively to OpenCV exact matchTemplate when threshold >= 100 (minConf == 0),
+ * tiny ROI, or degenerate variance.
+ */
+inline ExactMatchResult matchExactIntegral(
+        SharedFrameContext& ctx,
+        const PreparedTemplate& tpl,
+        const cv::Rect& roi,
+        int threshold
+) {
+    if (!tpl.hasExact1x || threshold >= 100 || roi.width < tpl.width || roi.height < tpl.height) {
+        return runExactOpenCvFallback(ctx, tpl, roi, threshold);
+    }
+
+    const int effThresh = std::max(threshold, 1);
+    const double minConf = (100.0 - effThresh) / 100.0;
+    const int tw = tpl.width;
+    const int th = tpl.height;
+    const int xStart = roi.x;
+    const int yStart = roi.y;
+    const int xEnd = roi.x + roi.width - tw;
+    const int yEnd = roi.y + roi.height - th;
+    if (xEnd < xStart || yEnd < yStart) return {};
+
+    // For tiny search windows, OpenCV direct match is faster and avoids building full-screen 1x integrals.
+    const int64_t positions = static_cast<int64_t>(xEnd - xStart + 1) * (yEnd - yStart + 1);
+    if (positions < 2048 || static_cast<int64_t>(tw) * th > 16384) {
+        return runExactOpenCvFallback(ctx, tpl, roi, threshold);
+    }
+
+    ctx.ensure1x();
+    const int intW = ctx.w1 + 1;
+    const uint32_t* sumInt = ctx.sum1x.data();
+    const uint64_t* sqInt = ctx.sqsum1x.data();
+    const float* gF = ctx.gray1xF32.ptr<float>(0);
+    const size_t gStride = ctx.gray1xF32.step / sizeof(float);
+    const float* zm = tpl.zm1xData.data();
+    const int* rowOrd = tpl.rowOrder1x.data();
+    const double invN = 1.0 / static_cast<double>(tpl.area);
+    const double tNorm = tpl.norm1x;
+    // Conservative safety margin covering float32 dot/sum rounding over arbitrary pixel values.
+    constexpr double kEps = 5e-4;
+    const double boundConf = std::max(0.0, minConf - kEps);
+    const double needFactor = boundConf * tNorm;
+    const double roundMargin = 1e-4 * tNorm;
+    const int k1 = tpl.k1_1x;
+    const int k2 = tpl.k2_1x;
+    const double rem1 = tpl.remNorm1x[k1] + roundMargin;
+    const double rem2 = tpl.remNorm1x[k2] + roundMargin;
+    const double pref1 = tpl.prefSumT1x[k1];
+    const double pref2 = tpl.prefSumT1x[k2];
+    const double prefAll = tpl.prefSumT1x[th - 1];
+
+    ExactMatchResult out;
+    out.pathUsed = 6;
+    const int searchW = xEnd - xStart + 1;
+
+    for (int y = yStart; y <= yEnd; ++y) {
+        const uint32_t* sTop = sumInt + static_cast<size_t>(y) * intW;
+        const uint32_t* sBot = sumInt + static_cast<size_t>(y + th) * intW;
+        const uint64_t* qTop = sqInt + static_cast<size_t>(y) * intW;
+        const uint64_t* qBot = sqInt + static_cast<size_t>(y + th) * intW;
+        out.coarseCellsEvaluated += static_cast<uint64_t>(searchW);
+
+        for (int x = xStart; x <= xEnd; ++x) {
+            const uint32_t s = sBot[x + tw] - sBot[x] - sTop[x + tw] + sTop[x];
+            const uint64_t q = qBot[x + tw] - qBot[x] - qTop[x + tw] + qTop[x];
+            const double sd = static_cast<double>(s);
+            const double eS = static_cast<double>(q) - (sd * sd) * invN;
+            if (eS <= 1e-3) continue; // flat/near-zero variance cannot exceed positive minConf
+            const double nS = std::sqrt(eS);
+            const double mu = sd * invN;
+
+            double curNeed = needFactor;
+            if (out.found) {
+                curNeed = std::max(curNeed, (out.score - kEps) * tNorm);
+            }
+
+            double dot = 0.0;
+            for (int k = 0; k <= k1; ++k) {
+                dot += static_cast<double>(dotF32(
+                        gF + static_cast<size_t>(y + rowOrd[k]) * gStride + x,
+                        zm + static_cast<size_t>(k) * tw, tw));
+            }
+            if ((dot - mu * pref1) + rem1 * nS <= curNeed * nS) continue;
+
+            for (int k = k1 + 1; k <= k2; ++k) {
+                dot += static_cast<double>(dotF32(
+                        gF + static_cast<size_t>(y + rowOrd[k]) * gStride + x,
+                        zm + static_cast<size_t>(k) * tw, tw));
+            }
+            if ((dot - mu * pref2) + rem2 * nS <= curNeed * nS) continue;
+
+            for (int k = k2 + 1; k < th; ++k) {
+                dot += static_cast<double>(dotF32(
+                        gF + static_cast<size_t>(y + rowOrd[k]) * gStride + x,
+                        zm + static_cast<size_t>(k) * tw, tw));
+            }
+            ++out.fineCandidatesChecked;
+            const double rawScore = (dot - mu * prefAll) / (tNorm * nS);
+            if (!std::isfinite(rawScore)) continue;
+            // Match OpenCV float32 precision
+            const double sc = static_cast<double>(static_cast<float>(rawScore));
+            if (sc <= minConf) continue;
+
+            if (out.found && (sc < out.score || (sc == out.score && (y > out.y || (y == out.y && x >= out.x))))) {
+                continue;
+            }
+            ++out.hsvChecks;
+            const auto hm = computeExactHsvMean(
+                    ctx.rgba, cv::Rect(x, y, tw, th), ctx.scratchRgb, ctx.scratchHsv);
+            if (computeHsvColorDiff(hm, tpl.hsvMean) <= effThresh) {
+                out.found = true;
+                out.x = x;
+                out.y = y;
+                out.score = sc;
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * Opt-in Shared 4-Tier Hierarchical Engine: 8x -> 4x -> 2x -> Exact 1x (with Static Dirty-Tile Cache).
  */
 inline ExactMatchResult matchSharedPyramidFast(
         SharedFrameContext& ctx,
@@ -739,10 +1157,12 @@ inline ExactMatchResult matchSharedPyramidFast(
         return std::chrono::duration<double, std::milli>(b - a).count();
     };
 
+    const SimpleTileGrid* grid = (cache != nullptr) ? ctx.ensureTileGrid() : nullptr;
+
     // Tier 0: Exact Static Dirty-Tile Cache Hit (0.000 ms!)
-    if (cache != nullptr && ctx.tileGrid != nullptr && cache->valid &&
+    if (cache != nullptr && grid != nullptr && cache->valid &&
             cache->lastRoi == roi && cache->lastThreshold == threshold &&
-            !ctx.tileGrid->isRectDirtySince(roi, cache->lastFrameGen)) {
+            !grid->isRectDirtySince(roi, cache->lastFrameGen)) {
         ExactMatchResult cached = cache->lastResult;
         cached.pathUsed = 4;
         return cached;
@@ -752,7 +1172,19 @@ inline ExactMatchResult matchSharedPyramidFast(
     const double minConf = (100.0 - effThresh) / 100.0;
     const int tw = tpl.width;
     const int th = tpl.height;
-    if (tw > roi.width || th > roi.height) return {};
+    if (tw <= 0 || th <= 0 || tw > roi.width || th > roi.height) return {};
+
+    // Extreme low-confidence thresholds (e.g. threshold >= 80 -> minConf <= 0.20) conservatively use exact 1x.
+    if (effThresh >= 80) {
+        const auto t0 = ctx.perf ? Clock::now() : Clock::time_point{};
+        ExactMatchResult r = runExactOpenCvFallback(ctx, tpl, roi, threshold);
+        if (ctx.perf) ctx.perf->fallbackMs += ms(t0, Clock::now());
+        if (cache != nullptr && grid != nullptr) {
+            cache->valid = true; cache->lastFrameGen = grid->currentGen;
+            cache->lastRoi = roi; cache->lastThreshold = threshold; cache->lastResult = r;
+        }
+        return r;
+    }
 
     // Select best shared coarse level: 8x for >=88px, 4x for >=48px, 2x for 24..47px, exact 1x fallback otherwise.
     const bool use8x = tpl.lvl8x.valid && roi.width >= 256 && roi.height >= 256;
@@ -763,8 +1195,8 @@ inline ExactMatchResult matchSharedPyramidFast(
         const auto t0 = ctx.perf ? Clock::now() : Clock::time_point{};
         ExactMatchResult r = runExactOpenCvFallback(ctx, tpl, roi, threshold);
         if (ctx.perf) ctx.perf->fallbackMs += ms(t0, Clock::now());
-        if (cache != nullptr && ctx.tileGrid != nullptr) {
-            cache->valid = true; cache->lastFrameGen = ctx.tileGrid->currentGen;
+        if (cache != nullptr && grid != nullptr) {
+            cache->valid = true; cache->lastFrameGen = grid->currentGen;
             cache->lastRoi = roi; cache->lastThreshold = threshold; cache->lastResult = r;
         }
         return r;
@@ -904,11 +1336,30 @@ inline ExactMatchResult matchSharedPyramidFast(
         }
     }
 
-    if (cache != nullptr && ctx.tileGrid != nullptr) {
-        cache->valid = true; cache->lastFrameGen = ctx.tileGrid->currentGen;
+    if (cache != nullptr && grid != nullptr) {
+        cache->valid = true; cache->lastFrameGen = grid->currentGen;
         cache->lastRoi = roi; cache->lastThreshold = threshold; cache->lastResult = out;
     }
     return out;
+}
+
+inline ExactMatchResult matchWithMode(
+        TexturedSearchMode mode,
+        SharedFrameContext& ctx,
+        const PreparedTemplate& tpl,
+        const cv::Rect& roi,
+        int threshold,
+        QueryCacheState* cache = nullptr
+) {
+    switch (mode) {
+        case TexturedSearchMode::ExactIntegral:
+            return matchExactIntegral(ctx, tpl, roi, threshold);
+        case TexturedSearchMode::FastPyramid4Tier:
+            return matchSharedPyramidFast(ctx, tpl, roi, threshold, cache);
+        case TexturedSearchMode::Disabled:
+        default:
+            return runExactOpenCvFallback(ctx, tpl, roi, threshold);
+    }
 }
 
 } // namespace smartautoclicker::shared_exp

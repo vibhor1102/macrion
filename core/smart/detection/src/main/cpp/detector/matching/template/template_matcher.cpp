@@ -32,6 +32,7 @@ using namespace smartautoclicker;
 
 void TemplateMatcher::reset() {
     currentMatchingResult.reset();
+    lastSharedPathUsed = 0;
 }
 
 TemplateMatchingResult *TemplateMatcher::getMatchingResults() {
@@ -65,22 +66,14 @@ void TemplateMatcher::matchTemplate(
         const ScreenImage& screenImage,
         const ConditionImage& condition,
         const cv::Rect& detectionArea,
-        int threshold
+        int threshold,
+        shared_exp::QueryCacheState* queryCache
 ) {
-
-    // Crop the gray screen image to get only the detection area
-    cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
-    if (screenCroppedGrayMat.empty()) {
-        LOGE("TemplateMatcher", "screenCroppedGrayMat is empty after cropping.");
+    const cv::Mat& conditionGray = condition.getGrayMat();
+    if (conditionGray.empty()) {
+        LOGE("TemplateMatcher", "conditionGray is empty.");
         return;
     }
-
-    // Initialize result mat
-    const cv::Mat& conditionGray = condition.getGrayMat();
-    cv::Mat newResultsMat = cv::Mat(
-            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
-            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
-            CV_32F);
 
     bool flatTemplate;
     if (condition.hasPreparedMetadata()) {
@@ -90,6 +83,56 @@ void TemplateMatcher::matchTemplate(
         cv::meanStdDev(conditionGray, mean, deviation);
         flatTemplate = deviation[0] == 0.0;
     }
+
+    // Opt-in shared textured-template pipeline (default Disabled = 0 -> zero behavior change).
+    if (!flatTemplate && sharedTexturedMode != shared_exp::TexturedSearchMode::Disabled) {
+        shared_exp::SharedFrameContext& ctx = screenImage.getSharedTexturedContext();
+        if (!ctx.gray.empty() && !ctx.rgba.empty()) {
+            const auto& cachedTpl = condition.getSharedTemplate();
+            shared_exp::PreparedTemplate localTpl;
+            const shared_exp::PreparedTemplate* tplPtr = cachedTpl.get();
+            if (!tplPtr) {
+                const auto color = condition.hasPreparedMetadata()
+                        ? condition.getPreparedHsvMean()
+                        : condition.getHsvMean();
+                localTpl = shared_exp::PreparedTemplate::prepareFromGrayAndHsv(
+                        conditionGray, {color.val[0], color.val[1], color.val[2]});
+                tplPtr = &localTpl;
+            }
+            const shared_exp::ExactMatchResult res = shared_exp::matchWithMode(
+                    sharedTexturedMode,
+                    ctx,
+                    *tplPtr,
+                    detectionArea,
+                    threshold,
+                    queryCache);
+            lastSharedPathUsed = res.pathUsed;
+            if (res.found) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(res.x, res.y, conditionGray.cols, conditionGray.rows),
+                        res.score);
+                currentMatchingResult.markResultAsDetected();
+            } else if (res.hasBestIneligible) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(res.bestIneligibleX, res.bestIneligibleY, conditionGray.cols, conditionGray.rows),
+                        res.bestIneligibleScore);
+            }
+            return;
+        }
+    }
+
+    // Crop the gray screen image to get only the detection area
+    cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
+    if (screenCroppedGrayMat.empty()) {
+        LOGE("TemplateMatcher", "screenCroppedGrayMat is empty after cropping.");
+        return;
+    }
+
+    // Initialize result mat
+    cv::Mat newResultsMat = cv::Mat(
+            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
+            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
+            CV_32F);
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,

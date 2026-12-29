@@ -20,6 +20,7 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include <map>
+#include <unordered_map>
 
 #include "matching/color/color_matcher.hpp"
 #include "matching/color/color_matching_result.hpp"
@@ -39,6 +40,7 @@ namespace smartautoclicker {
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
+        std::unordered_map<std::string, shared_exp::QueryCacheState> queryCaches;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -53,6 +55,9 @@ namespace smartautoclicker {
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
+        void setSharedTexturedMode(int mode);
+        [[nodiscard]] int getSharedTexturedMode() const;
+        [[nodiscard]] int getLastSharedTexturedPathUsed() const;
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
 

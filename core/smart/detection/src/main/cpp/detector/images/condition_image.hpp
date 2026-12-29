@@ -20,7 +20,9 @@
 #define MACRION_CONDITION_IMAGE_HPP
 
 #include <cstddef>
+#include <memory>
 #include "detection_image.hpp"
+#include "../matching/template/shared_textured_engine.hpp"
 
 namespace smartautoclicker {
 
@@ -38,6 +40,7 @@ namespace smartautoclicker {
         int width = 0;
         int height = 0;
         size_t byteSize = 0;
+        std::shared_ptr<const shared_exp::PreparedTemplate> sharedTemplate;
     };
 
     class ConditionImage : public DetectionImage {
@@ -48,13 +51,17 @@ namespace smartautoclicker {
         [[nodiscard]] static PreparedConditionData prepareFromMat(
                 const cv::Mat& input,
                 int targetWidth,
-                int targetHeight);
+                int targetHeight,
+                bool buildSharedTemplate = false);
 
         void loadPrepared(const PreparedConditionData& prepared);
 
         [[nodiscard]] bool hasPreparedMetadata() const { return preparedMetadataValid; }
         [[nodiscard]] bool isPreparedFlat() const { return preparedFlatTemplate; }
         [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
+        [[nodiscard]] const std::shared_ptr<const shared_exp::PreparedTemplate>& getSharedTemplate() const {
+            return preparedSharedTemplate;
+        }
         [[nodiscard]] cv::Rect getEffectiveRoi() const;
 
     private:
@@ -62,6 +69,7 @@ namespace smartautoclicker {
         bool preparedMetadataValid = false;
         bool preparedFlatTemplate = false;
         cv::Scalar preparedHsvMean;
+        std::shared_ptr<const shared_exp::PreparedTemplate> preparedSharedTemplate;
     };
 }
 
