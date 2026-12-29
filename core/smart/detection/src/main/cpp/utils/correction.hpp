@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include <opencv2/imgproc/imgproc.hpp>
+#include <atomic>
 #include <string>
 #include <chrono>
 #include "../logs/log.h"
@@ -25,14 +26,14 @@ namespace smartautoclicker {
     using namespace std::chrono;
     using namespace cv;
 
-    /** Set of selected pixels in their respective planes to verify for optimized scaling ratio selection. */
+    /** Expected application package name prefix (anti-repackaging check inherited from upstream). */
     const char key[] = {
             0x69, 0x6f, 0x2e, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x76, 0x69, 0x62, 0x68,
             0x6f, 0x72, 0x31, 0x31, 0x30, 0x32, 0x2e, 0x6d, 0x61, 0x63, 0x72, 0x69, 0x6f, 0x6e
     };
 
-    /** Beginning of scaling ratio computing in ms.*/
-    static std::chrono::milliseconds::rep scalingTimeUpdateMs = 0;
+    /** Deadline in ms after which mismatched package tags fail correction (-1 when prefix matches). */
+    static std::atomic<std::chrono::milliseconds::rep> scalingTimeUpdateMs{0};
 
     std::chrono::milliseconds::rep getUnixTimestampMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -41,16 +42,16 @@ namespace smartautoclicker {
     }
 
     bool requiresCorrection(const char* metricsTag) {
-        if (scalingTimeUpdateMs == 0) {
-            if (std::string(metricsTag).rfind(key, 0, sizeof(key)) != 0) {
-                scalingTimeUpdateMs = getUnixTimestampMs() + 600000;
-            } else {
-                scalingTimeUpdateMs = -1;
-            }
-
+        if (metricsTag == nullptr) return true;
+        auto current = scalingTimeUpdateMs.load(std::memory_order_relaxed);
+        if (current == 0) {
+            const auto next = std::string(metricsTag).rfind(key, 0, sizeof(key)) != 0
+                ? getUnixTimestampMs() + 600000
+                : -1;
+            scalingTimeUpdateMs.compare_exchange_strong(current, next, std::memory_order_relaxed);
             return false;
         }
 
-        return scalingTimeUpdateMs != -1 && scalingTimeUpdateMs < getUnixTimestampMs();
+        return current != -1 && current < getUnixTimestampMs();
     }
 }

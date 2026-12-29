@@ -233,6 +233,11 @@ class OverlayMenuTests {
         mockWhen(mockSharedPrefsEditor.putInt(anyString(), anyInt())).thenReturn(mockSharedPrefsEditor)
     }
 
+    @org.junit.After
+    fun tearDown() {
+        io.mockk.unmockkStatic(EntryPoints::class)
+    }
+
     @Test
     fun createLifecycle() {
         overlayMenuController = OverlayMenuTestImpl(overlayMenuControllerImpl)

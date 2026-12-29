@@ -262,11 +262,5 @@ internal fun Action.toSplitItemEntity(actionDbId: Long, itemPriority: Int): Spli
             startOffset = waitBeforeMs ?: 0L,
             waitAfterMs = waitAfterMs,
         )
-        else -> SplitActionItemEntity(
-            id = id.databaseId,
-            actionId = actionDbId,
-            priority = itemPriority,
-            name = name,
-            type = ActionType.SWIPE,
-        )
+        else -> throw IllegalArgumentException("Unsupported split item action: ${this::class.simpleName}")
     }

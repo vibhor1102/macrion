@@ -132,7 +132,7 @@ class Migration3to4Tests {
         val top = 0
         val bottom = 5
         val width = right - left
-        val height = top - bottom
+        val height = bottom - top
         val threshold = 10
 
         // Insert in V3 and close
@@ -179,7 +179,7 @@ class Migration3to4Tests {
         val top1 = 0
         val bottom1 = 5
         val width1 = right1 - left1
-        val height1 = top1 - bottom1
+        val height1 = bottom1 - top1
         val threshold1 = 10
         val conditionPath2 = "/TUTU/TETE"
         val left2 = 10
@@ -187,7 +187,7 @@ class Migration3to4Tests {
         val top2 = 4
         val bottom2 = 78
         val width2 = right2 - left2
-        val height2 = top2 - bottom2
+        val height2 = bottom2 - top2
         val threshold2 = 2
 
         // Insert in V3 and close

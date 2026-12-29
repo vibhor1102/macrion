@@ -51,7 +51,7 @@ open class ActivityStarterOverlayMenu(
         createOverlayMenuLayout(
             context,
             listOf(
-                OverlayMenuButton(R.id.btn_back, R.drawable.ic_back, R.string.content_desc_play_pause_scenario),
+                OverlayMenuButton(R.id.btn_back, R.drawable.ic_back, R.string.content_desc_go_back),
                 OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
             ),
         )

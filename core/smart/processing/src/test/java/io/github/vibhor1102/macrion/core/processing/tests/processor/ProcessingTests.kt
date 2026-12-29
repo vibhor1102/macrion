@@ -362,14 +362,14 @@ class ProcessingTests {
             scenarioId = scenarioId,
             enabledOnStart = true,
             conditions = listOf(testsData.newTestCounterTriggerCondition(eventId2, "B", EQUALS, 10.0)),
-            actions = listOf(testsData.newCounterAction(eventId1, "B", OperationType.ADD, 0.0)),
+            actions = listOf(testsData.newCounterAction(eventId2, "B", OperationType.ADD, 0.0)),
         )
         val testEvent3 = testsData.newTestTriggerEvent(
             eventId = eventId3,
             scenarioId = scenarioId,
             enabledOnStart = true,
             conditions = listOf(testsData.newTestCounterTriggerCondition(eventId3, "C", EQUALS, 0.0)),
-            actions = listOf(testsData.newCounterAction(eventId1, "C", OperationType.ADD, 0.0)),
+            actions = listOf(testsData.newCounterAction(eventId3, "C", OperationType.ADD, 0.0)),
         )
         val testScenario = testsData.newTestScenario(
             scenarioId = scenarioId,

@@ -49,7 +49,9 @@ fun GestureRecordOverlay(
     modifier: Modifier = Modifier,
     swipeMinDistancePx: Float = SWIPE_MIN_DISTANCE_PX,
     borderColor: Color = colorResource(R.color.overlayGestureRecorder),
-    borderThicknessPx: Float = dimensionResource(R.dimen.overlay_gesture_recorder_thickness).value,
+    borderThicknessPx: Float = with(LocalDensity.current) {
+        dimensionResource(R.dimen.overlay_gesture_recorder_thickness).toPx()
+    },
 ) {
     val fittingTolerancePx = with(LocalDensity.current) { 4.dp.toPx() }
     val reportGesture = rememberUpdatedState(onGestureCaptured)

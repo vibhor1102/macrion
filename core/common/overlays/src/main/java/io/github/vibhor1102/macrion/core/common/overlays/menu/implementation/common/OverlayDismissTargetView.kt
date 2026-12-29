@@ -21,6 +21,7 @@ import android.graphics.PointF
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
+import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -72,10 +73,15 @@ internal class OverlayDismissTargetController(
 ) {
     private var composeView: ComposeView? = null
     private var isAttached = false
+    private var pendingDestroy: Runnable? = null
     private var isVisibleState by mutableStateOf(false)
     private var isHoveredState by mutableStateOf(false)
 
     fun show() {
+        pendingDestroy?.let { runnable ->
+            composeView?.removeCallbacks(runnable)
+            pendingDestroy = null
+        }
         if (!isAttached) {
             val view = ComposeView(context).apply {
                 setViewTreeLifecycleOwner(lifecycleOwner)
@@ -95,12 +101,7 @@ internal class OverlayDismissTargetController(
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 windowHeight,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                },
+                OverlayManager.OVERLAY_WINDOW_TYPE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -128,16 +129,25 @@ internal class OverlayDismissTargetController(
     fun hide() {
         isVisibleState = false
         isHoveredState = false
-        composeView?.postDelayed({
+        pendingDestroy?.let { composeView?.removeCallbacks(it) }
+        val view = composeView ?: return
+        val runnable = Runnable {
+            pendingDestroy = null
             if (!isVisibleState) {
                 destroy()
             }
-        }, 250)
+        }
+        pendingDestroy = runnable
+        view.postDelayed(runnable, 250)
     }
 
     fun destroy() {
         isVisibleState = false
         isHoveredState = false
+        pendingDestroy?.let { runnable ->
+            composeView?.removeCallbacks(runnable)
+            pendingDestroy = null
+        }
         composeView?.let { view ->
             if (isAttached) {
                 windowManager.safeRemoveView(view)

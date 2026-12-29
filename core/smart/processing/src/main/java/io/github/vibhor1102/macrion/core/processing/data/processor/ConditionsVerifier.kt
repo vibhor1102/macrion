@@ -302,7 +302,7 @@ internal class ConditionsVerifier(
 
     private fun CounterOperationValue.getComparisonValue(): Double? =
         when (this) {
-            is CounterOperationValue.Counter -> state.getCounterValue(value) ?: 0.0
+            is CounterOperationValue.Counter -> state.getCounterValue(value)
             is CounterOperationValue.ConditionPosition -> null
             is CounterOperationValue.Number -> value
         }

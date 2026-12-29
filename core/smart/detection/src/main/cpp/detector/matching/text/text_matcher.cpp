@@ -252,6 +252,10 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
 
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
+    if (screenCrop.empty()) {
+        LOGE("TextMatcher", "Can't get screen crop");
+        return {};
+    }
     cv::Mat rgbScreenCrop;
     cv::cvtColor(screenCrop, rgbScreenCrop, cv::COLOR_RGBA2RGB);
     if (rgbScreenCrop.empty()) {

@@ -157,11 +157,20 @@ class DisplayRecorder @Inject internal constructor(
         val geometry = ReaderGeometry(Point(displaySize), sourceDisplay.rotation, session.content.revision)
         imageReaderProxy.resize(displaySize)
         try {
-            virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
+            val createdDisplay = mediaProjectionProxy.createVirtualDisplay(
                 displaySize = displaySize,
                 densityDpi = context.resources.configuration.densityDpi,
                 surface = imageReaderProxy.surface,
             ) ?: return@withLock false
+            if (session.stopped.get()) {
+                try {
+                    createdDisplay.release()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Failed to release virtual display after projection stopped during start", error)
+                }
+                return@withLock false
+            }
+            virtualDisplay = createdDisplay
         } finally {
             if (virtualDisplay == null) {
                 try {
@@ -171,7 +180,6 @@ class DisplayRecorder @Inject internal constructor(
                 }
             }
         }
-        if (session.stopped.get()) return@withLock false
         readerGeometry = geometry
         true
     }

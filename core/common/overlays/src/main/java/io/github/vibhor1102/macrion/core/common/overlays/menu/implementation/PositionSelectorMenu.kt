@@ -74,7 +74,7 @@ class PositionSelectorMenu(
                     add(OverlayMenuButton(R.id.btn_record_swipe, R.drawable.ic_gesture_record, R.string.swipe_position_record))
                 }
                 add(OverlayMenuButton(R.id.btn_cancel, R.drawable.ic_cancel, R.string.content_desc_go_back))
-                add(OverlayMenuButton(R.id.btn_hide_overlay, R.drawable.ic_visible_on, R.string.content_desc_go_back))
+                add(OverlayMenuButton(R.id.btn_hide_overlay, R.drawable.ic_visible_on, R.string.content_desc_toggle_overlay_visibility))
                 add(OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu))
             },
         ).also { menu ->

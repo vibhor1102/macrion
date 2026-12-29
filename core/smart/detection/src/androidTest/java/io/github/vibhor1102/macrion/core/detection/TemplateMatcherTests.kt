@@ -311,13 +311,17 @@ class TemplateMatcherTests {
 
         // When
         testedDetector.setScreenBitmap(screenBitmap, "")
-        val result = testedDetector.detectImage(
-            conditionBitmap = conditionBitmap,
-            conditionWidth = conditionBitmap.width,
-            conditionHeight = conditionBitmap.height,
-            detectionArea = Rect(0, 0, screenImage.size.x, screenImage.size.y),
-            threshold = TEST_DETECTION_THRESHOLD_STANDARD,
-        )
+        val result = try {
+            testedDetector.detectImage(
+                conditionBitmap = conditionBitmap,
+                conditionWidth = conditionBitmap.width,
+                conditionHeight = conditionBitmap.height,
+                detectionArea = Rect(0, 0, screenImage.size.x, screenImage.size.y),
+                threshold = TEST_DETECTION_THRESHOLD_STANDARD,
+            )
+        } finally {
+            testedDetector.releaseScreenBitmap()
+        }
 
         // Then
         assertFalse("Grayscale condition should not match color screen", result.isDetected)
@@ -470,13 +474,17 @@ class TemplateMatcherTests {
 
             setScreenBitmap(screenBitmap, "")
 
-            val results = detectImage(
-                conditionBitmap = conditionBitmap,
-                conditionWidth = conditionBitmap.width,
-                conditionHeight = conditionBitmap.height,
-                detectionArea = area,
-                threshold = TEST_DETECTION_THRESHOLD_ALL,
-            )
+            val results = try {
+                detectImage(
+                    conditionBitmap = conditionBitmap,
+                    conditionWidth = conditionBitmap.width,
+                    conditionHeight = conditionBitmap.height,
+                    detectionArea = area,
+                    threshold = TEST_DETECTION_THRESHOLD_ALL,
+                )
+            } finally {
+                releaseScreenBitmap()
+            }
 
             TestResults(
                 expectedCenterPosition = expectedResults.centerPosition,

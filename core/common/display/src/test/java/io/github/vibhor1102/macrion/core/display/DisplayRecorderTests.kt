@@ -59,6 +59,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 import org.mockito.ArgumentCaptor
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.nullable
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doThrow
 import org.mockito.Mock
@@ -559,5 +561,36 @@ class DisplayRecorderTests {
         verify(mockStoppedListener).onStopped()
         assertFalse(displayRecorder.isCaptureGeometryReady())
         assertEquals(null, displayRecorder.acquireLatestBitmap())
+    }
+
+    @Test
+    fun startScreenRecordReleasesResourcesWhenProjectionStopsDuringCreate() = runBlocking {
+        displayRecorder.startProjection(
+            TEST_DATA_RESULT_CODE,
+            TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped,
+        )
+        val callbackCaptor = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
+        verify(mockMediaProjection).registerCallback(callbackCaptor.capture(), anyNotNull())
+        mockWhen(
+            mockMediaProjection.createVirtualDisplay(
+                anyNotNull(),
+                anyInt(),
+                anyInt(),
+                anyInt(),
+                anyInt(),
+                nullable(android.view.Surface::class.java),
+                nullable(VirtualDisplay.Callback::class.java),
+                nullable(android.os.Handler::class.java),
+            )
+        ).thenAnswer {
+            callbackCaptor.value.onStop()
+            mockVirtualDisplay
+        }
+
+        assertFalse(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
+        verify(mockVirtualDisplay).release()
+        verify(mockImageReader).close()
+        assertFalse(displayRecorder.isCaptureGeometryReady())
     }
 }

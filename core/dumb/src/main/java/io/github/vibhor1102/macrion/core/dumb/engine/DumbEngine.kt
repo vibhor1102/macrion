@@ -147,22 +147,24 @@ class DumbEngine @Inject constructor(
         return PlaybackPreview { stopIfCurrent(generation) }
     }
 
-    @Synchronized
     fun stopDumbScenario() {
-        ++executionGeneration
-        val loading = startJob
-        val timeout = timeoutJob
-        val execution = executionJob
-        val completed = onTryCompletedListener
-        startJob = null
-        timeoutJob = null
-        executionJob = null
-        onTryCompletedListener = null
-        loading?.cancel()
-        timeout?.cancel()
-        execution?.cancel()
-        // An observer can start a new run as soon as the engine becomes idle.
-        _isRunning.value = false
+        val completed = synchronized(this) {
+            ++executionGeneration
+            val loading = startJob
+            val timeout = timeoutJob
+            val execution = executionJob
+            val listener = onTryCompletedListener
+            startJob = null
+            timeoutJob = null
+            executionJob = null
+            onTryCompletedListener = null
+            loading?.cancel()
+            timeout?.cancel()
+            execution?.cancel()
+            // An observer can start a new run as soon as the engine becomes idle.
+            _isRunning.value = false
+            listener
+        }
         completed?.invoke()
     }
 

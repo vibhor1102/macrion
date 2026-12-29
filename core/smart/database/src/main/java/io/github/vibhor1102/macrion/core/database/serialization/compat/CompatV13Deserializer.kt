@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 import io.github.vibhor1102.macrion.core.database.entity.CounterComparisonOperation
+import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventToggleType
@@ -193,8 +194,16 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         )
 
         val execCountActions = mutableMapOf<Long, ActionEntity>()
+        val syntheticCounters = mutableListOf<CountersEntity>()
         endConditions.forEach { legacyEndCondition ->
             val endConditionCounterName = "Stop Scenario ${legacyEndCondition.eventId}"
+            syntheticCounters.add(
+                CountersEntity(
+                    name = endConditionCounterName,
+                    scenarioId = scenario.id,
+                    startingValue = 0.0,
+                )
+            )
 
             // Put a new stop condition with a unique trigger name in the trigger event
             stopTriggerEventConditions.add(
@@ -249,7 +258,7 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         return CompleteScenario(
             scenario = scenario,
             events = newEventList,
-            counters = emptyList(),
+            counters = syntheticCounters,
         )
     }
 

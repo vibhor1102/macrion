@@ -111,8 +111,8 @@ internal fun SmartProcessingListener.verifyTriggerEventFulfilled(
     processedCount: Int = 1,
 ): Unit = verify(
     mock = this,
-    mode = if (expectedResult) times(processedCount) else never()
-).onEventProcessingCompleted(event, processedCount > 0, event.expectedResult(expectedResult))
+    mode = times(processedCount),
+).onEventProcessingCompleted(event, expectedResult, event.expectedResult(expectedResult))
 
 internal fun SmartProcessingListener.verifyTriggerEventNotProcessed(event: TriggerEvent) {
     verify(this, never()).onEventProcessingCompleted(event, true, event.expectedResult(true))

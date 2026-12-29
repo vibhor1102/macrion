@@ -62,10 +62,10 @@ fun captureWindowManagerAddedViews(mockWindowManager: WindowManager) : Pair<WmAd
     verify(mockWindowManager, times(2))
         .addView(wmAddViewCaptor.capture(), wmAddViewParamsCaptor.capture())
 
-    assertNotNull("Can't get menu view, it is null", wmAddViewCaptor.allValues[0])
-    assertNotNull("Can't get menu view layout params, they are null", wmAddViewParamsCaptor.allValues[0])
-    assertNotNull("Can't get overlay view, it is null", wmAddViewCaptor.allValues[1])
-    assertNotNull("Can't get overlay view layout params, they are null", wmAddViewParamsCaptor.allValues[1])
+    assertNotNull("Can't get overlay view, it is null", wmAddViewCaptor.allValues[0])
+    assertNotNull("Can't get overlay view layout params, they are null", wmAddViewParamsCaptor.allValues[0])
+    assertNotNull("Can't get menu view, it is null", wmAddViewCaptor.allValues[1])
+    assertNotNull("Can't get menu view layout params, they are null", wmAddViewParamsCaptor.allValues[1])
 
     return WmAddedView(wmAddViewCaptor.allValues[0], wmAddViewParamsCaptor.allValues[0]) to
             WmAddedView(wmAddViewCaptor.allValues[1], wmAddViewParamsCaptor.allValues[1])

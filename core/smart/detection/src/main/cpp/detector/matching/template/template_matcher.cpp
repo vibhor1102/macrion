@@ -142,6 +142,8 @@ void TemplateMatcher::parseMatchingResult(
         currentMatchingResult.markResultAsDetected();
     };
 
+    if (matchingResult.empty()) return;
+
     double highestRank;
     cv::Point highestLocation;
     cv::minMaxLoc(matchingResult, nullptr, &highestRank, nullptr, &highestLocation);
@@ -162,8 +164,6 @@ void TemplateMatcher::parseMatchingResult(
             return;
         }
     }
-
-    if (matchingResult.empty()) return;
 
     // Convert RGBA rows directly into caller-owned distinct dst buffers using OpenCV's exact
     // COLOR_RGBA2RGB -> COLOR_RGB2HSV ops, keeping peak HSV + sliding-window memory under ~65 KB
