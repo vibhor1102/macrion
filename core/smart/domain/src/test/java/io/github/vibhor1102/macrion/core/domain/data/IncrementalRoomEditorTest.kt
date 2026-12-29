@@ -773,13 +773,48 @@ class IncrementalRoomEditorTest {
                 ),
             )
 
+            // Verify ToggleEvent remapping (toggleAll=false) alongside toggleAll=true hidden-row stripping.
+            val e2 = orig.events.sortedBy { it.event.priority }[1]
+            val toggleAllId = db.actionDao().addActions(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.ActionEntity(
+                        id = 0L,
+                        eventId = e1.event.id,
+                        priority = 13,
+                        name = "Hidden Toggle All Topo",
+                        type = io.github.vibhor1102.macrion.core.database.entity.ActionType.TOGGLE_EVENT,
+                        toggleAll = true,
+                        toggleAllType = io.github.vibhor1102.macrion.core.database.entity.EventToggleType.DISABLE,
+                    ),
+                ),
+            ).single()
+            db.actionDao().addEventToggles(
+                listOf(
+                    io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity(
+                        id = 0L,
+                        actionId = toggleAllId,
+                        toggleEventId = e2.event.id,
+                        type = io.github.vibhor1102.macrion.core.database.entity.EventToggleType.ENABLE,
+                    ),
+                ),
+            )
+
             useBulkEntityCopy = true
             val copyId = checkNotNull(ds.copyScenario(id, "Full Topology Copy"))
             val copy = checkNotNull(ds.getCompleteScenario(copyId))
             assertEquals(1L, copy.scenario.graphRevision)
 
+            val copyEventIds = copy.events.map { it.event.id }.toSet()
             val copyCondIds = copy.events.flatMap { ev -> ev.conditions.map { it.id } }.toSet()
             val copyActions = copy.events.flatMap { it.actions }
+            val copiedToggleAll = checkNotNull(copyActions.find { it.action.name == "Hidden Toggle All Topo" })
+            assertTrue(copiedToggleAll.eventsToggle.isEmpty())
+            val individualToggles = copyActions.filter { it.action.type == io.github.vibhor1102.macrion.core.database.entity.ActionType.TOGGLE_EVENT && it.action.toggleAll != true }
+                .flatMap { it.eventsToggle }
+            assertTrue(individualToggles.isNotEmpty())
+            for (t in individualToggles) {
+                assertTrue("toggleEventId must remap into copy", t.toggleEventId in copyEventIds)
+            }
             val copiedIntent = checkNotNull(copyActions.find { it.action.name == "Launch Intent" })
             assertEquals(1, copiedIntent.intentExtras.size)
             assertEquals("k1", copiedIntent.intentExtras.single().key)
@@ -886,8 +921,23 @@ class IncrementalRoomEditorTest {
             assertEquals(relContent, flatContent)
 
             // Copy does NOT invalidate the open draft on the original scenario.
+            val revBeforeCopy = db.scenarioDao().getGraphRevision(id)
             val copyId = checkNotNull(ds.copyScenario(id, "Copy"))
+            assertEquals(revBeforeCopy, db.scenarioDao().getGraphRevision(id))
             assertEquals(1L, db.scenarioDao().getGraphRevision(copyId))
+
+            // Legacy updateEditableColumns must NOT touch or advance a sentinel (-1) row.
+            val sentinelId = db.scenarioDao().add(
+                io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity(
+                    id = 0L,
+                    name = "Sentinel Guard",
+                    detectionQuality = 1200,
+                    graphRevision = -1L,
+                ),
+            )
+            assertEquals(0, db.scenarioDao().updateEditableColumns(sentinelId, "Hijack", 1200, 0.0, false, false, "[]"))
+            assertEquals(-1L, db.scenarioDao().getGraphRevision(sentinelId))
+            assertEquals(1, db.scenarioDao().finalizeNewScenarioGraphRevision(sentinelId))
 
             // Concurrent edit on the original scenario invalidates the stale draft.
             val staleDelta = ScenarioDeltaBuilder.build(

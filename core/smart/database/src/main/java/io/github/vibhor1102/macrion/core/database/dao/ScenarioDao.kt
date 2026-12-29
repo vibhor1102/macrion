@@ -99,7 +99,7 @@ interface ScenarioDao {
             "keep_screen_on = :keepScreenOn, " +
             "folders = :foldersJson, " +
             "graph_revision = graph_revision + 1 " +
-            "WHERE id = :id"
+            "WHERE id = :id AND graph_revision >= 0"
     )
     suspend fun updateEditableColumns(
         id: Long,
