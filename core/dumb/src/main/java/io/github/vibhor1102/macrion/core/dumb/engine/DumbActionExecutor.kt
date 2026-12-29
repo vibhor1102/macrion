@@ -23,7 +23,9 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.BurstStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureBurstCompiler
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSingleStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
 import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
@@ -47,9 +49,14 @@ class DumbActionExecutor @Inject constructor(
 ) {
 
     @Volatile private var unblockGestureScheduler: UnblockGestureScheduler? = null
+    @Volatile private var burstCompilationEnabled: Boolean = false
 
     fun setUnblockWorkaround(isEnabled: Boolean) {
         unblockGestureScheduler = if (isEnabled) UnblockGestureScheduler() else null
+    }
+
+    fun setBurstCompilationEnabled(isEnabled: Boolean) {
+        burstCompilationEnabled = isEnabled
     }
 
     suspend fun onScenarioLoopFinished() {
@@ -61,6 +68,169 @@ class DumbActionExecutor @Inject constructor(
                 )
             }
         }
+    }
+
+    suspend fun executeDumbActions(actions: List<DumbAction>, randomize: Boolean) {
+        currentCoroutineContext().ensureActive()
+        if (!burstCompilationEnabled || randomize) {
+            actions.forEach { action -> executeDumbAction(action, randomize) }
+            return
+        }
+
+        val compiler = GestureBurstCompiler()
+
+        suspend fun flushBurst() {
+            val burst = compiler.flush() ?: return
+            if (burst.leadingDelayMs > 0L) delay(burst.leadingDelayMs)
+            withContext(Dispatchers.Main) {
+                androidExecutor.dispatchGesture(burst.description)
+            }
+            if (burst.tailDelayMs > 0L) delay(burst.tailDelayMs)
+        }
+
+        suspend fun addGroupOrFlush(
+            strokes: List<BurstStroke>,
+            waitBeforeMs: Long,
+            waitAfterMs: Long,
+        ): Boolean {
+            if (compiler.tryAddStrokeGroup(strokes, waitBeforeMs, waitAfterMs)) return true
+            if (compiler.isEmpty) return false
+            flushBurst()
+            return compiler.tryAddStrokeGroup(strokes, waitBeforeMs, waitAfterMs)
+        }
+
+        for (action in actions) {
+            currentCoroutineContext().ensureActive()
+            when (action) {
+                is DumbAction.DumbPause -> {
+                    if (!compiler.tryAddPause(action.pauseDurationMs)) {
+                        flushBurst()
+                        delay(action.pauseDurationMs)
+                    }
+                }
+                is DumbAction.DumbClick -> {
+                    if (action.isRepeatInfinite || action.repeatCount <= 0) {
+                        flushBurst()
+                        executeDumbClick(action, random = null)
+                        continue
+                    }
+                    val before = action.waitBeforeMs ?: 0L
+                    val after = action.waitAfterMs ?: 0L
+                    for (iteration in 0 until action.repeatCount) {
+                        currentCoroutineContext().ensureActive()
+                        val path = Path().apply { moveTo(action.position, random = null) }
+                        val stroke = BurstStroke(path = path, durationMs = action.pressDurationMs)
+                        val iterBefore = if (iteration == 0) before else 0L
+                        val iterAfter = action.repeatDelayMs + (if (iteration == action.repeatCount - 1) after else 0L)
+                        if (!addGroupOrFlush(listOf(stroke), iterBefore, iterAfter)) {
+                            flushBurst()
+                            if (iterBefore > 0L) delay(iterBefore)
+                            val single = GestureDescription.Builder().buildSingleStroke(
+                                path = Path().apply { moveTo(action.position, random = null) },
+                                durationMs = action.pressDurationMs,
+                                random = null,
+                            )
+                            withContext(Dispatchers.Main) { androidExecutor.dispatchGesture(single) }
+                            if (iterAfter > 0L) delay(iterAfter)
+                        }
+                    }
+                }
+                is DumbAction.DumbSwipe -> {
+                    if (action.isRepeatInfinite || action.repeatCount <= 0) {
+                        flushBurst()
+                        executeDumbSwipe(action, random = null)
+                        continue
+                    }
+                    val before = action.waitBeforeMs ?: 0L
+                    val after = action.waitAfterMs ?: 0L
+                    for (iteration in 0 until action.repeatCount) {
+                        currentCoroutineContext().ensureActive()
+                        val path = action.path?.toGesturePath(random = null) ?: Path().apply {
+                            line(from = action.fromPosition, to = action.toPosition, random = null)
+                        }
+                        val stroke = BurstStroke(path = path, durationMs = action.swipeDurationMs)
+                        val iterBefore = if (iteration == 0) before else 0L
+                        val iterAfter = action.repeatDelayMs + (if (iteration == action.repeatCount - 1) after else 0L)
+                        if (!addGroupOrFlush(listOf(stroke), iterBefore, iterAfter)) {
+                            flushBurst()
+                            if (iterBefore > 0L) delay(iterBefore)
+                            val single = GestureDescription.Builder().buildSingleStroke(
+                                path = path,
+                                durationMs = action.swipeDurationMs,
+                                random = null,
+                            )
+                            withContext(Dispatchers.Main) { androidExecutor.dispatchGesture(single) }
+                            if (iterAfter > 0L) delay(iterAfter)
+                        }
+                    }
+                }
+                is DumbAction.DumbSplitAction -> {
+                    if (!action.isValid()) continue
+                    if (action.isRepeatInfinite || action.repeatCount <= 0) {
+                        flushBurst()
+                        executeDumbSplitAction(action, random = null)
+                        continue
+                    }
+                    val parentBefore = action.waitBeforeMs ?: 0L
+                    val parentAfter = action.waitAfterMs ?: 0L
+                    val strokes = action.toBurstStrokes()
+                    if (strokes == null) {
+                        flushBurst()
+                        executeDumbSplitAction(action, random = null)
+                        continue
+                    }
+                    for (iteration in 0 until action.repeatCount) {
+                        currentCoroutineContext().ensureActive()
+                        val iterBefore = if (iteration == 0) parentBefore else 0L
+                        val iterAfter = action.repeatDelayMs + (if (iteration == action.repeatCount - 1) parentAfter else 0L)
+                        if (!addGroupOrFlush(strokes, iterBefore, iterAfter)) {
+                            flushBurst()
+                            if (iterBefore > 0L) delay(iterBefore)
+                            executeDumbSplitAction(
+                                action.copy(
+                                    repeatCount = 1,
+                                    isRepeatInfinite = false,
+                                    repeatDelayMs = 0L,
+                                    waitBeforeMs = null,
+                                    waitAfterMs = null,
+                                ),
+                                random = null,
+                            )
+                            if (iterAfter > 0L) delay(iterAfter)
+                        }
+                    }
+                }
+            }
+        }
+        flushBurst()
+    }
+
+    private fun DumbAction.DumbSplitAction.toBurstStrokes(): List<BurstStroke>? {
+        val strokes = ArrayList<BurstStroke>(subActions.size)
+        for (sub in subActions) {
+            when (sub) {
+                is DumbAction.DumbClick -> strokes.add(
+                    BurstStroke(
+                        path = Path().apply { moveTo(sub.position, random = null) },
+                        durationMs = sub.pressDurationMs,
+                        startOffsetMs = sub.waitBeforeMs ?: 0L,
+                        waitAfterMs = sub.waitAfterMs ?: 0L,
+                    )
+                )
+                is DumbAction.DumbSwipe -> strokes.add(
+                    BurstStroke(
+                        path = sub.path?.toGesturePath(random = null) ?: Path().apply {
+                            line(from = sub.fromPosition, to = sub.toPosition, random = null)
+                        },
+                        durationMs = sub.swipeDurationMs,
+                        startOffsetMs = sub.waitBeforeMs ?: 0L,
+                        waitAfterMs = sub.waitAfterMs ?: 0L,
+                    )
+                )
+                else -> return null
+            }
+        }
+        return strokes
     }
 
     suspend fun executeDumbAction(action: DumbAction, randomize: Boolean) {

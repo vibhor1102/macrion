@@ -25,6 +25,11 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.BurstStroke
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureBurstCompiler
+import io.github.vibhor1102.macrion.core.common.actions.gesture.line
+import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
+import io.github.vibhor1102.macrion.core.common.actions.gesture.toGesturePath
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.base.text.findCounterReferences
@@ -72,6 +77,7 @@ internal class ActionExecutor(
     private val onScreenshotRateLimitExceeded: (() -> Unit)? = null,
     private val canDispatchGesture: (() -> Boolean)? = null,
     private val canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val burstCompilationEnabled: Boolean = false,
 ) {
 
     init { androidExecutor.resetState() }
@@ -119,71 +125,266 @@ internal class ActionExecutor(
         onActionCompleted: () -> Unit = {},
     ): Boolean {
         if (event is ScreenEvent && canDispatchGesture?.invoke() == false) return false
+        if (burstCompilationEnabled && random == null) {
+            return executeActionsWithBursts(event, results, onActionFailed, onActionCompleted)
+        }
+        return executeActionsBaseline(event, results, onActionFailed, onActionCompleted)
+    }
+
+    private enum class SingleActionOutcome { COMPLETED, FAILED_CONTINUE, ABORT }
+
+    private suspend fun executeActionsBaseline(
+        event: Event,
+        results: ConditionsResults?,
+        onActionFailed: (Int) -> Unit,
+        onActionCompleted: () -> Unit,
+    ): Boolean {
+        for ((index, action) in event.actions.withIndex()) {
+            when (executeSingleAction(event, action, index, results, onActionFailed)) {
+                SingleActionOutcome.COMPLETED -> onActionCompleted()
+                SingleActionOutcome.FAILED_CONTINUE -> Unit
+                SingleActionOutcome.ABORT -> return false
+            }
+        }
+        return true
+    }
+
+    private suspend fun executeActionsWithBursts(
+        event: Event,
+        results: ConditionsResults?,
+        onActionFailed: (Int) -> Unit,
+        onActionCompleted: () -> Unit,
+    ): Boolean {
+        val compiler = GestureBurstCompiler()
+
+        suspend fun flushBurst(): Boolean {
+            val burst = compiler.flush() ?: return true
+            if (burst.leadingDelayMs > 0L) delay(burst.leadingDelayMs)
+            // Only fixed-position deterministic gestures enter bursts, so frame-invalidation guard is false.
+            if (!dispatchGesture(burst.description, requiresCurrentFrame = false)) return false
+            if (burst.tailDelayMs > 0L) delay(burst.tailDelayMs)
+            repeat(burst.actionCount) { onActionCompleted() }
+            return true
+        }
+
         for ((index, action) in event.actions.withIndex()) {
             currentCoroutineContext().ensureActive()
-            CrashDiagnostics.record(when (action) {
-                is Click -> CrashDiagnostics.Event.CLICK
-                is Swipe -> CrashDiagnostics.Event.SWIPE
-                is Pause -> CrashDiagnostics.Event.PAUSE
-                is Intent -> CrashDiagnostics.Event.INTENT
-                is ToggleEvent -> CrashDiagnostics.Event.TOGGLE_EVENT
-                is ChangeCounter -> CrashDiagnostics.Event.CHANGE_COUNTER
-                is ExternalAction -> CrashDiagnostics.Event.EXTERNAL_ACTION
-                is Notification -> CrashDiagnostics.Event.NOTIFICATION
-                is SystemAction -> CrashDiagnostics.Event.SYSTEM_ACTION
-                is SetText -> CrashDiagnostics.Event.SET_TEXT
-                is PlaySound -> CrashDiagnostics.Event.PLAY_SOUND
-                is CaptureScreenshot -> CrashDiagnostics.Event.CAPTURE_SCREENSHOT
-                is SplitAction -> CrashDiagnostics.Event.SPLIT_ACTION
-            })
-            try {
-                when (action) {
-                    is Click -> if (!gestures.executeClick(event, action, results)) return false
-                    is Swipe -> if (!gestures.executeSwipe(action)) return false
-                    is Pause -> executePause(action)
-                    is Intent -> executeIntent(action)
-                    is ToggleEvent -> executeToggleEvent(action)
-                    is ChangeCounter -> {
-                        if (action.operationValue is CounterOperationValue.ConditionPosition &&
-                            canDispatchGesture?.invoke() == false
-                        ) return false
-                        executeChangeCounter(action, results)
-                    }
-                    is ExternalAction -> executeExternalAction(action)
-                    is Notification -> executeNotification(event, action)
-                    is SystemAction -> if (!executeSystemAction(action)) {
-                        onActionFailed(index)
-                        continue
-                    }
-                    is SetText -> if (!executeSetText(action)) {
-                        onActionFailed(index)
-                        continue
-                    }
-                    is PlaySound -> executePlaySound(action)
-                    is SplitAction -> if (!gestures.executeSplitAction(event, action, results)) return false
-                    is CaptureScreenshot -> {
-                        // Capture cannot resize until the current event releases its frame.
-                        if (canDispatchGesture?.invoke() == false) return false
-                        when (androidExecutor.captureScreenshot(action.screenshotFolderUri, action.screenshotFolderName)) {
-                            ScreenshotCaptureResult.SAVED -> Unit
-                            ScreenshotCaptureResult.RATE_LIMITED -> {
-                                onScreenshotRateLimitExceeded?.invoke()
-                                return false
-                            }
-                            ScreenshotCaptureResult.FAILED -> {
-                                onActionFailed(index)
-                                continue
-                            }
+            val candidate = action.toBurstCandidate()
+            if (candidate != null) {
+                recordActionDiagnostic(action)
+                val absorbed = when (candidate) {
+                    is BurstCandidate.PauseMs -> compiler.tryAddPause(candidate.durationMs)
+                    is BurstCandidate.StrokeGroup -> {
+                        if (compiler.tryAddStrokeGroup(candidate.strokes, candidate.waitBeforeMs, candidate.waitAfterMs)) {
+                            true
+                        } else if (!compiler.isEmpty) {
+                            if (!flushBurst()) return false
+                            compiler.tryAddStrokeGroup(candidate.strokes, candidate.waitBeforeMs, candidate.waitAfterMs)
+                        } else {
+                            false
                         }
                     }
                 }
-            } catch (error: Exception) {
-                if (error !is kotlinx.coroutines.CancellationException) CrashDiagnostics.recordFailure(error)
-                throw error
+                if (absorbed) continue
+                // Fall back to baseline after flushing any prior burst.
+                if (!flushBurst()) return false
+            } else {
+                if (!flushBurst()) return false
             }
-            onActionCompleted()
+
+            when (executeSingleAction(event, action, index, results, onActionFailed)) {
+                SingleActionOutcome.COMPLETED -> onActionCompleted()
+                SingleActionOutcome.FAILED_CONTINUE -> Unit
+                SingleActionOutcome.ABORT -> return false
+            }
         }
-        return true
+
+        return flushBurst()
+    }
+
+    private sealed interface BurstCandidate {
+        data class PauseMs(val durationMs: Long) : BurstCandidate
+        data class StrokeGroup(
+            val strokes: List<BurstStroke>,
+            val waitBeforeMs: Long,
+            val waitAfterMs: Long,
+        ) : BurstCandidate
+    }
+
+    private fun io.github.vibhor1102.macrion.core.domain.model.action.Action.toBurstCandidate(): BurstCandidate? =
+        when (this) {
+            is Click -> {
+                if (positionType != Click.PositionType.USER_SELECTED || positionCounters != null) return null
+                val point = position ?: return null
+                val duration = pressDuration ?: return null
+                val before = waitBeforeMs ?: 0L
+                val after = waitAfterMs ?: 0L
+                if (point.x < 0 || point.y < 0 || duration <= 0L || before < 0L || after < 0L) return null
+                BurstCandidate.StrokeGroup(
+                    strokes = listOf(
+                        BurstStroke(
+                            path = android.graphics.Path().apply { moveTo(point, random = null) },
+                            durationMs = duration,
+                        )
+                    ),
+                    waitBeforeMs = before,
+                    waitAfterMs = after,
+                )
+            }
+            is Swipe -> {
+                if (fromCounters != null || toCounters != null) return null
+                val start = from ?: return null
+                val end = to ?: return null
+                val duration = swipeDuration ?: return null
+                val before = waitBeforeMs ?: 0L
+                val after = waitAfterMs ?: 0L
+                if (start.x < 0 || start.y < 0 || end.x < 0 || end.y < 0 || duration <= 0L || before < 0L || after < 0L) {
+                    return null
+                }
+                val path = this.path?.toGesturePath(random = null) ?: android.graphics.Path().apply {
+                    line(start, end, random = null)
+                }
+                BurstCandidate.StrokeGroup(
+                    strokes = listOf(BurstStroke(path = path, durationMs = duration)),
+                    waitBeforeMs = before,
+                    waitAfterMs = after,
+                )
+            }
+            is Pause -> {
+                val duration = pauseDuration ?: return null
+                if (duration < 0L) return null
+                BurstCandidate.PauseMs(duration)
+            }
+            is SplitAction -> {
+                if (!isComplete()) return null
+                val strokes = ArrayList<BurstStroke>(subActions.size)
+                for (sub in subActions) {
+                    when (sub) {
+                        is Click -> {
+                            if (sub.positionType != Click.PositionType.USER_SELECTED || sub.positionCounters != null) {
+                                return null
+                            }
+                            val point = sub.position ?: return null
+                            val duration = sub.pressDuration ?: return null
+                            val before = sub.waitBeforeMs ?: 0L
+                            val after = sub.waitAfterMs ?: 0L
+                            if (point.x < 0 || point.y < 0 || duration <= 0L || before < 0L || after < 0L) return null
+                            strokes.add(
+                                BurstStroke(
+                                    path = android.graphics.Path().apply { moveTo(point, random = null) },
+                                    durationMs = duration,
+                                    startOffsetMs = before,
+                                    waitAfterMs = after,
+                                )
+                            )
+                        }
+                        is Swipe -> {
+                            if (sub.fromCounters != null || sub.toCounters != null) return null
+                            val start = sub.from ?: return null
+                            val end = sub.to ?: return null
+                            val duration = sub.swipeDuration ?: return null
+                            val before = sub.waitBeforeMs ?: 0L
+                            val after = sub.waitAfterMs ?: 0L
+                            if (start.x < 0 || start.y < 0 || end.x < 0 || end.y < 0 || duration <= 0L || before < 0L || after < 0L) {
+                                return null
+                            }
+                            val path = sub.path?.toGesturePath(random = null) ?: android.graphics.Path().apply {
+                                line(start, end, random = null)
+                            }
+                            strokes.add(
+                                BurstStroke(
+                                    path = path,
+                                    durationMs = duration,
+                                    startOffsetMs = before,
+                                    waitAfterMs = after,
+                                )
+                            )
+                        }
+                        else -> return null
+                    }
+                }
+                BurstCandidate.StrokeGroup(
+                    strokes = strokes,
+                    waitBeforeMs = 0L,
+                    waitAfterMs = 0L,
+                )
+            }
+            else -> null
+        }
+
+    private fun recordActionDiagnostic(action: io.github.vibhor1102.macrion.core.domain.model.action.Action) {
+        CrashDiagnostics.record(when (action) {
+            is Click -> CrashDiagnostics.Event.CLICK
+            is Swipe -> CrashDiagnostics.Event.SWIPE
+            is Pause -> CrashDiagnostics.Event.PAUSE
+            is Intent -> CrashDiagnostics.Event.INTENT
+            is ToggleEvent -> CrashDiagnostics.Event.TOGGLE_EVENT
+            is ChangeCounter -> CrashDiagnostics.Event.CHANGE_COUNTER
+            is ExternalAction -> CrashDiagnostics.Event.EXTERNAL_ACTION
+            is Notification -> CrashDiagnostics.Event.NOTIFICATION
+            is SystemAction -> CrashDiagnostics.Event.SYSTEM_ACTION
+            is SetText -> CrashDiagnostics.Event.SET_TEXT
+            is PlaySound -> CrashDiagnostics.Event.PLAY_SOUND
+            is CaptureScreenshot -> CrashDiagnostics.Event.CAPTURE_SCREENSHOT
+            is SplitAction -> CrashDiagnostics.Event.SPLIT_ACTION
+        })
+    }
+
+    private suspend fun executeSingleAction(
+        event: Event,
+        action: io.github.vibhor1102.macrion.core.domain.model.action.Action,
+        index: Int,
+        results: ConditionsResults?,
+        onActionFailed: (Int) -> Unit,
+    ): SingleActionOutcome {
+        currentCoroutineContext().ensureActive()
+        recordActionDiagnostic(action)
+        try {
+            when (action) {
+                is Click -> if (!gestures.executeClick(event, action, results)) return SingleActionOutcome.ABORT
+                is Swipe -> if (!gestures.executeSwipe(action)) return SingleActionOutcome.ABORT
+                is Pause -> executePause(action)
+                is Intent -> executeIntent(action)
+                is ToggleEvent -> executeToggleEvent(action)
+                is ChangeCounter -> {
+                    if (action.operationValue is CounterOperationValue.ConditionPosition &&
+                        canDispatchGesture?.invoke() == false
+                    ) return SingleActionOutcome.ABORT
+                    executeChangeCounter(action, results)
+                }
+                is ExternalAction -> executeExternalAction(action)
+                is Notification -> executeNotification(event, action)
+                is SystemAction -> if (!executeSystemAction(action)) {
+                    onActionFailed(index)
+                    return SingleActionOutcome.FAILED_CONTINUE
+                }
+                is SetText -> if (!executeSetText(action)) {
+                    onActionFailed(index)
+                    return SingleActionOutcome.FAILED_CONTINUE
+                }
+                is PlaySound -> executePlaySound(action)
+                is SplitAction -> if (!gestures.executeSplitAction(event, action, results)) return SingleActionOutcome.ABORT
+                is CaptureScreenshot -> {
+                    // Capture cannot resize until the current event releases its frame.
+                    if (canDispatchGesture?.invoke() == false) return SingleActionOutcome.ABORT
+                    when (androidExecutor.captureScreenshot(action.screenshotFolderUri, action.screenshotFolderName)) {
+                        ScreenshotCaptureResult.SAVED -> Unit
+                        ScreenshotCaptureResult.RATE_LIMITED -> {
+                            onScreenshotRateLimitExceeded?.invoke()
+                            return SingleActionOutcome.ABORT
+                        }
+                        ScreenshotCaptureResult.FAILED -> {
+                            onActionFailed(index)
+                            return SingleActionOutcome.FAILED_CONTINUE
+                        }
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            if (error !is kotlinx.coroutines.CancellationException) CrashDiagnostics.recordFailure(error)
+            throw error
+        }
+        return SingleActionOutcome.COMPLETED
     }
 
     /**
