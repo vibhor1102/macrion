@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "flat_sqdiff_search.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,7 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        FlatSqdiffScratch flatSqdiffScratch;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
