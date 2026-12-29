@@ -427,8 +427,12 @@ internal class ScenarioDataSource @Inject constructor(
                         action.copy(
                             id = DATABASE_ID_INSERTION,
                             eventId = mappedEventId,
-                            clickOnConditionId = action.clickOnConditionId?.let { conditionIdMap[it] },
-                            counterOperationConditionId = action.counterOperationConditionId?.let { conditionIdMap[it] },
+                            clickOnConditionId = action.clickOnConditionId?.let {
+                                conditionIdMap[it] ?: error("Action ${action.id} references missing condition $it")
+                            },
+                            counterOperationConditionId = action.counterOperationConditionId?.let {
+                                conditionIdMap[it] ?: error("Action ${action.id} references missing condition $it")
+                            },
                         ),
                     )
                 }
@@ -494,7 +498,9 @@ internal class ScenarioDataSource @Inject constructor(
                             item.copy(
                                 id = DATABASE_ID_INSERTION,
                                 actionId = actionIdMap.getValue(item.actionId),
-                                clickOnConditionId = item.clickOnConditionId?.let { conditionIdMap[it] },
+                                clickOnConditionId = item.clickOnConditionId?.let {
+                                    conditionIdMap[it] ?: error("Split item ${item.id} references missing condition $it")
+                                },
                             )
                         }
                         val ids = actionDao.addSplitActionItems(newSplitItems)
@@ -689,7 +695,9 @@ internal class ScenarioDataSource @Inject constructor(
 private const val TAG = "ScenarioDataSource"
 
 /** Flat SQL scenario loader (enabled by default; toggleable for matched A/B benchmarks). */
+@Volatile
 internal var useFlatScenarioLoader: Boolean = true
 
 /** Direct entity-to-entity bulk scenario copy (enabled by default; toggleable for matched A/B benchmarks). */
+@Volatile
 internal var useBulkEntityCopy: Boolean = true

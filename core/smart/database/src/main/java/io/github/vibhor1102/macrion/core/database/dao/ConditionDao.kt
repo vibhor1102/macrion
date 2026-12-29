@@ -62,6 +62,7 @@ abstract class ConditionDao {
     """)
     abstract fun observeScenarioOCRAlphabets(scenarioId: Long): Flow<List<String?>>
 
+    /** Canonical (eventId, priority, id) order avoids per-event sorting in flat scenario load. */
     @Query("""
         SELECT conditions.*
         FROM $CONDITION_TABLE AS conditions

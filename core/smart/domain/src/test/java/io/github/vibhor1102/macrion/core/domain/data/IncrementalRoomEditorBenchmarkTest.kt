@@ -461,9 +461,26 @@ class IncrementalRoomEditorBenchmarkTest {
         return checkNotNull(ds.addCompleteScenario(scenario, events, counters))
     }
 
-    private fun usedHeapBytes(): Long {
-        val rt = Runtime.getRuntime()
-        return rt.totalMemory() - rt.freeMemory()
+    private fun CompleteScenario.normalizedStructure(): String {
+        val eventNameById = events.associate { it.event.id to it.event.name }
+        val condNameById = events.flatMap { it.conditions }.associate { it.id to it.name }
+        return buildString {
+            append(
+                events.sortedBy { it.event.priority }.joinToString("|") { ev ->
+                    val conds = ev.conditions.sortedBy { it.priority }.joinToString(",") { "${it.name}:${it.path}:${it.priority}" }
+                    val acts = ev.actions.sortedBy { it.action.priority }.joinToString(",") { act ->
+                        val clickTarget = act.action.clickOnConditionId?.let { condNameById[it] } ?: ""
+                        val counterTarget = act.action.counterOperationConditionId?.let { condNameById[it] } ?: ""
+                        val toggles = act.eventsToggle.map { "${eventNameById[it.toggleEventId]}:${it.type}" }.sorted().joinToString(";")
+                        val splits = act.splitItems.sortedBy { it.priority }.joinToString(";") { "${it.name}:${it.clickOnConditionId?.let { cid -> condNameById[cid] } ?: ""}" }
+                        "${act.action.name}:${act.action.type}:$clickTarget:$counterTarget:[$toggles]:[$splits]"
+                    }
+                    "${ev.event.name}:${ev.event.priority}:($conds):($acts)"
+                },
+            )
+            append("#")
+            append(counters.sortedBy { it.name }.joinToString(",") { "${it.name}=${it.startingValue}" })
+        }
     }
 
     @Test
@@ -481,7 +498,7 @@ class IncrementalRoomEditorBenchmarkTest {
         val prevFlat = useFlatScenarioLoader
         val prevBulk = useBulkEntityCopy
         try {
-            // 1. Cold Load: @Relation vs Flat SQL
+            // 1. Cold Load on identically freshly-opened DBs: @Relation vs Flat SQL
             useFlatScenarioLoader = false
             val coldRelMs = openRoom(dbFile).let { db ->
                 try {
@@ -501,12 +518,44 @@ class IncrementalRoomEditorBenchmarkTest {
                 }
             }
 
+            // 2. Copy with triggers vs without triggers on identically freshly-copied DB files
+            val trigFile = tempFolder.newFile("large250_trig.db")
+            val noTriggerFile = tempFolder.newFile("large250_notrig.db")
+            dbFile.copyTo(trigFile, overwrite = true)
+            dbFile.copyTo(noTriggerFile, overwrite = true)
+
+            useBulkEntityCopy = true
+            val trigCopyMs = openRoom(trigFile).let { tDb ->
+                try {
+                    configureFullSync(tDb)
+                    measureNanoTime {
+                        checkNotNull(ScenarioDataSource(tDb).copyScenario(seedId, "Trig Copy"))
+                    } / 1e6
+                } finally {
+                    tDb.close()
+                }
+            }
+            val noTrigCopyMs = openRoom(noTriggerFile).let { ntDb ->
+                try {
+                    configureFullSync(ntDb)
+                    val wdb = ntDb.openHelper.writableDatabase
+                    wdb.query("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'").use { c ->
+                        while (c.moveToNext()) wdb.execSQL("DROP TRIGGER IF EXISTS ${c.getString(0)}")
+                    }
+                    measureNanoTime {
+                        checkNotNull(ScenarioDataSource(ntDb).copyScenario(seedId, "NoTrig Copy"))
+                    } / 1e6
+                } finally {
+                    ntDb.close()
+                }
+            }
+
             val db = openRoom(dbFile)
             try {
                 configureFullSync(db)
                 val ds = ScenarioDataSource(db)
 
-                // Warm Load + parity
+                // Warm Load + exact parity
                 useFlatScenarioLoader = false
                 val relContent = checkNotNull(ds.getScenarioContent(seedId))
                 useFlatScenarioLoader = true
@@ -515,103 +564,79 @@ class IncrementalRoomEditorBenchmarkTest {
 
                 val warmIters = 10
                 useFlatScenarioLoader = false
-                val relHeapBefore = usedHeapBytes()
                 val warmRelMs = measureNanoTime { repeat(warmIters) { checkNotNull(ds.getScenarioContent(seedId)) } } / 1e6 / warmIters
-                val relHeapDeltaKb = (usedHeapBytes() - relHeapBefore) / 1024L
 
                 useFlatScenarioLoader = true
-                val flatHeapBefore = usedHeapBytes()
                 val warmFlatMs = measureNanoTime { repeat(warmIters) { checkNotNull(ds.getScenarioContent(seedId)) } } / 1e6 / warmIters
-                val flatHeapDeltaKb = (usedHeapBytes() - flatHeapBefore) / 1024L
 
-                // 2. Copy: legacy (@Relation -> toDomain -> ScenarioContentWriter) vs bulk entity copy + parity
+                // Warm Copy: legacy (@Relation -> toDomain -> ScenarioContentWriter) vs bulk entity copy + full structural parity
                 useBulkEntityCopy = false
-                val legacyCopyId: Long
+                val legacyWarmupId = checkNotNull(ds.copyScenario(seedId, "Legacy Warmup"))
+                useBulkEntityCopy = true
+                val bulkWarmupId = checkNotNull(ds.copyScenario(seedId, "Bulk Warmup"))
+                assertEquals(
+                    checkNotNull(ds.getCompleteScenario(legacyWarmupId)).normalizedStructure(),
+                    checkNotNull(ds.getCompleteScenario(bulkWarmupId)).normalizedStructure(),
+                )
+
+                useBulkEntityCopy = false
                 val legacyCopyMs = measureNanoTime {
-                    legacyCopyId = checkNotNull(ds.copyScenario(seedId, "Legacy Copy"))
+                    checkNotNull(ds.copyScenario(seedId, "Legacy Copy"))
                 } / 1e6
                 useBulkEntityCopy = true
-                val bulkCopyId: Long
                 val bulkCopyMs = measureNanoTime {
-                    bulkCopyId = checkNotNull(ds.copyScenario(seedId, "Bulk Copy"))
+                    checkNotNull(ds.copyScenario(seedId, "Bulk Copy"))
                 } / 1e6
 
-                val legacyCopyFp = checkNotNull(ds.getCompleteScenario(legacyCopyId))
-                    .let { it.copy(scenario = it.scenario.copy(id = 0L, name = "COPY")) }
-                    .fingerprint()
-                val bulkCopyFp = checkNotNull(ds.getCompleteScenario(bulkCopyId))
-                    .let { it.copy(scenario = it.scenario.copy(id = 0L, name = "COPY")) }
-                    .fingerprint()
-                // IDs differ between copies, so compare structure via counts + ordered event/condition/action shapes.
-                val lc = checkNotNull(ds.getCompleteScenario(legacyCopyId))
-                val bc = checkNotNull(ds.getCompleteScenario(bulkCopyId))
-                assertEquals(lc.events.size, bc.events.size)
-                assertEquals(lc.counters.size, bc.counters.size)
-                assertEquals(
-                    lc.events.sortedBy { it.event.priority }.map { it.event.name to (it.conditions.size to it.actions.size) },
-                    bc.events.sortedBy { it.event.priority }.map { it.event.name to (it.conditions.size to it.actions.size) },
-                )
-                assertEquals(
-                    lc.events.sortedBy { it.event.priority }.flatMap { ev -> ev.actions.sortedBy { it.action.priority }.map { it.action.name to (it.action.clickOnConditionId != null) } },
-                    bc.events.sortedBy { it.event.priority }.flatMap { ev -> ev.actions.sortedBy { it.action.priority }.map { it.action.name to (it.action.clickOnConditionId != null) } },
-                )
-                assertTrue(legacyCopyFp.isNotEmpty() && bulkCopyFp.isNotEmpty())
-
-                // 3. Measure bulk copy WITH triggers vs WITHOUT triggers (diagnostic only)
-                val noTriggerFile = tempFolder.newFile("large250_notrig.db")
-                dbFile.copyTo(noTriggerFile, overwrite = true)
-                val noTrigCopyMs = openRoom(noTriggerFile).let { ntDb ->
-                    try {
-                        configureFullSync(ntDb)
-                        val wdb = ntDb.openHelper.writableDatabase
-                        wdb.query("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'").use { c ->
-                            while (c.moveToNext()) wdb.execSQL("DROP TRIGGER IF EXISTS ${c.getString(0)}")
+                // Warm E2E Editor Load -> Edit -> Save (single action rename)
+                // Warmup pass first so both paths execute on warmed statements/pages.
+                val e2eIters = 5
+                var e2eLegacyNs = 0L
+                var e2eNextGenNs = 0L
+                repeat(e2eIters + 1) { idx ->
+                    useFlatScenarioLoader = false
+                    val lNs = measureNanoTime {
+                        val loaded = checkNotNull(ds.getScenarioContent(seedId))
+                        val editedEvents = loaded.screenEvents.mapIndexed { i, ev ->
+                            if (i != 0) ev else ev.copy(
+                                actions = listOf((ev.actions.first() as Click).copy(name = "E2E L $idx")) + ev.actions.drop(1),
+                            )
                         }
-                        measureNanoTime {
-                            checkNotNull(ScenarioDataSource(ntDb).copyScenario(seedId, "NoTrig Copy"))
-                        } / 1e6
-                    } finally {
-                        ntDb.close()
+                        assertTrue(ds.updateScenario(loaded.scenario, editedEvents, loaded.counters) {})
+                    }
+                    useFlatScenarioLoader = true
+                    val nNs = measureNanoTime {
+                        val loaded = checkNotNull(ds.getScenarioContent(seedId))
+                        val editedEvents = loaded.screenEvents.mapIndexed { i, ev ->
+                            if (i != 0) ev else ev.copy(
+                                actions = listOf((ev.actions.first() as Click).copy(name = "E2E N $idx")) + ev.actions.drop(1),
+                            )
+                        }
+                        val delta = ScenarioDeltaBuilder.build(loaded, loaded.scenario, editedEvents, loaded.counters)
+                        assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
+                    }
+                    if (idx > 0) {
+                        e2eLegacyNs += lNs
+                        e2eNextGenNs += nNs
                     }
                 }
-
-                // 4. End-to-end Editor Load -> Edit -> Save (single action rename)
-                useFlatScenarioLoader = false
-                val e2eLegacyMs = measureNanoTime {
-                    val loaded = checkNotNull(ds.getScenarioContent(seedId))
-                    val editedEvents = loaded.screenEvents.mapIndexed { idx, ev ->
-                        if (idx != 0) ev else ev.copy(
-                            actions = listOf((ev.actions.first() as Click).copy(name = "E2E Legacy")) + ev.actions.drop(1),
-                        )
-                    }
-                    assertTrue(ds.updateScenario(loaded.scenario, editedEvents, loaded.counters) {})
-                } / 1e6
-
-                useFlatScenarioLoader = true
-                val e2eNextGenMs = measureNanoTime {
-                    val loaded = checkNotNull(ds.getScenarioContent(seedId))
-                    val editedEvents = loaded.screenEvents.mapIndexed { idx, ev ->
-                        if (idx != 0) ev else ev.copy(
-                            actions = listOf((ev.actions.first() as Click).copy(name = "E2E NextGen")) + ev.actions.drop(1),
-                        )
-                    }
-                    val delta = ScenarioDeltaBuilder.build(loaded, loaded.scenario, editedEvents, loaded.counters)
-                    assertEquals(ScenarioSaveResult.Saved, ds.updateScenarioDelta(delta) {})
-                } / 1e6
+                val e2eLegacyMs = e2eLegacyNs / 1e6 / e2eIters
+                val e2eNextGenMs = e2eNextGenNs / 1e6 / e2eIters
 
                 println(
                     String.format(
                         Locale.ROOT,
                         "LARGE 250-EVENT (1250 conds, 1250 actions, 250 toggles, WAL/FULL, host Robolectric):\n" +
                             "  Load cold: @Relation=%.2f ms, Flat=%.2f ms (%.2fx)\n" +
-                            "  Load warm (avg/%d): @Relation=%.2f ms (heapDelta=%d KB), Flat=%.2f ms (heapDelta=%d KB) (%.2fx)\n" +
-                            "  Copy: legacy=%.2f ms, bulkEntity=%.2f ms (%.2fx), bulkEntity-noTriggers=%.2f ms (trigger share=%.1f%%)\n" +
-                            "  E2E load->edit->save: legacy=%.2f ms, nextGen=%.2f ms (%.2fx)",
+                            "  Load warm (avg/%d): @Relation=%.2f ms, Flat=%.2f ms (%.2fx)\n" +
+                            "  Copy warm: legacy=%.2f ms, bulkEntity=%.2f ms (%.2fx)\n" +
+                            "  Copy fresh-DB trigger probe: withTriggers=%.2f ms, noTriggers=%.2f ms (trigger share=%.1f%%)\n" +
+                            "  E2E load->edit->save (avg/%d): legacy=%.2f ms, nextGen=%.2f ms (%.2fx)",
                         coldRelMs, coldFlatMs, coldRelMs / coldFlatMs,
-                        warmIters, warmRelMs, relHeapDeltaKb, warmFlatMs, flatHeapDeltaKb, warmRelMs / warmFlatMs,
+                        warmIters, warmRelMs, warmFlatMs, warmRelMs / warmFlatMs,
                         legacyCopyMs, bulkCopyMs, legacyCopyMs / bulkCopyMs,
-                        noTrigCopyMs, ((bulkCopyMs - noTrigCopyMs) / bulkCopyMs) * 100.0,
-                        e2eLegacyMs, e2eNextGenMs, e2eLegacyMs / e2eNextGenMs,
+                        trigCopyMs, noTrigCopyMs, ((trigCopyMs - noTrigCopyMs) / trigCopyMs) * 100.0,
+                        e2eIters, e2eLegacyMs, e2eNextGenMs, e2eLegacyMs / e2eNextGenMs,
                     ),
                 )
             } finally {
