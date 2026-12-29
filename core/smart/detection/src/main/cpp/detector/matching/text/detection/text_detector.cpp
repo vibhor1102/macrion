@@ -76,13 +76,23 @@ std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
     }
 
     std::vector<AtlasRoiRequest> reqs;
+    std::vector<cv::Mat> scaledCrops(rgbScreenCrops.size());
     reqs.reserve(rgbScreenCrops.size());
     constexpr float kMean = 127.5f;
     constexpr float kInvStd = 1.0f / 127.5f;
+    const float detScale = std::clamp(runtimeConfig.atlasDetScale, 0.5f, 1.0f);
 
     for (size_t i = 0; i < rgbScreenCrops.size(); ++i) {
-        const cv::Mat& crop = rgbScreenCrops[i];
-        if (crop.empty()) continue;
+        const cv::Mat& orig = rgbScreenCrops[i];
+        if (orig.empty()) continue;
+        if (detScale < 0.999f) {
+            const int sw = std::max(32, static_cast<int>(std::round(orig.cols * detScale)));
+            const int sh = std::max(32, static_cast<int>(std::round(orig.rows * detScale)));
+            cv::resize(orig, scaledCrops[i], cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+        } else {
+            scaledCrops[i] = orig;
+        }
+        const cv::Mat& crop = scaledCrops[i];
         const auto edgeColors = paddleDbEstimateEdgeBackgroundColors(
                 crop.cols, crop.rows,
                 [&](int x, int y) -> RgbSample {
@@ -113,7 +123,7 @@ std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
         ocrFillChwRect(atlasChwBuffer, 0, 0, batch.canvasWidth, batch.canvasHeight, -1.f, -1.f, -1.f);
 
         for (const auto& p : batch.placements) {
-            const cv::Mat& crop = rgbScreenCrops[static_cast<size_t>(p.roiIndex)];
+            const cv::Mat& crop = scaledCrops[static_cast<size_t>(p.roiIndex)];
             const auto& req = reqs[static_cast<size_t>(p.roiIndex)];
             const int gx0 = std::max(0, p.atlasX - p.gutterPx / 2);
             const int gy0 = std::max(0, p.atlasY - p.gutterPx / 2);
@@ -155,16 +165,22 @@ std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
             }
             std::vector<cv::Rect> boxes;
             boxes.reserve(rb.boxes.size());
-            const cv::Mat& crop = rgbScreenCrops[idx];
+            const cv::Mat& orig = rgbScreenCrops[idx];
+            const cv::Mat& sc = scaledCrops[idx];
+            const float sx = static_cast<float>(orig.cols) / static_cast<float>(std::max(1, sc.cols));
+            const float sy = static_cast<float>(orig.rows) / static_cast<float>(std::max(1, sc.rows));
             for (const auto& b : rb.boxes) {
                 const cv::Rect rawRect(b.x, b.y, b.width, b.height);
                 const cv::Rect exp = paddleDbExpandedCrop(
-                        rawRect, crop.cols, crop.rows,
+                        rawRect, sc.cols, sc.rows,
                         static_cast<float>(b.width), static_cast<float>(b.height));
-                const cv::Rect clamped = exp & cv::Rect(0, 0, crop.cols, crop.rows);
-                if (clamped.width > 0 && clamped.height > 0) boxes.push_back(clamped);
+                const PaddleDbRect mapped = paddleDbScaleBoxOutward(
+                        {exp.x, exp.y, exp.width, exp.height}, sx, sy, orig.cols, orig.rows);
+                if (mapped.width > 0 && mapped.height > 0) {
+                    boxes.emplace_back(mapped.x, mapped.y, mapped.width, mapped.height);
+                }
             }
-            allResults[idx] = formatResults(crop, boxes);
+            allResults[idx] = formatResults(orig, boxes);
         }
     }
 

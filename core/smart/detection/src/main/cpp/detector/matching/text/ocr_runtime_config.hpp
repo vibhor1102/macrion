@@ -42,6 +42,7 @@ struct OcrRuntimeConfig {
     bool svtrDynamicWidth = false;
     bool svtrPack = false;
     bool adaptiveHudGlyphBank = false;
+    float atlasDetScale = 1.0f; // 1.0 = exact resolution; 0.75 = opt-in faster DBNet-Atlas
 
     static OcrRuntimeConfig fromFlags(uint32_t flags) noexcept {
         OcrRuntimeConfig c;

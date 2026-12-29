@@ -276,7 +276,7 @@ int main(int argc, char** argv) {
         auto t0 = std::chrono::steady_clock::now();
         std::vector<FastDbBox> boxes;
         for (int i = 0; i < 1000; ++i) {
-            boxes = ocrFastExtractLineBoxes(score.data(), W, W, H, 0.30f, 0.50f, 20, 6);
+            boxes = ocrFastExtractLineBoxes(score.data(), W, W, H, 0.30f, 0.50f, 39, 6);
         }
         double ppMs = msSince(t0);
         std::cout << "\n=== 3. EXACT Zero-Mask DBNet Post-Proc (320x192 score map x 1000) ===\n";

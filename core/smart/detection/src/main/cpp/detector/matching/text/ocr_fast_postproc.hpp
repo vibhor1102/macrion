@@ -31,7 +31,7 @@ inline std::vector<FastDbBox> ocrFastExtractLineBoxes(
         int height,
         float binaryThreshold = 0.30f,
         float minPeakScore = 0.50f,
-        int horizontalMergeGap = 20,
+        int horizontalMergeGap = 39,
         int minSidePx = 6
 ) {
     std::vector<FastDbBox> out;
@@ -145,17 +145,17 @@ inline std::vector<FastDbBox> ocrFastExtractLineBoxes(
             unite(spans[i].componentId, spans[i - 1].componentId);
         }
 
-        // Vertical overlap merge with immediately adjacent previous row (y - prevY == 1).
+        // Vertical/diagonal overlap merge with immediately adjacent previous row (y - prevY <= 1).
         if (y - prevY <= 1) {
             for (size_t p = prevRowStart; p < prevRowEnd; ++p) {
-                if (spans[p].x1 <= spans[i].x0 - 1) continue;
-                if (spans[p].x0 >= spans[i].x1 + 1) break;
+                if (spans[p].x1 + horizontalMergeGap < spans[i].x0) continue;
+                if (spans[p].x0 - horizontalMergeGap > spans[i].x1) break;
                 unite(spans[i].componentId, spans[p].componentId);
             }
         }
     }
 
-    // 3. Emit surviving root components.
+    // 3. Emit surviving root components (matching TextDetector::filterContours: minSide >= 6, aspect <= 50, maxScore >= 0.5).
     for (size_t i = 0; i < comps.size(); ++i) {
         if (comps[i].parent != static_cast<int>(i)) continue;
         const int w = comps[i].x1 - comps[i].x0;
