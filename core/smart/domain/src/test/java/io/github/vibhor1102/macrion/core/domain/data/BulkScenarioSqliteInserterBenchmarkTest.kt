@@ -25,9 +25,15 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.Intent
+import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
+import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import kotlinx.coroutines.test.runTest
@@ -178,6 +184,94 @@ class BulkScenarioSqliteInserterBenchmarkTest {
         } finally {
             dbRoom.close()
             dbBulk.close()
+        }
+    }
+
+    @Test
+    fun bulkInsert_handlesPreExistingRowsAutoincrementGapsAndAllDependentRefs() = runTest {
+        val db = newDb(AtomicInteger(0))
+        try {
+            val dataSource = ScenarioDataSource(db).apply {
+                experimentalBulkInsertEnabled = true
+            }
+            // Seed pre-existing scenario and create AUTOINCREMENT gaps by deleting it.
+            val (seedScenario, seedEvents, seedCounters) = buildFixture(eventCount = 5)
+            val seedId = requireNotNull(dataSource.addCompleteScenario(seedScenario, seedEvents, seedCounters))
+            dataSource.deleteScenario(Identifier(databaseId = seedId)) {}
+
+            // Now insert a complex scenario with EventToggle, IntentExtra, and ChangeCounter referencing ConditionPosition.
+            val scenario = Scenario(Identifier(tempId = 100L), "Gap & Ref Scenario", 600)
+            val evA = Identifier(tempId = 101L)
+            val evB = Identifier(tempId = 102L)
+            val condA = ScreenCondition.Color(
+                id = Identifier(tempId = 103L), eventId = evA, name = "CondA",
+                color = -0xff0100, threshold = 5, detectionArea = Rect(0, 0, 50, 50),
+                shouldBeDetected = true, priority = 0,
+            )
+            val condB = ScreenCondition.Color(
+                id = Identifier(tempId = 104L), eventId = evB, name = "CondB",
+                color = -0xffff01, threshold = 5, detectionArea = Rect(0, 0, 50, 50),
+                shouldBeDetected = true, priority = 0,
+            )
+            val toggleAction = ToggleEvent(
+                id = Identifier(tempId = 105L), eventId = evA, name = "ToggleB", priority = 0,
+                toggleAll = false, toggleAllType = null,
+                eventToggles = listOf(
+                    EventToggle(
+                        id = Identifier(tempId = 106L), actionId = Identifier(tempId = 105L),
+                        targetEventId = evB, toggleType = ToggleEvent.ToggleType.ENABLE,
+                    )
+                ),
+            )
+            val intentAction = Intent(
+                id = Identifier(tempId = 107L), eventId = evA, name = "SendIntent", priority = 1,
+                isAdvanced = true, isBroadcast = true, intentAction = "io.test.ACTION",
+                componentName = null, flags = 0,
+                extras = listOf(
+                    IntentExtra(
+                        id = Identifier(tempId = 108L), actionId = Identifier(tempId = 107L),
+                        key = "k1", value = "v1",
+                    )
+                ),
+            )
+            val counterAction = ChangeCounter(
+                id = Identifier(tempId = 109L), eventId = evB, name = "ReadPos", priority = 0,
+                counterName = "pos", operation = ChangeCounter.OperationType.SET,
+                operationValue = CounterOperationValue.ConditionPosition(
+                    conditionId = condB.id,
+                    coordinate = io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate.CENTER_X,
+                ),
+            )
+            val events = listOf(
+                ScreenEvent(
+                    id = evA, scenarioId = scenario.id, name = "EvA", conditionOperator = AND,
+                    priority = 0, conditions = listOf(condA), actions = listOf(toggleAction, intentAction),
+                    enabledOnStart = true, keepDetecting = false, cooldownMs = 0L,
+                ),
+                ScreenEvent(
+                    id = evB, scenarioId = scenario.id, name = "EvB", conditionOperator = AND,
+                    priority = 1, conditions = listOf(condB), actions = listOf(counterAction),
+                    enabledOnStart = true, keepDetecting = false, cooldownMs = 0L,
+                ),
+            )
+            val counters = listOf(Counter(counterName = "pos", defaultValue = 0.0, scenarioId = scenario.id))
+
+            val insertedId = requireNotNull(dataSource.addCompleteScenario(scenario, events, counters))
+            val loaded = requireNotNull(dataSource.getScenarioContent(insertedId))
+
+            assertEquals(2, loaded.screenEvents.size)
+            val loadedEvA = loaded.screenEvents[0]
+            val loadedEvB = loaded.screenEvents[1]
+            val loadedToggle = loadedEvA.actions[0] as ToggleEvent
+            assertEquals(loadedEvB.id, loadedToggle.eventToggles.single().targetEventId)
+            val loadedIntent = loadedEvA.actions[1] as Intent
+            assertEquals("k1", loadedIntent.extras?.single()?.key)
+            assertEquals("v1", loadedIntent.extras?.single()?.value)
+            val loadedCounter = loadedEvB.actions[0] as ChangeCounter
+            val posVal = loadedCounter.operationValue as CounterOperationValue.ConditionPosition
+            assertEquals(loadedEvB.conditions.single().id, posVal.conditionId)
+        } finally {
+            db.close()
         }
     }
 }

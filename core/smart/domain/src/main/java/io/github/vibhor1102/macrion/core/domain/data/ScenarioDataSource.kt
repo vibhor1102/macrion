@@ -58,6 +58,9 @@ internal class ScenarioDataSource @Inject constructor(
     private val database: ClickDatabase,
 ) {
 
+    /** Opt-in experimental multi-row SQLite bulk inserter for brand-new scenario imports/copies. */
+    var experimentalBulkInsertEnabled: Boolean = false
+
     fun scenarios(): Flow<List<ScenarioSummaryRow>> =
         database.scenarioDao().getScenarioSummaries()
 
@@ -189,6 +192,9 @@ internal class ScenarioDataSource @Inject constructor(
     }
 
     private suspend fun insertScenarioContent(scenario: Scenario, events: List<Event>, counters: List<Counter>): Long {
+        if (experimentalBulkInsertEnabled) {
+            return BulkScenarioSqliteInserter.insertCompleteScenario(database, scenario, events, counters)
+        }
         val id = database.scenarioDao().add(scenario.toEntity())
         check(id > 0) { "Smart scenario copy was not inserted" }
         ScenarioContentWriter(database).write(id, events, counters)
