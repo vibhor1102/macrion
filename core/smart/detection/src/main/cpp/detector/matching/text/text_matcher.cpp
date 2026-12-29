@@ -43,6 +43,7 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
     ocrRoiCache.clear();
+    crossFrameOcrCache.clear();
     cachedFrameId = 0;
     return true;
 }
@@ -250,12 +251,36 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         }
     }
 
-    // Get the region of interest within the screen image and convert to RGB
+    // Get the region of interest within the screen image and check cross-frame 3-tier skip.
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
     if (screenCrop.empty()) {
         LOGE("TextMatcher", "Can't get screen crop");
         return {};
     }
+
+    const auto roiDigest = ocr_opt::computeRoiDigest(
+            screenCrop.data, screenCrop.step, screenCrop.cols, screenCrop.rows, screenCrop.channels());
+    if (roiDigest.isFlat()) {
+        if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
+            ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, {}});
+        }
+        return {};
+    }
+
+    uint64_t crossKey = roiDigest.hash;
+    for (unsigned char ch : recognitionModelId) {
+        crossKey ^= ch;
+        crossKey *= 1099511628211ULL;
+    }
+    crossKey ^= static_cast<uint64_t>(detectionArea.width) * 0x9e3779b97f4a7c15ULL;
+    crossKey ^= static_cast<uint64_t>(detectionArea.height) * 0xbf58476d1ce4e5b9ULL;
+    if (const auto* cached = crossFrameOcrCache.get(crossKey)) {
+        if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
+            ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, *cached});
+        }
+        return *cached;
+    }
+
     cv::Mat rgbScreenCrop;
     cv::cvtColor(screenCrop, rgbScreenCrop, cv::COLOR_RGBA2RGB);
     if (rgbScreenCrop.empty()) {
@@ -268,6 +293,7 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
 
     // Recognize the text in the regions detected
     auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    crossFrameOcrCache.put(crossKey, results);
     if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
         ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, results});
     }
