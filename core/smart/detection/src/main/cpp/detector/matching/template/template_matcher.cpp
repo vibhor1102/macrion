@@ -32,6 +32,21 @@ using namespace smartautoclicker;
 
 void TemplateMatcher::reset() {
     currentMatchingResult.reset();
+    lastMatchUsedExactFallback = false;
+    lastMatchUsedUniformFlatFastPath = false;
+    lastMatchPeakScratchBytes = 0;
+}
+
+void TemplateMatcher::setLowRamMatchMode(LowRamMatchMode mode) {
+    lowRamMode = mode;
+}
+
+void TemplateMatcher::setStripOutRows(int rows) {
+    stripOutRows = std::max(1, rows);
+}
+
+void TemplateMatcher::setExactFallbackEpsilon(double epsilon) {
+    exactFallbackEpsilon = std::max(0.0, epsilon);
 }
 
 TemplateMatchingResult *TemplateMatcher::getMatchingResults() {
@@ -67,7 +82,105 @@ void TemplateMatcher::matchTemplate(
         const cv::Rect& detectionArea,
         int threshold
 ) {
+    const int effectiveThreshold = std::max(threshold, 1);
+    const cv::Mat& conditionGray = condition.getGrayMat();
+    bool flatTemplate;
+    double conditionStdDev = -1.0;
+    if (condition.hasPreparedMetadata()) {
+        flatTemplate = condition.isPreparedFlat();
+    } else {
+        cv::Scalar mean, deviation;
+        cv::meanStdDev(conditionGray, mean, deviation);
+        conditionStdDev = deviation[0];
+        flatTemplate = deviation[0] == 0.0;
+    }
 
+    if (lowRamMode != LowRamMatchMode::DISABLED) {
+        // Low-contrast templates amplify OpenCV TM_CCOEFF_NORMED float32 DFT rounding relative to
+        // template variance (measured up to ~0.005 diff on identical stddev=0.82 copies over
+        // textured 0..255 backgrounds). In EXACT_FALLBACK mode, route low-contrast non-flat
+        // templates directly to full-frame OpenCV matching for exact parity.
+        constexpr double LOW_CONTRAST_EXACT_FALLBACK_STDDEV = 5.0;
+        if (lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK && !flatTemplate) {
+            if (conditionStdDev < 0.0) {
+                cv::Scalar mean, deviation;
+                cv::meanStdDev(conditionGray, mean, deviation);
+                conditionStdDev = deviation[0];
+            }
+        }
+        const bool isLowContrastFallback = lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK
+                && !flatTemplate
+                && conditionStdDev < LOW_CONTRAST_EXACT_FALLBACK_STDDEV;
+
+        if (isLowContrastFallback) {
+            lastMatchUsedExactFallback = true;
+        } else {
+        const cv::Mat colorCrop = screenImage.cropColor(detectionArea);
+        if (colorCrop.empty()) {
+            LOGE("TemplateMatcher", "colorCrop is empty in low-RAM template matching.");
+            return;
+        }
+        const auto color = condition.hasPreparedMetadata() ? condition.getPreparedHsvMean() : condition.getHsvMean();
+        const std::array<double, 3> conditionHsv = {color.val[0], color.val[1], color.val[2]};
+
+        BoundedMatchOutput boundedOut;
+        std::array<uint8_t, 4> uniformColor{};
+        if (flatTemplate && isUniformRgbaMat(condition.getColorMat(), uniformColor)) {
+            boundedOut = matchUniformFlatSliding(
+                    colorCrop,
+                    uniformColor,
+                    conditionGray.cols,
+                    conditionGray.rows,
+                    conditionHsv,
+                    effectiveThreshold);
+        } else {
+            boundedOut = matchTemplateStripped(
+                    colorCrop,
+                    condition.getColorMat(),
+                    conditionGray,
+                    conditionHsv,
+                    effectiveThreshold,
+                    flatTemplate,
+                    stripOutRows);
+        }
+
+        lastMatchUsedUniformFlatFastPath = boundedOut.usedUniformFlatFastPath;
+        lastMatchPeakScratchBytes = boundedOut.peakScratchBytes;
+
+        // Optional exact fallback for non-flat stripped matches near threshold boundaries,
+        // same-strip or cross-strip near-ties, or non-finite ranks where DFT rounding can flip.
+        const bool needExactFallback = lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK
+                && !flatTemplate
+                && boundedOut.stripsProcessed > 1
+                && (
+                    !boundedOut.hasGlobalBest
+                    || !std::isfinite(boundedOut.globalBestRank)
+                    || boundedOut.hasNearTie
+                    || std::abs(boundedOut.globalBestRank - ((100.0 - effectiveThreshold) / 100.0)) <= exactFallbackEpsilon
+                    || (boundedOut.found && std::abs(boundedOut.bestValidRank - ((100.0 - effectiveThreshold) / 100.0)) <= exactFallbackEpsilon)
+                );
+
+        if (!needExactFallback) {
+            const auto size = conditionGray.size();
+            if (boundedOut.found) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(detectionArea.tl() + boundedOut.bestValidLoc, size),
+                        flatTemplate ? 1.0 : boundedOut.bestValidRank);
+                currentMatchingResult.markResultAsDetected();
+            } else if (!flatTemplate && boundedOut.hasGlobalBest) {
+                // Production parseMatchingResult leaves currentMatchingResult untouched for flat
+                // templates when no candidate passes HSV tolerance (eligible() is always true).
+                currentMatchingResult.updateResults(
+                        cv::Rect(detectionArea.tl() + boundedOut.globalBestLoc, size),
+                        boundedOut.globalBestRank);
+            }
+            return;
+        }
+        lastMatchUsedExactFallback = true;
+        }
+    }
+
+    // Standard full-frame production path (default when lowRamMode == DISABLED, or exact fallback).
     // Crop the gray screen image to get only the detection area
     cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
     if (screenCroppedGrayMat.empty()) {
@@ -76,20 +189,10 @@ void TemplateMatcher::matchTemplate(
     }
 
     // Initialize result mat
-    const cv::Mat& conditionGray = condition.getGrayMat();
     cv::Mat newResultsMat = cv::Mat(
             std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
             std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
             CV_32F);
-
-    bool flatTemplate;
-    if (condition.hasPreparedMetadata()) {
-        flatTemplate = condition.isPreparedFlat();
-    } else {
-        cv::Scalar mean, deviation;
-        cv::meanStdDev(conditionGray, mean, deviation);
-        flatTemplate = deviation[0] == 0.0;
-    }
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
@@ -114,7 +217,7 @@ void TemplateMatcher::matchTemplate(
 
     // Parse result Mat to check for matching
     try {
-        parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+        parseMatchingResult(screenImage, condition, detectionArea, effectiveThreshold, flatTemplate, newResultsMat);
     } catch (const std::exception& e) {
         LOGE("TemplateMatcher", "Exception caught in parseMatchingResult: %s", e.what());
         throw;

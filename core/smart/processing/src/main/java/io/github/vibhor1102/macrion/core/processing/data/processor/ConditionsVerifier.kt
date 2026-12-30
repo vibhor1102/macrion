@@ -88,6 +88,98 @@ internal class ConditionsVerifier(
         cachedNumberDetections.clear()
     }
 
+    /**
+     * Synchronously evaluate a screen event's conditions against an already-bound borrowed native
+     * screen buffer without suspending or mutating [state] on cache miss.
+     *
+     * Returns `null` if any eligible condition cannot complete synchronously (prepared-template
+     * cache miss, OCR condition that would hold the display mutex during inference, or timer
+     * trigger condition that would mutate timer state before a possible fallback).
+     */
+    fun verifyScreenConditionsSync(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        pendingRecords: MutableList<PendingConditionRecord>,
+    ): ConditionsResults? {
+        verificationResults.reset()
+        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val localRecords = mutableListOf<PendingConditionRecord>()
+
+        for (condition in conditions) {
+            val conditionId = condition.id
+            val verificationResult: ProcessedConditionResult =
+                if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
+                    state.getCachedConditionResult(conditionId) ?: condition.toUnfulfilledConditionResult()
+                } else {
+                    val result = when (condition) {
+                        is TriggerCondition -> return null
+                        is ScreenCondition.Text -> return null
+                        is ScreenCondition.Number -> return null
+                        is ScreenCondition.Color -> verifyColorCondition(condition)
+                        is ScreenCondition.Image -> verifyPreparedImageConditionSync(condition) ?: return null
+                    }
+                    localRecords.add(PendingConditionRecord(conditionId, currentTsNs, result))
+                    result
+                }
+            verificationResults.addResult(conditionId, verificationResult)
+
+            if (operator == OR && verificationResult.isFulfilled) {
+                pendingRecords.addAll(localRecords)
+                verificationResults.setFulfilledState(true)
+                return verificationResults
+            }
+            if (operator == AND && !verificationResult.isFulfilled) {
+                pendingRecords.addAll(localRecords)
+                verificationResults.setFulfilledState(false)
+                return verificationResults
+            }
+        }
+
+        pendingRecords.addAll(localRecords)
+        verificationResults.setFulfilledState(operator == AND)
+        return verificationResults
+    }
+
+    fun commitConditionRecords(records: List<PendingConditionRecord>) {
+        for (record in records) {
+            state.recordConditionRun(record.conditionId, record.timestampNs, record.result)
+        }
+    }
+
+    data class PendingConditionRecord(
+        val conditionId: Identifier,
+        val timestampNs: Long,
+        val result: ProcessedConditionResult,
+    )
+
+    private fun verifyPreparedImageConditionSync(condition: ScreenCondition.Image): ProcessedConditionResult.Screen? {
+        cachedScreenResults[condition.id]?.let {
+            lastConditionReusedCache = true
+            return it
+        }
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Image
+            ?: return condition.toInvalidConditionResult()
+        val width = scaling.imageArea.width()
+        val height = scaling.imageArea.height()
+        if (width <= 0 || height <= 0) return condition.toInvalidConditionResult()
+        if (width > scaling.detectionArea.width() || height > scaling.detectionArea.height()) {
+            return DetectionResult().toConditionResult(condition)
+        }
+        if (!imageDetector.supportsPreparedTemplateCache()) return null
+        val cacheKey = "${condition.path}|${condition.area.width()}x${condition.area.height()}|${width}x${height}"
+        onBeforeScreenDetection?.invoke()
+        val preparedMatch = imageDetector.detectPreparedImage(
+            cacheKey = cacheKey,
+            conditionWidth = width,
+            conditionHeight = height,
+            detectionArea = scaling.detectionArea,
+            threshold = condition.threshold,
+        ) ?: return null
+        val result = preparedMatch.toConditionResult(condition)
+        if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+        return result
+    }
+
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
         verificationResults.reset()
         val verificationStartedAtMs = SystemClock.elapsedRealtime()

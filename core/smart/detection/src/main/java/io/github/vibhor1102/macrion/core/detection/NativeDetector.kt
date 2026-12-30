@@ -272,6 +272,41 @@ class NativeDetector private constructor() : ImageDetector {
         releaseScreenImage(screenBitmap)
     }
 
+    override fun supportsBorrowedScreenBuffer(): Boolean = true
+
+    override fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        limit: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean {
+        if (isClosed || !buffer.isDirect || pixelStride != 4 || width <= 0 || height <= 0 ||
+            offset < 0 || limit < offset
+        ) {
+            return false
+        }
+        val bound = setScreenBufferNative(buffer, offset, limit, width, height, rowStride, pixelStride, metadata)
+        if (bound) {
+            screenDimensions.x = width
+            screenDimensions.y = height
+        }
+        return bound
+    }
+
+    override fun clearScreenBuffer() {
+        if (isClosed) return
+        clearScreenImageNative()
+    }
+
+    override fun setLowRamMatchMode(mode: Int, stripOutRows: Int) {
+        if (isClosed) return
+        setLowRamModeNative(mode, stripOutRows)
+    }
+
     /**
      * Creates the detector. Must be called before any other methods.
      * Call [close] to release resources once the detection process is finished.
@@ -391,6 +426,21 @@ class NativeDetector private constructor() : ImageDetector {
 
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
+
+    private external fun setScreenBufferNative(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        limit: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metricsTag: String,
+    ): Boolean
+
+    private external fun clearScreenImageNative()
+
+    private external fun setLowRamModeNative(mode: Int, stripOutRows: Int)
 
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 

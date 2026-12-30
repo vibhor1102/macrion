@@ -31,8 +31,25 @@ bool Detector::loadModels(const std::string& detectionModelPath, const std::map<
     return textMatcher->init(detectionModelPath, recognitionModels);
 }
 
-void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag) {
-    screenImage->processNewData(std::move(screenColorMat), metricsTag);
+bool Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag) {
+    return screenImage->processNewData(std::move(screenColorMat), metricsTag);
+}
+
+void Detector::clearScreenImage() {
+    screenImage->clear();
+}
+
+void Detector::setLowRamMode(int mode, int stripOutRows) {
+    const auto parsedMode = (mode == static_cast<int>(LowRamMatchMode::BOUNDED_STRIP))
+            ? LowRamMatchMode::BOUNDED_STRIP
+            : (mode == static_cast<int>(LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK))
+                    ? LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK
+                    : LowRamMatchMode::DISABLED;
+    screenImage->setLowRamMode(parsedMode != LowRamMatchMode::DISABLED);
+    templateMatcher->setLowRamMatchMode(parsedMode);
+    if (stripOutRows > 0) {
+        templateMatcher->setStripOutRows(stripOutRows);
+    }
 }
 
 void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {

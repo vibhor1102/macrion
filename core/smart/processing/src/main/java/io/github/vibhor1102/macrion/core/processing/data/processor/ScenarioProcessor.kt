@@ -126,6 +126,107 @@ internal class ScenarioProcessor(
         processingState.clearScreenConditionResults()
     }
 
+    /**
+     * Prepare a borrowed-frame cycle by snapshotting pending broadcasts and executing trigger events.
+     * Returns `false` if processing should stop or gesture dispatch is no longer permitted.
+     */
+    suspend fun prepareBorrowedFrameCycle(): Boolean {
+        if (processingState.areAllEventsDisabled()) {
+            onStopRequested()
+            return false
+        }
+        processingState.snapshotPendingBroadcasts()
+        if (!processingState.areAllTriggerEventsDisabled()) {
+            progressListener?.onFrameProcessingStarted()
+            try {
+                processTriggerEvents()
+            } finally {
+                progressListener?.onFrameProcessingCompleted()
+            }
+        }
+        return canDispatchGesture?.invoke() != false
+    }
+
+    /**
+     * Evaluate screen events synchronously against an already-bound borrowed native screen buffer.
+     *
+     * Does NOT execute actions, suspend, or mutate condition state on cache miss. Stops after the
+     * first matching event so actions always run against up-to-date state in [completeBorrowedFrameMatch]
+     * strictly after `Image.close()`.
+     */
+    fun evaluateBorrowedScreenEventsSync(frameGeneration: Long): BorrowedMatchOutcome? {
+        if (processingState.areAllEventsDisabled()) return BorrowedMatchOutcome.StopRequested
+        if (processingState.areAllScreenEventsDisabled()) return BorrowedMatchOutcome.NoMatch
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        pendingScreenFrame = null
+        activeScreenBitmap = null
+
+        val pendingRecords = mutableListOf<ConditionsVerifier.PendingConditionRecord>()
+        val eventOutcomes = mutableListOf<Pair<ScreenEvent, List<ProcessedConditionResult>>>()
+        var matched: Pair<ScreenEvent, ConditionsResults>? = null
+
+        for (screenEvent in processingState.getScreenEvents()) {
+            if (canDispatchGesture?.invoke() == false) break
+            if (!processingState.isEventEnabled(screenEvent.id)) continue
+            if (screenEvent.conditions.isEmpty()) continue
+            if (processingState.isCooldownRunning(screenEvent)) continue
+
+            val results = conditionsVerifier.verifyScreenConditionsSync(
+                operator = screenEvent.conditionOperator,
+                conditions = screenEvent.conditions,
+                pendingRecords = pendingRecords,
+            ) ?: return null
+
+            if (progressListener != null) {
+                eventOutcomes.add(screenEvent to results.getAllScreenConditionsResults())
+            }
+            if (results.fulfilled == true) {
+                matched = screenEvent to results
+                break
+            }
+        }
+
+        // Commit condition run timestamps/results only after the entire sync pass succeeds without fallback.
+        conditionsVerifier.commitConditionRecords(pendingRecords)
+        return if (matched != null) {
+            BorrowedMatchOutcome.Matched(matched.first, matched.second, eventOutcomes)
+        } else {
+            BorrowedMatchOutcome.NoMatch
+        }
+    }
+
+    /** Execute actions and listener callbacks for a completed borrowed-frame evaluation strictly after Image.close(). */
+    suspend fun completeBorrowedFrameMatch(outcome: BorrowedMatchOutcome) {
+        when (outcome) {
+            is BorrowedMatchOutcome.StopRequested -> onStopRequested()
+            is BorrowedMatchOutcome.NoMatch -> actionExecutor.onScenarioLoopFinished()
+            is BorrowedMatchOutcome.Matched -> {
+                val listener = progressListener
+                listener?.onFrameProcessingStarted()
+                try {
+                    if (listener != null) {
+                        for ((ev, condResults) in outcome.eventOutcomes) {
+                            listener.onEventProcessingStarted(ev)
+                            listener.onEventProcessingCompleted(ev, ev.id == outcome.event.id, condResults)
+                        }
+                    }
+                    val detectedAtNs = getReportSessionTimestampNs()
+                    val conditionResults = listener?.let { outcome.results.getAllScreenConditionsResults() }.orEmpty()
+                    val executed = executeEventActions(outcome.event, outcome.results, conditionResults, detectedAtNs)
+                    if (executed) {
+                        processingState.startCooldownIfNeeded(outcome.event)
+                        val conditionIds = outcome.event.conditions.map { it.id }
+                        processingState.invalidateConditionResults(conditionIds)
+                        conditionsVerifier.invalidateScreenResults(conditionIds)
+                    }
+                    actionExecutor.onScenarioLoopFinished()
+                } finally {
+                    listener?.onFrameProcessingCompleted()
+                }
+            }
+        }
+    }
+
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
     suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null)
 
@@ -135,7 +236,7 @@ internal class ScenarioProcessor(
      * When [frameGeneration] matches the previous call and geometry/state were not invalidated, unchanged
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
      */
-    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?, skipTriggers: Boolean = false) {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
@@ -143,8 +244,10 @@ internal class ScenarioProcessor(
 
         progressListener?.onFrameProcessingStarted()
         try {
-            processingState.snapshotPendingBroadcasts()
-            if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+            if (!skipTriggers) {
+                processingState.snapshotPendingBroadcasts()
+                if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+            }
             if (canDispatchGesture?.invoke() == false) return
             if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
             actionExecutor.onScenarioLoopFinished()
@@ -261,4 +364,15 @@ internal class ScenarioProcessor(
             detectedAtNs = detectedAtNs,
             actionsCompletedAtNs = getReportSessionTimestampNs()?.coerceAtLeast(detectedAtNs) ?: detectedAtNs,
         )
+}
+
+/** Result of synchronous borrowed-frame screen-event evaluation (actions deferred until after Image.close()). */
+internal sealed interface BorrowedMatchOutcome {
+    data object StopRequested : BorrowedMatchOutcome
+    data object NoMatch : BorrowedMatchOutcome
+    data class Matched(
+        val event: ScreenEvent,
+        val results: ConditionsResults,
+        val eventOutcomes: List<Pair<ScreenEvent, List<ProcessedConditionResult>>>,
+    ) : BorrowedMatchOutcome
 }
