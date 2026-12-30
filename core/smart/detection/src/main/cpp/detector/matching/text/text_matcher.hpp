@@ -23,6 +23,7 @@
 #include <limits>
 
 #include "text_matching_result.hpp"
+#include "text_template_tracker.hpp"
 #include "ocr_number_parser.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
@@ -65,6 +66,10 @@ namespace smartautoclicker {
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
+        /** Experimental default-off text-to-template promotion/tracking fast path. */
+        TextTemplateTracker templateTracker;
+        bool lastMatchUsedTemplateFastPath = false;
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
@@ -112,6 +117,16 @@ namespace smartautoclicker {
         /** Resets the matcher state for a new search. */
         void clearResults();
         [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
+
+        /** Experimental default-off template tracker configuration and telemetry. */
+        void setTemplateTrackerConfig(const TextTemplateTrackerConfig& config) { templateTracker.setConfig(config); }
+        [[nodiscard]] const TextTemplateTrackerConfig& getTemplateTrackerConfig() const { return templateTracker.getConfig(); }
+        [[nodiscard]] const TextTemplateTrackerStats& getTemplateTrackerStats() const { return templateTracker.getStats(); }
+        void resetTemplateTrackerStats() { templateTracker.resetStats(); }
+        void clearTemplateTracker() { templateTracker.clear(); }
+        [[nodiscard]] size_t getTemplateTrackerSize() const { return templateTracker.size(); }
+        [[nodiscard]] size_t getTemplateTrackerBytes() const { return templateTracker.currentBytes(); }
+        [[nodiscard]] bool didLastMatchUseTemplateFastPath() const { return lastMatchUsedTemplateFastPath; }
 
         /**
          * Initializes the underlying detector and recognizer.
