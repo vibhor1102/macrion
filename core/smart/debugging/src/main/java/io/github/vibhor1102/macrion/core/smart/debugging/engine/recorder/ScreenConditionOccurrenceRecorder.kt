@@ -21,13 +21,20 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import javax.inject.Inject
 
 
+/**
+ * Buffers per-condition results in reusable primitive arrays so unfulfilled events
+ * incur zero heap allocations. Materializes immutable objects only when an event
+ * is actually fulfilled and flushed to the report writer.
+ */
 internal class ScreenConditionOccurrenceRecorder @Inject constructor() {
 
     private val conditionDurationRecorder: DurationRecorder = DurationRecorder()
 
-    private val _screenConditionResults: MutableList<DebugReportConditionResult.ScreenCondition> = mutableListOf()
-    val screenConditionResults: List<DebugReportConditionResult.ScreenCondition> = _screenConditionResults
-
+    private var conditionIds = LongArray(INITIAL_CAPACITY)
+    private var fulfilledFlags = BooleanArray(INITIAL_CAPACITY)
+    private var durationsMs = LongArray(INITIAL_CAPACITY)
+    private var confidenceRates = DoubleArray(INITIAL_CAPACITY)
+    private var count: Int = 0
 
     fun onEventProcessingStarted() {
         reset()
@@ -38,20 +45,47 @@ internal class ScreenConditionOccurrenceRecorder @Inject constructor() {
     }
 
     fun onImageConditionProcessingCompleted(result: ProcessedConditionResult.Screen, timestampMs: Long) {
-        _screenConditionResults.add(
-            DebugReportConditionResult.ScreenCondition(
-                conditionId = result.condition.id.databaseId,
-                isFulFilled = result.isFulfilled,
-                detectionDurationMs = conditionDurationRecorder.durationMs(timestampMs),
-                confidenceRate = result.confidenceRate,
-            )
-        )
+        val index = count
+        if (index == conditionIds.size) grow(index * 2)
+
+        conditionIds[index] = result.condition.id.databaseId
+        fulfilledFlags[index] = result.isFulfilled
+        durationsMs[index] = conditionDurationRecorder.durationMs(timestampMs)
+        confidenceRates[index] = result.confidenceRate
+        count = index + 1
 
         conditionDurationRecorder.reset()
+    }
+
+    /** Materializes the buffered primitive entries into an immutable list for report persistence. */
+    fun snapshotResults(): List<DebugReportConditionResult.ScreenCondition> {
+        val size = count
+        if (size == 0) return emptyList()
+        val result = ArrayList<DebugReportConditionResult.ScreenCondition>(size)
+        for (i in 0 until size) {
+            result.add(
+                DebugReportConditionResult.ScreenCondition(
+                    conditionId = conditionIds[i],
+                    isFulFilled = fulfilledFlags[i],
+                    detectionDurationMs = durationsMs[i],
+                    confidenceRate = confidenceRates[i],
+                )
+            )
+        }
+        return result
     }
 
     fun reset() {
         conditionDurationRecorder.reset()
-        _screenConditionResults.clear()
+        count = 0
+    }
+
+    private fun grow(newCapacity: Int) {
+        conditionIds = conditionIds.copyOf(newCapacity)
+        fulfilledFlags = fulfilledFlags.copyOf(newCapacity)
+        durationsMs = durationsMs.copyOf(newCapacity)
+        confidenceRates = confidenceRates.copyOf(newCapacity)
     }
 }
+
+private const val INITIAL_CAPACITY = 16
