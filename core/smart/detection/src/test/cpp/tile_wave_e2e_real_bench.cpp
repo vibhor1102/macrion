@@ -203,12 +203,12 @@ int main() {
     const std::string detDir = "core/smart/detection-models/src/main/assets/models/text/detect";
     const std::string latinDir = "core/smart/detection-models/src/main/assets/models/text/recognize/latin";
     const std::map<std::string, std::string> recModels = {{"LATIN", latinDir}};
-    const int kThreads = 2; // Strictly equivalent across ALL modes.
+    const int kThreads = 1; // Strictly applied pre-load to BOTH DBNet and SVTR across ALL modes.
 
     Detector baseDet;
+    baseDet.setOcrNumThreads(kThreads);
     CHECK(baseDet.loadModels(detDir, recModels));
     baseDet.setTemplateCacheMaxBytes(16 * 1024 * 1024);
-    baseDet.setOcrNumThreads(kThreads);
     baseDet.setTileWaveMode(TileWaveMode::Baseline);
 
     // Build reusable textures
@@ -284,9 +284,9 @@ int main() {
     {
         auto frames = buildFrames(false, false);
         Detector d;
+        d.setOcrNumThreads(kThreads);
         CHECK(d.loadModels(detDir, recModels));
         d.setTemplateCacheMaxBytes(16 * 1024 * 1024);
-        d.setOcrNumThreads(kThreads);
         CHECK(prepareTemplate(d, "tpl_badge", tplBadge));
         CHECK(prepareTemplate(d, "tpl_btn", tplBtn));
 
@@ -392,9 +392,9 @@ int main() {
 
         auto runMtwr = [&](const std::string& label, TileWaveMode mode) {
             Detector d;
+            d.setOcrNumThreads(kThreads);
             CHECK(d.loadModels(detDir, recModels));
             d.setTemplateCacheMaxBytes(16 * 1024 * 1024);
-            d.setOcrNumThreads(kThreads);
             CHECK(prepareTemplate(d, "tpl_badge", tplBadge));
             CHECK(prepareTemplate(d, "tpl_btn", tplBtn));
             d.setTileWaveMode(mode);
@@ -429,6 +429,8 @@ int main() {
                         if (mode == TileWaveMode::ExactFull) {
                             if (outRes[q].centerX != refResults[f][q].centerX ||
                                 outRes[q].centerY != refResults[f][q].centerY ||
+                                outRes[q].width != refResults[f][q].width ||
+                                outRes[q].height != refResults[f][q].height ||
                                 std::abs(outRes[q].confidence - refResults[f][q].confidence) > 1e-5 ||
                                 std::abs(outRes[q].diff - refResults[f][q].diff) > 1e-6 ||
                                 (outRes[q].hasParsedNumber != refResults[f][q].hasParsedNumber) ||
@@ -472,6 +474,7 @@ int main() {
                       << " | DB=" << s.dbCalls << " FP=" << s.fastPropHits << " SVTR=" << s.svtrCalls
                       << " roiH=" << s.roiHits << " cropH=" << s.cropHits << "/" << (s.cropHits + s.cropMisses)
                       << " w0=" << s.wave0Hits
+                      << " mem=" << (s.cropBytes + s.tileBytes) / 1024 << "KB"
                       << " evDiff=" << s.eventMismatches
                       << " decDiff=" << s.decisionMismatches
                       << " metaDiff=" << s.metaMismatches

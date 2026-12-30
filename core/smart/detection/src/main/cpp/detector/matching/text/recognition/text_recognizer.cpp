@@ -29,6 +29,7 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
     for (auto const& [id, path] : models) {
         AlphabetRecognizer recognizer;
+        recognizer.setNumThreads(numThreads);
 
         if (!recognizer.loadModel(id, path)) {
             LOGE("TextRecognizer", "Can't load model %s", id.c_str());
@@ -65,8 +66,9 @@ void TextRecognizer::clearCropCache() {
 }
 
 void TextRecognizer::setNumThreads(int threads) {
+    numThreads = threads > 0 ? threads : 1;
     for (auto& [_, rec] : alphabetRecognizers) {
-        rec.setNumThreads(threads);
+        rec.setNumThreads(numThreads);
     }
 }
 
@@ -89,7 +91,10 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         if (crop.empty()) continue;
 
         uint64_t cropDigest = 0;
-        if (cropCacheEnabled) {
+        const bool tryCropCache = cropCacheEnabled &&
+                crop.depth() == CV_8U &&
+                cropCache.canCache(crop.cols, crop.rows, crop.channels(), crop.step);
+        if (tryCropCache) {
             cropDigest = OcrPixelVerifiedCropCache::computeDigest(
                     recognitionModelId,
                     crop.data,
@@ -173,7 +178,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 : 0.f;
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
-        if (cropCacheEnabled) {
+        if (tryCropCache) {
             cropCache.put(
                     recognitionModelId,
                     crop.data,

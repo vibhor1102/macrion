@@ -46,6 +46,22 @@ namespace smartautoclicker {
         [[nodiscard]] size_t size() const { return lru_.size(); }
         [[nodiscard]] size_t totalBytes() const { return totalBytes_; }
 
+        [[nodiscard]] bool canCache(int width, int height, int channels, size_t strideBytes) const {
+            if (width <= 0 || height <= 0 || channels <= 0 ||
+                maxEntries_ == 0 || maxTotalBytes_ == 0 || maxSingleCropBytes_ == 0) {
+                return false;
+            }
+            if (static_cast<size_t>(width) > maxSingleCropBytes_ / static_cast<size_t>(channels)) {
+                return false;
+            }
+            const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(channels);
+            if (strideBytes < rowBytes || rowBytes == 0 ||
+                static_cast<size_t>(height) > maxSingleCropBytes_ / rowBytes) {
+                return false;
+            }
+            return (rowBytes * static_cast<size_t>(height)) <= maxTotalBytes_;
+        }
+
         static uint64_t computeDigest(
                 const std::string& modelId,
                 const uint8_t* data,

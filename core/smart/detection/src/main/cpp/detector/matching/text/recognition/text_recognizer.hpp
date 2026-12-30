@@ -62,6 +62,7 @@ namespace smartautoclicker {
         void setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes);
         void clearCropCache();
         void setNumThreads(int threads);
+        [[nodiscard]] int getNumThreads() const { return numThreads; }
         [[nodiscard]] uint64_t getCropCacheHits() const { return cropCacheHits; }
         [[nodiscard]] uint64_t getCropCacheMisses() const { return cropCacheMisses; }
         [[nodiscard]] size_t getCropCacheBytes() const { return cropCache.totalBytes(); }
@@ -70,6 +71,7 @@ namespace smartautoclicker {
 
     private:
         bool cropCacheEnabled = false;
+        int numThreads = 1;
         OcrPixelVerifiedCropCache cropCache;
         uint64_t cropCacheHits = 0;
         uint64_t cropCacheMisses = 0;

@@ -35,6 +35,15 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
 
     auto locator = std::make_unique<TextDetector>();
     auto recognizer = std::make_unique<TextRecognizer>();
+    if (desiredNumThreads > 0) {
+        locator->setNumThreads(desiredNumThreads);
+        recognizer->setNumThreads(desiredNumThreads);
+    }
+    locator->setFastProposerEnabled(desiredFastProposerEnabled);
+    if (hasCustomCropBudget) {
+        recognizer->setCropCacheBudget(desiredMaxEntries, desiredMaxTotalBytes, desiredMaxSingleCropBytes);
+    }
+    recognizer->setCropCacheEnabled(desiredCropCacheEnabled);
     if (!locator->init(detectionModelPath) || !recognizer->init(recognitionModels)) return false;
 
     const auto latin = recognitionModels.find("LATIN");
@@ -42,8 +51,7 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textLocator.swap(locator);
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
-    ocrRoiCache.clear();
-    cachedFrameId = 0;
+    clearCaches();
     return true;
 }
 
@@ -56,7 +64,10 @@ void TextMatcher::clearResults() {
 }
 
 void TextMatcher::setOcrRuntimeOptions(bool cropCacheEnabled, bool fastProposerEnabled) {
-    bool changed = false;
+    bool changed = (desiredCropCacheEnabled != cropCacheEnabled) ||
+                   (desiredFastProposerEnabled != fastProposerEnabled);
+    desiredCropCacheEnabled = cropCacheEnabled;
+    desiredFastProposerEnabled = fastProposerEnabled;
     if (textRecognizer && textRecognizer->isCropCacheEnabled() != cropCacheEnabled) {
         textRecognizer->setCropCacheEnabled(cropCacheEnabled);
         changed = true;
@@ -71,6 +82,10 @@ void TextMatcher::setOcrRuntimeOptions(bool cropCacheEnabled, bool fastProposerE
 }
 
 void TextMatcher::setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes) {
+    hasCustomCropBudget = true;
+    desiredMaxEntries = maxEntries;
+    desiredMaxTotalBytes = maxTotalBytes;
+    desiredMaxSingleCropBytes = maxSingleCropBytes;
     if (textRecognizer) {
         textRecognizer->setCropCacheBudget(maxEntries, maxTotalBytes, maxSingleCropBytes);
     }
@@ -95,8 +110,9 @@ void TextMatcher::clearFrameRoiCache() {
 }
 
 void TextMatcher::setNumThreads(int threads) {
-    if (textLocator) textLocator->setNumThreads(threads);
-    if (textRecognizer) textRecognizer->setNumThreads(threads);
+    desiredNumThreads = threads > 0 ? threads : 0;
+    if (textLocator) textLocator->setNumThreads(desiredNumThreads);
+    if (textRecognizer) textRecognizer->setNumThreads(desiredNumThreads);
 }
 
 void TextMatcher::resetTelemetry() {

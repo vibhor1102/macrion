@@ -62,6 +62,13 @@ namespace smartautoclicker {
         };
 
         /** Bounded cache of raw OCR results for repeated checks on the same frame and ROI. */
+        bool desiredCropCacheEnabled = false;
+        bool desiredFastProposerEnabled = false;
+        int desiredNumThreads = 0;
+        bool hasCustomCropBudget = false;
+        size_t desiredMaxEntries = 0;
+        size_t desiredMaxTotalBytes = 0;
+        size_t desiredMaxSingleCropBytes = 0;
         uint64_t cachedFrameId = 0;
         const uint8_t* cachedFrameData = nullptr;
         int cachedFrameWidth = 0;
