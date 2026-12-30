@@ -130,6 +130,33 @@ interface ImageDetector : AutoCloseable {
     /** Evict all entries from the native prepared-template cache. */
     fun clearPreparedTemplates() {}
 
+    /** Configure the optional disk-backed precompiled template store. */
+    fun configurePrecompiledTemplateCache(
+        cacheDir: String,
+        maxDiskBytes: Long = DEFAULT_PRECOMPILED_CACHE_MAX_DISK_BYTES,
+        maxEntryBytes: Long = DEFAULT_PRECOMPILED_CACHE_MAX_ENTRY_BYTES,
+    ) {}
+
+    /** Disable the optional disk-backed precompiled template store. */
+    fun disablePrecompiledTemplateCache() {}
+
+    /** Remove all persisted precompiled template entries from disk. */
+    fun clearPrecompiledTemplateCache() {}
+
+    /**
+     * Try loading a precompiled template from disk directly into the native cache by [sourceSha256Hex]
+     * and running template matching. Returns `null` on miss or validation failure so the caller falls
+     * back cleanly to the normal PNG decode path.
+     */
+    fun detectPrecompiledImage(
+        cacheKey: String,
+        sourceSha256Hex: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult? = null
+
     /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
@@ -154,7 +181,29 @@ interface ImageDetector : AutoCloseable {
         detectionArea: Rect,
         threshold: Int,
     ): DetectionResult = detectImage(conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold)
+
+    /**
+     * Same as [prepareAndDetectImage], additionally persisting the exact prepared template under
+     * [sourceSha256Hex] when the disk-backed precompiled cache is enabled.
+     */
+    fun prepareAndDetectImage(
+        cacheKey: String,
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+        sourceSha256Hex: String?,
+    ): DetectionResult = prepareAndDetectImage(
+        cacheKey, conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold,
+    )
 }
 
 /** The minimum detection quality for the algorithm. */
 const val DETECTION_QUALITY_MIN = 400L
+
+/** Default bounded disk budget for the optional precompiled template cache (32 MiB). */
+const val DEFAULT_PRECOMPILED_CACHE_MAX_DISK_BYTES = 32L * 1024L * 1024L
+
+/** Default per-entry size cap for the optional precompiled template cache (8 MiB). */
+const val DEFAULT_PRECOMPILED_CACHE_MAX_ENTRY_BYTES = 8L * 1024L * 1024L

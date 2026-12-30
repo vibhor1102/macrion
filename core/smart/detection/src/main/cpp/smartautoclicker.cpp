@@ -23,6 +23,7 @@
 #include <opencv2/imgproc/imgproc.hpp>
 #include <string>
 #include <map>
+#include <limits>
 #include <stdexcept>
 
 #include "jni/jni.hpp"
@@ -163,6 +164,89 @@ extern "C" {
         detector->clearPreparedTemplates();
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_configurePrecompiledTemplateCacheNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheDir,
+            jlong maxDiskBytes,
+            jlong maxEntryBytes
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheDir) return;
+
+        const ScopedUtfChars nativeDir(env, cacheDir);
+        if (!nativeDir.get()) return;
+
+        const auto clampSize = [](jlong value) -> size_t {
+            if (value <= 0) return 0;
+            const uint64_t uval = static_cast<uint64_t>(value);
+            const uint64_t maxSize = static_cast<uint64_t>(std::numeric_limits<size_t>::max());
+            return static_cast<size_t>(uval > maxSize ? maxSize : uval);
+        };
+
+        detector->configurePrecompiledTemplateCache(
+                std::string(nativeDir.get()),
+                clampSize(maxDiskBytes),
+                clampSize(maxEntryBytes));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_disablePrecompiledTemplateCacheNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->disablePrecompiledTemplateCache();
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearPrecompiledTemplateCacheNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearPrecompiledTemplateCache();
+    }
+
+    JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectPrecompiledImageNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheKey,
+            jstring sourceSha256Hex,
+            jint conditionWidth,
+            jint conditionHeight,
+            jint x,
+            jint y,
+            jint width,
+            jint height,
+            jint threshold
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheKey || !sourceSha256Hex) return nullptr;
+
+        const ScopedUtfChars nativeKey(env, cacheKey);
+        const ScopedUtfChars nativeDigest(env, sourceSha256Hex);
+        if (!nativeKey.get() || !nativeDigest.get()) return nullptr;
+
+        try {
+            TemplateMatchingResult* match = detector->detectPrecompiledImage(
+                    std::string(nativeKey.get()),
+                    std::string(nativeDigest.get()),
+                    conditionWidth,
+                    conditionHeight,
+                    cv::Rect(x, y, width, height),
+                    threshold);
+            if (!match) return nullptr;
+            return toJniResult(env, match);
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            throwRuntimeException(env, "Invalid detection arguments for precompiled image detection");
+            return nullptr;
+        }
+    }
+
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectPreparedImageNative(
             JNIEnv *env,
             jobject self,
@@ -197,6 +281,56 @@ extern "C" {
             throwRuntimeException(env, "Invalid detection arguments for prepared image detection");
             return nullptr;
         }
+    }
+
+    JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_prepareAndDetectImageWithDigestNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheKey,
+            jstring sourceSha256Hex,
+            jobject conditionBitmap,
+            jint conditionWidth,
+            jint conditionHeight,
+            jint x,
+            jint y,
+            jint width,
+            jint height,
+            jint threshold
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheKey) return nullptr;
+
+        const ScopedUtfChars nativeKey(env, cacheKey);
+        if (!nativeKey.get()) return nullptr;
+
+        const ScopedUtfChars nativeDigest(env, sourceSha256Hex);
+        std::string digestStr = nativeDigest.get() ? std::string(nativeDigest.get()) : "";
+
+        std::unique_ptr<cv::Mat> conditionMat = loadMatFromRGBA8888Bitmap(env, conditionBitmap);
+        if (!conditionMat) return nullptr;
+
+        jdoubleArray result = nullptr;
+        try {
+            result = toJniResult(env, detector->prepareAndDetectImage(
+                    std::string(nativeKey.get()),
+                    std::move(conditionMat),
+                    conditionWidth,
+                    conditionHeight,
+                    cv::Rect(x, y, width, height),
+                    threshold,
+                    digestStr));
+        } catch (const std::exception& error) {
+            releaseBitmapLock(env, conditionBitmap);
+            throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            releaseBitmapLock(env, conditionBitmap);
+            throwRuntimeException(env, "Invalid detection arguments for prepare-and-detect image detection");
+            return nullptr;
+        }
+
+        releaseBitmapLock(env, conditionBitmap);
+        return result;
     }
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_prepareAndDetectImageNative(

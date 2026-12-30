@@ -28,6 +28,7 @@
 #include "matching/text/text_matcher.hpp"
 #include "matching/text/text_matching_result.hpp"
 #include "images/condition_image.hpp"
+#include "images/precompiled_template_store.hpp"
 #include "images/prepared_template_cache.hpp"
 #include "images/screen_image.hpp"
 
@@ -39,6 +40,7 @@ namespace smartautoclicker {
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
+        PrecompiledTemplateStore precompiledStore;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -53,11 +55,25 @@ namespace smartautoclicker {
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
+        void configurePrecompiledTemplateCache(
+                const std::string& cacheDir,
+                size_t maxDiskBytes,
+                size_t maxEntryBytes);
+        void disablePrecompiledTemplateCache();
+        void clearPrecompiledTemplateCache();
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
 
         TemplateMatchingResult* detectPreparedImage(
                 const std::string& cacheKey,
+                int targetConditionWidth,
+                int targetConditionHeight,
+                const cv::Rect& roi,
+                int threshold);
+
+        TemplateMatchingResult* detectPrecompiledImage(
+                const std::string& cacheKey,
+                const std::string& sourceSha256Hex,
                 int targetConditionWidth,
                 int targetConditionHeight,
                 const cv::Rect& roi,
@@ -69,7 +85,8 @@ namespace smartautoclicker {
                 int targetConditionWidth,
                 int targetConditionHeight,
                 const cv::Rect& roi,
-                int threshold);
+                int threshold,
+                const std::string& sourceSha256Hex = "");
 
         TemplateMatchingResult* detectImage(
                 std::unique_ptr<cv::Mat> conditionMat,

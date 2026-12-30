@@ -39,6 +39,7 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedBacking.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
@@ -80,6 +81,8 @@ PreparedConditionData ConditionImage::prepareFromMat(
 
     out.width = targetWidth;
     out.height = targetHeight;
+    out.sourceWidth = input.cols;
+    out.sourceHeight = input.rows;
     out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
             + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
             + sizeof(PreparedConditionData);
@@ -94,6 +97,7 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
     preparedHsvMean = prepared.hsvMean;
+    preparedBacking = prepared.backingMapping;
 }
 
 cv::Rect ConditionImage::getEffectiveRoi() const {

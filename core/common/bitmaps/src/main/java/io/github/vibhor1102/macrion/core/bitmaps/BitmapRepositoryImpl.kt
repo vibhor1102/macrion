@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.PrintWriter
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 internal class BitmapRepositoryImpl @Inject constructor(
@@ -32,12 +33,21 @@ internal class BitmapRepositoryImpl @Inject constructor(
 
     // Keep a decode in progress from filling the cache after its image has been removed.
     private val conditionFiles = Mutex()
+    // Session-scoped path -> SHA-256 hex cache, cleared on clearCache() and deleteImageConditionBitmaps().
+    private val conditionDigests = ConcurrentHashMap<String, String>()
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
         conditionBitmapsDataSource.createConditionBitmap(bitmap)
 
     override suspend fun conditionImageFilesExist(paths: Set<String>): Boolean =
         conditionBitmapsDataSource.filesExist(paths)
+
+    override suspend fun getConditionImageDigest(path: String): String? =
+        conditionFiles.withLock {
+            conditionDigests[path] ?: conditionBitmapsDataSource.computeFileSha256(path)?.also { digest ->
+                conditionDigests[path] = digest
+            }
+        }
 
     override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? =
         bitmapLRUCache.getImageConditionBitmap(path, width, height) ?: conditionFiles.withLock {
@@ -57,6 +67,7 @@ internal class BitmapRepositoryImpl @Inject constructor(
                 conditionBitmapsDataSource.deleteBitmaps(paths)
             } finally {
                 bitmapLRUCache.removeImageConditionBitmaps(paths)
+                paths.forEach(conditionDigests::remove)
             }
         }
     }
@@ -66,6 +77,7 @@ internal class BitmapRepositoryImpl @Inject constructor(
 
     override fun clearCache() {
         bitmapLRUCache.evictAll()
+        conditionDigests.clear()
     }
 
     override fun resizeCacheForDetection(requiredBytes: Long) {

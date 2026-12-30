@@ -18,6 +18,7 @@
 #ifndef MACRION_DETECTION_IMAGE_HPP
 #define MACRION_DETECTION_IMAGE_HPP
 
+#include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
 
 namespace smartautoclicker {

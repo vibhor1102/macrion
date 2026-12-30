@@ -33,6 +33,12 @@ interface BitmapRepository : Dumpable {
     suspend fun conditionImageFilesExist(paths: Set<String>): Boolean
 
     /**
+     * Compute or return the cached SHA-256 hex digest of the condition PNG bytes on disk without
+     * decoding pixels. Returns null if the file is missing, unreadable, or not a PNG.
+     */
+    suspend fun getConditionImageDigest(path: String): String? = null
+
+    /**
      * Load a bitmap.
      * If it was already loaded, returns immediately with the value from the cache. If not, load it from the persistent
      * memory.
@@ -106,6 +112,9 @@ const val CONDITION_FILE_EXTENSION = FILE_EXTENSION_PNG
 /**
  * Computes the largest power-of-two subsampling factor that keeps both decoded dimensions
  * at or above the requested target dimensions (matching [android.graphics.BitmapFactory.Options.inSampleSize]).
+ *
+ * NOTE: Precompiled native templates (`PrecompiledTemplateStore::kAlgoVersion`) persist the output
+ * computed from the post-subsampling Android Bitmap. Bump `kAlgoVersion` if this rule changes.
  */
 fun calculateBitmapInSampleSize(
     sourceWidth: Int,

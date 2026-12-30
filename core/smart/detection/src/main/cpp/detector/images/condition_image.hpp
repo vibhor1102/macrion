@@ -20,12 +20,14 @@
 #define MACRION_CONDITION_IMAGE_HPP
 
 #include <cstddef>
+#include <memory>
 #include "detection_image.hpp"
 
 namespace smartautoclicker {
 
     /**
-     * Deep-owned preprocessed condition template data matching [TemplateMatcher]'s exact OpenCV ops.
+     * Deep-owned or read-only mmapped preprocessed condition template data matching
+     * [TemplateMatcher]'s exact OpenCV ops.
      *
      * Non-flat templates keep only the 1-channel gray Mat plus scalar HSV mean (no 4-channel RGBA copy).
      * Flat templates additionally retain the 4-channel color Mat required by TM_SQDIFF.
@@ -37,7 +39,11 @@ namespace smartautoclicker {
         bool flatTemplate = false;
         int width = 0;
         int height = 0;
+        int sourceWidth = 0;
+        int sourceHeight = 0;
         size_t byteSize = 0;
+        // Keeps read-only mmapped backing storage alive while grayMat/colorMat reference it.
+        std::shared_ptr<const void> backingMapping;
     };
 
     class ConditionImage : public DetectionImage {
@@ -62,6 +68,7 @@ namespace smartautoclicker {
         bool preparedMetadataValid = false;
         bool preparedFlatTemplate = false;
         cv::Scalar preparedHsvMean;
+        std::shared_ptr<const void> preparedBacking;
     };
 }
 

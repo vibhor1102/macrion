@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 import javax.inject.Inject
@@ -320,6 +321,15 @@ class DetectorEngine @Inject constructor(
                 }
                 activeDebugReportTimingListener = debugReportTimingListener.takeIf { generateReport }
 
+                val precompiledCacheEnabled = settingsRepository.isPrecompiledTemplateCacheEnabled() &&
+                    detector.supportsPreparedTemplateCache()
+                if (precompiledCacheEnabled) {
+                    val cacheDir = File(context.cacheDir, PRECOMPILED_TEMPLATE_CACHE_DIR).absolutePath
+                    detector.configurePrecompiledTemplateCache(cacheDir)
+                } else {
+                    detector.disablePrecompiledTemplateCache()
+                }
+
                 // Instantiate the processor and initialize its detection state.
                 scenarioProcessor = ScenarioProcessor(
                     processingTag = appComponentsProvider.originalAppId,
@@ -330,6 +340,9 @@ class DetectorEngine @Inject constructor(
                     triggerEvents = triggerEvents,
                     counters = counters,
                     bitmapSupplier = bitmapRepository::getImageConditionBitmap,
+                    conditionDigestSupplier = if (precompiledCacheEnabled) {
+                        bitmapRepository::getConditionImageDigest
+                    } else null,
                     androidExecutor = actionExecutor,
                     unblockWorkaroundEnabled = settingsRepository.isInputBlockWorkaroundEnabled(),
                     onStopRequested = { stopDetection() },
@@ -743,6 +756,8 @@ private const val NO_IMAGE_DELAY_MS = 20L
 private const val ORIENTATION_CHANGE_DEBOUNCE_MS = 100L
 // Display metrics and capture dimensions can update separately during an app transition.
 private const val CAPTURE_MISMATCH_GRACE_MS = 1_000L
+
+private const val PRECOMPILED_TEMPLATE_CACHE_DIR = "precompiled_templates"
 
 /** Tag for logs. */
 private const val TAG = "DetectorEngine"

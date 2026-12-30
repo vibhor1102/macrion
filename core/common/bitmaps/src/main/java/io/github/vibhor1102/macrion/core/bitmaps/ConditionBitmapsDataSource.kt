@@ -41,6 +41,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -152,6 +153,31 @@ internal class ConditionBitmapsDataSource @Inject constructor(
 
     suspend fun filesExist(paths: Set<String>): Boolean = withContext(ioDispatcher) {
         paths.all { path -> File(appDataDir, path).isFile }
+    }
+
+    suspend fun computeFileSha256(path: String): String? = withContext(ioDispatcher) {
+        if (!path.endsWith(FILE_EXTENSION_PNG)) return@withContext null
+        val file = File(appDataDir, path)
+        if (!file.isFile) return@withContext null
+
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(16 * 1024)
+            FileInputStream(file).use { input ->
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().toLowerHex()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            Log.w(TAG, "Could not hash condition bitmap: $path", error)
+            null
+        }
     }
 
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int): Bitmap? {
@@ -271,6 +297,17 @@ internal class ConditionBitmapsDataSource @Inject constructor(
             buffer.position(0)
             buffer.hashCode()
         }
+}
+
+private fun ByteArray.toLowerHex(): String {
+    val hexChars = "0123456789abcdef"
+    val out = CharArray(size * 2)
+    for (i in indices) {
+        val v = this[i].toInt() and 0xFF
+        out[i * 2] = hexChars[v ushr 4]
+        out[i * 2 + 1] = hexChars[v and 0x0F]
+    }
+    return String(out)
 }
 
 private const val TAG = "ConditionBitmapsDataSource"
