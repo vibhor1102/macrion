@@ -125,8 +125,10 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
     if (templateMatcher->getAsHocMode() != AsHocMode::Disabled &&
         !prepared.flatTemplate &&
         prepared.grayMat.type() == CV_8UC1) {
-        prepared.asHocCompiled = std::make_shared<AdaptiveShiftOrbitEngine::CompiledTemplate>(
+        auto compiled = std::make_shared<AdaptiveShiftOrbitEngine::CompiledTemplate>(
                 AdaptiveShiftOrbitEngine::compileTemplate(prepared.grayMat));
+        prepared.byteSize += compiled->byteSize();
+        prepared.asHocCompiled = std::move(compiled);
     }
 
     conditionImage->loadPrepared(prepared);

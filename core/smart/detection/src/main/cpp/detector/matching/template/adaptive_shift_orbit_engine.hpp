@@ -733,10 +733,11 @@ public:
         // Compute interior 4x4-aligned macro-block bounds fully contained in validRoi
         // Macro-block (mx, my) covers shifts x in [4*mx, 4*mx+3], y in [4*my, 4*my+3],
         // and union box spans [4*mx, 4*(mx+uBW)], [4*my, 4*(my+uBH)].
+        const bool canHaveInterior = (rxEnd >= kStride) && (ryEnd >= kStride);
         const int minMX = (rx0 + kStride - 1) >> 2;
         const int minMY = (ry0 + kStride - 1) >> 2;
-        const int maxMX = std::min(bW4 - tpl.uBW, (rxEnd - kStride) >> 2);
-        const int maxMY = std::min(bH4 - tpl.uBH, (ryEnd - kStride) >> 2);
+        const int maxMX = canHaveInterior ? std::min(bW4 - tpl.uBW, (rxEnd - kStride) >> 2) : -1;
+        const int maxMY = canHaveInterior ? std::min(bH4 - tpl.uBH, (ryEnd - kStride) >> 2) : -1;
 
         const int uxs0 = tpl.ubxs[0], uxs1 = tpl.ubxs[1], uxs2 = tpl.ubxs[2], uxs3 = tpl.ubxs[3], uxs4 = tpl.ubxs[4];
         const int cOffX = tpl.cBX;
@@ -766,6 +767,7 @@ public:
         std::array<int, kShifts> survivingShifts{};
         const auto tMacroStart = Clock::now();
 
+#if defined(__AVX2__) || ASOHC_HAS_NEON
         auto handleSurvivingBlock = [&](int lx, int my, int x0, int y0,
                                         const uint32_t* const rows[5],
                                         const uint32_t* sr0, const uint32_t* sr4,
@@ -813,6 +815,7 @@ public:
             }
             return false;
         };
+#endif
 
         const bool hasInterior = (minMX <= maxMX) && (minMY <= maxMY);
         if (hasInterior) {
@@ -1460,8 +1463,9 @@ private:
             const double* tRow = tpl.tZeroMeanD.data() + static_cast<size_t>(v) * tw;
             int u = 0;
             for (; u + 4 <= tw; u += 4) {
-                const __m128i g8 = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(
-                        *reinterpret_cast<const int32_t*>(gRow + u)));
+                int32_t g4 = 0;
+                std::memcpy(&g4, gRow + u, sizeof(g4));
+                const __m128i g8 = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(g4));
                 const __m256d gD = _mm256_cvtepi32_pd(g8);
                 const __m256d tD = _mm256_loadu_pd(tRow + u);
                 vAcc = _mm256_fmadd_pd(gD, tD, vAcc);

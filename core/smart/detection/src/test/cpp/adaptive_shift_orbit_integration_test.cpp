@@ -260,6 +260,18 @@ int main() {
         PreparedConditionData prep = prepareWithAsHoc(trueIcon, 48, 48);
         compareProduction("hsv-decoy-exact", screen, prep, cv::Rect(0, 0, 500, 400), 10, AsHocMode::ExactFull);
         compareProduction("hsv-decoy-dec", screen, prep, cv::Rect(0, 0, 500, 400), 10, AsHocMode::DecisionOnly);
+        // Verify DecisionOnly skips the earlier hue-shifted decoy and locates the true red icon.
+        ScreenImage hsvScreen;
+        hsvScreen.processNewData(std::make_unique<cv::Mat>(screen.clone()), "io.github.vibhor1102.macrion.test");
+        ConditionImage hsvCond;
+        hsvCond.loadPrepared(prep);
+        TemplateMatcher hsvMatcher;
+        hsvMatcher.setAsHocMode(AsHocMode::DecisionOnly);
+        hsvMatcher.reset();
+        hsvMatcher.matchTemplate(hsvScreen, hsvCond, cv::Rect(0, 0, 500, 400), 10);
+        check(hsvMatcher.getMatchingResults()->isDetected() &&
+              hsvMatcher.getMatchingResults()->getResultArea().tl() == cv::Point(300, 220),
+              "hsv-decoy-dec-skips-decoy");
     }
 
     // 4. Flat template (must stay on TM_SQDIFF and match exactly)
