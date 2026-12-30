@@ -16,6 +16,8 @@
 package io.github.vibhor1102.macrion.core.processing.data.processor
 
 import android.graphics.Bitmap
+import android.graphics.Point
+import android.graphics.Rect
 import android.os.SystemClock
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
@@ -45,6 +47,16 @@ import kotlinx.coroutines.ensureActive
 import kotlin.math.abs
 
 private const val DOUBLE_EQUALS_EPSILON = 1e-9
+private const val BATCH_DESC_STRIDE = 8
+private const val BATCH_RESULT_STRIDE = 8
+private const val BATCH_TYPE_IMAGE = 0
+private const val BATCH_TYPE_COLOR = 1
+private const val BATCH_TYPE_NUMBER = 2
+private const val BATCH_TYPE_TEXT = 3
+private const val BATCH_FLAG_SHOULD_BE_DETECTED = 1 shl 0
+private const val BATCH_FLAG_STOP_AFTER_EVAL = 1 shl 1
+private const val BATCH_STATUS_EVALUATED = 1
+private const val BATCH_STATUS_CACHE_MISS = 2
 
 internal class ConditionsVerifier(
     private val state: ProcessingState,
@@ -68,6 +80,19 @@ internal class ConditionsVerifier(
     /** Set when the current condition reused a cached recognition result instead of invoking native detection. */
     private var lastConditionReusedCache: Boolean = false
 
+    /** Cached integer handles for batched native evaluation (zero per-frame string allocations). */
+    private val templateHandles: MutableMap<String, Int> = mutableMapOf()
+    private val textQueryHandles: MutableMap<Pair<String, String>, Int> = mutableMapOf()
+    private var batchDescriptors: IntArray = IntArray(BATCH_DESC_STRIDE * 8)
+    private var batchResults: DoubleArray = DoubleArray(BATCH_RESULT_STRIDE * 8)
+
+    fun clearBatchHandles() {
+        templateHandles.clear()
+        textQueryHandles.clear()
+        imageDetector.clearTemplateKeys()
+        imageDetector.clearTextQueries()
+    }
+
     fun setFrameGeneration(frameGeneration: Long?) {
         if (frameGeneration == null || frameGeneration != cachedFrameGeneration) {
             clearScreenResults()
@@ -86,6 +111,283 @@ internal class ConditionsVerifier(
         cachedFrameGeneration = null
         cachedScreenResults.clear()
         cachedNumberDetections.clear()
+    }
+
+    /**
+     * Staged condition-run and same-frame recognition cache updates accumulated during a
+     * synchronous borrowed-Image evaluation pass. Committed atomically ONLY when the pass
+     * succeeds without falling back to the bitmap path, preventing cross-frame splicing.
+     */
+    internal class StagedBatchUpdates {
+        val conditionRuns = mutableListOf<Triple<Identifier, Long, ProcessedConditionResult.Screen>>()
+        val screenCache = mutableMapOf<Identifier, ProcessedConditionResult.Screen>()
+        val numberCache = mutableMapOf<Identifier, DetectionResult>()
+        var hadRateLimitedCondition: Boolean = false
+    }
+
+    internal fun commitStagedUpdates(staged: StagedBatchUpdates) {
+        for ((condId, timestampNs, result) in staged.conditionRuns) {
+            state.recordConditionRun(condId, timestampNs, result)
+        }
+        if (cachedFrameGeneration != null) {
+            cachedScreenResults.putAll(staged.screenCache)
+            cachedNumberDetections.putAll(staged.numberCache)
+        }
+    }
+
+    /**
+     * Synchronous, zero-suspension batch evaluation of a single screen event's conditions against
+     * an already-bound zero-copy direct screen buffer.
+     *
+     * Preserves:
+     * - exact condition order and AND/OR short-circuit semantics,
+     * - condition rate-limiter eligibility and cached results,
+     * - dynamic counter comparisons on NUMBER conditions (via FLAG_STOP_AFTER_EVAL),
+     * - zero state/cache mutation if `null` (CACHE_MISS) is returned (all updates go into [staged]).
+     *
+     * Returns `null` if any eligible IMAGE template is cold (CACHE_MISS) so the caller can
+     * convert the exact same open Image into a Bitmap and fall back without splicing frames.
+     */
+    fun verifyScreenConditionsBatchedSync(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        staged: StagedBatchUpdates = StagedBatchUpdates(),
+    ): ConditionsResults? {
+        verificationResults.reset()
+        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val count = conditions.size
+        if (count == 0) {
+            verificationResults.setFulfilledState(operator == AND)
+            return verificationResults
+        }
+
+        // Fast-check handles & ensure descriptor/result buffers fit.
+        if (batchDescriptors.size < count * BATCH_DESC_STRIDE) {
+            batchDescriptors = IntArray(count * BATCH_DESC_STRIDE)
+        }
+        if (batchResults.size < count * BATCH_RESULT_STRIDE) {
+            batchResults = DoubleArray(count * BATCH_RESULT_STRIDE)
+        }
+
+        // Evaluate sequentially in exact order, batching consecutive uncached non-NUMBER conditions
+        // into a single native JNI call.
+        var idx = 0
+        while (idx < count) {
+            val cond = conditions[idx]
+            if (cond !is ScreenCondition) return null
+
+            if (!state.isConditionEligible(cond.id, cond.computeRate, currentTsNs)) {
+                staged.hadRateLimitedCondition = true
+                val cached = state.getCachedConditionResult(cond.id) ?: cond.toUnfulfilledConditionResult()
+                verificationResults.addResult(cond.id, cached)
+                if (operator == OR && cached.isFulfilled) {
+                    verificationResults.setFulfilledState(true)
+                    return verificationResults
+                }
+                if (operator == AND && !cached.isFulfilled) {
+                    verificationResults.setFulfilledState(false)
+                    return verificationResults
+                }
+                idx++
+                continue
+            }
+
+            // Reuse same-frame staged or cached recognition result without touching native code.
+            val cachedScreen = if (cond is ScreenCondition.Number) {
+                (staged.numberCache[cond.id] ?: cachedNumberDetections[cond.id])?.let { det ->
+                    val number = det.numberDetected
+                    if (!det.isDetected || number == null) {
+                        det.toUnmatchedOcrConditionResult(cond)
+                    } else {
+                        val operand = cond.counterValue.getComparisonValue()
+                        if (operand == null) det.toUnmatchedOcrConditionResult(cond)
+                        else det.toConditionResult(cond, cond.comparisonOperation.matches(number, operand))
+                    }
+                }
+            } else {
+                staged.screenCache[cond.id] ?: cachedScreenResults[cond.id]
+            }
+            if (cachedScreen != null) {
+                verificationResults.addResult(cond.id, cachedScreen)
+                if (operator == OR && cachedScreen.isFulfilled) {
+                    verificationResults.setFulfilledState(true)
+                    return verificationResults
+                }
+                if (operator == AND && !cachedScreen.isFulfilled) {
+                    verificationResults.setFulfilledState(false)
+                    return verificationResults
+                }
+                idx++
+                continue
+            }
+
+            // Pack a contiguous run of eligible uncached ScreenConditions into one JNI batch call.
+            val runStart = idx
+            var runLen = 0
+            while (idx < count) {
+                val c = conditions[idx]
+                if (c !is ScreenCondition) break
+                if (!state.isConditionEligible(c.id, c.computeRate, currentTsNs)) break
+                val alreadyCached = if (c is ScreenCondition.Number) {
+                    staged.numberCache.containsKey(c.id) || cachedNumberDetections.containsKey(c.id)
+                } else {
+                    staged.screenCache.containsKey(c.id) || cachedScreenResults.containsKey(c.id)
+                }
+                if (alreadyCached) break
+
+                val dBase = runLen * BATCH_DESC_STRIDE
+                val packed = packBatchDescriptor(c, batchDescriptors, dBase) ?: return null
+                if (!packed) return null
+                runLen++
+                idx++
+                // NUMBER needs Kotlin-side dynamic counter comparison immediately after evaluation.
+                if (c is ScreenCondition.Number) break
+            }
+
+            if (runLen == 0) return null
+
+            val evaluated = imageDetector.evaluateConditionsBatch(
+                op = if (operator == OR) 1 else 0,
+                descriptors = batchDescriptors,
+                count = runLen,
+                outResults = batchResults,
+            )
+            if (evaluated <= 0) return null
+
+            for (k in 0 until evaluated) {
+                val c = conditions[runStart + k] as ScreenCondition
+                val rBase = k * BATCH_RESULT_STRIDE
+                val status = batchResults[rBase].toInt()
+                if (status == BATCH_STATUS_CACHE_MISS) {
+                    return null
+                }
+                if (status != BATCH_STATUS_EVALUATED) {
+                    return null
+                }
+                val isDetected = batchResults[rBase + 1] != 0.0
+                val cx = batchResults[rBase + 2].toInt()
+                val cy = batchResults[rBase + 3].toInt()
+                val w = batchResults[rBase + 4].toInt()
+                val h = batchResults[rBase + 5].toInt()
+                val conf = batchResults[rBase + 6]
+                val numDetected = if (c is ScreenCondition.Number && batchResults[rBase + 7] != -Double.MAX_VALUE) {
+                    batchResults[rBase + 7]
+                } else null
+
+                val detection = DetectionResult(
+                    isDetected = isDetected,
+                    position = Point(cx, cy),
+                    size = Point(w, h),
+                    confidenceRate = conf,
+                    numberDetected = numDetected,
+                )
+
+                val result = if (c is ScreenCondition.Number) {
+                    staged.numberCache[c.id] = detection
+                    if (!detection.isDetected || numDetected == null) {
+                        detection.toUnmatchedOcrConditionResult(c)
+                    } else {
+                        val operand = c.counterValue.getComparisonValue()
+                        if (operand == null) detection.toUnmatchedOcrConditionResult(c)
+                        else detection.toConditionResult(c, c.comparisonOperation.matches(numDetected, operand))
+                    }
+                } else {
+                    val res = detection.toConditionResult(c)
+                    staged.screenCache[c.id] = res
+                    res
+                }
+
+                if (c.computeRate != null) {
+                    staged.hadRateLimitedCondition = true
+                }
+                staged.conditionRuns.add(Triple(c.id, currentTsNs, result))
+                verificationResults.addResult(c.id, result)
+
+                if (operator == OR && result.isFulfilled) {
+                    verificationResults.setFulfilledState(true)
+                    return verificationResults
+                }
+                if (operator == AND && !result.isFulfilled) {
+                    verificationResults.setFulfilledState(false)
+                    return verificationResults
+                }
+            }
+        }
+
+        verificationResults.setFulfilledState(operator == AND)
+        return verificationResults
+    }
+
+    private fun packBatchDescriptor(condition: ScreenCondition, dst: IntArray, base: Int): Boolean? {
+        val flags = (if (condition.shouldBeDetected) BATCH_FLAG_SHOULD_BE_DETECTED else 0) or
+            (if (condition is ScreenCondition.Number) BATCH_FLAG_STOP_AFTER_EVAL else 0)
+        return when (condition) {
+            is ScreenCondition.Color -> {
+                val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Color
+                    ?: return null
+                dst[base] = BATCH_TYPE_COLOR
+                dst[base + 1] = scaling.detectionArea.left
+                dst[base + 2] = scaling.detectionArea.top
+                dst[base + 3] = scaling.detectionArea.width()
+                dst[base + 4] = scaling.detectionArea.height()
+                dst[base + 5] = condition.threshold
+                dst[base + 6] = condition.color
+                dst[base + 7] = flags
+                true
+            }
+            is ScreenCondition.Image -> {
+                val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Image
+                    ?: return null
+                val w = scaling.imageArea.width()
+                val h = scaling.imageArea.height()
+                if (w <= 0 || h <= 0) return null
+                val cacheKey = "${condition.path}|${condition.area.width()}x${condition.area.height()}|${w}x${h}"
+                val handle = templateHandles.getOrPut(cacheKey) {
+                    imageDetector.registerTemplateKey(cacheKey, w, h)
+                }
+                if (handle < 0) return null
+                dst[base] = BATCH_TYPE_IMAGE
+                dst[base + 1] = scaling.detectionArea.left
+                dst[base + 2] = scaling.detectionArea.top
+                dst[base + 3] = scaling.detectionArea.width()
+                dst[base + 4] = scaling.detectionArea.height()
+                dst[base + 5] = condition.threshold
+                dst[base + 6] = handle
+                dst[base + 7] = flags
+                true
+            }
+            is ScreenCondition.Number -> {
+                val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
+                    ?: return null
+                dst[base] = BATCH_TYPE_NUMBER
+                dst[base + 1] = scaling.detectionArea.left
+                dst[base + 2] = scaling.detectionArea.top
+                dst[base + 3] = scaling.detectionArea.width()
+                dst[base + 4] = scaling.detectionArea.height()
+                dst[base + 5] = condition.threshold
+                dst[base + 6] = condition.numberFormatType.toDetectionNumberFormatType().ordinal
+                dst[base + 7] = flags
+                true
+            }
+            is ScreenCondition.Text -> {
+                val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Text
+                    ?: return null
+                val pair = condition.text to condition.alphabet.name
+                val handle = textQueryHandles.getOrPut(pair) {
+                    imageDetector.registerTextQuery(pair.first, pair.second)
+                }
+                if (handle < 0) return null
+                dst[base] = BATCH_TYPE_TEXT
+                dst[base + 1] = scaling.detectionArea.left
+                dst[base + 2] = scaling.detectionArea.top
+                dst[base + 3] = scaling.detectionArea.width()
+                dst[base + 4] = scaling.detectionArea.height()
+                dst[base + 5] = 100 - condition.threshold.coerceIn(0, 100)
+                dst[base + 6] = handle
+                dst[base + 7] = flags
+                true
+            }
+        }
     }
 
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {

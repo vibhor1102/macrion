@@ -445,6 +445,180 @@ extern "C" {
         releaseBitmapLock(env, screenBitmap);
     }
 
+    JNIEXPORT jboolean JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenBufferNative(
+            JNIEnv *env,
+            jobject self,
+            jobject buffer,
+            jint offset,
+            jint limit,
+            jint width,
+            jint height,
+            jint rowStride,
+            jint pixelStride,
+            jstring metricsTag
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !buffer || !metricsTag || pixelStride != 4 || width <= 0 || height <= 0 ||
+                offset < 0 || limit < offset) {
+            return JNI_FALSE;
+        }
+        auto* base = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+        const jlong capacity = env->GetDirectBufferCapacity(buffer);
+        if (!base || capacity <= 0 || static_cast<int64_t>(limit) > static_cast<int64_t>(capacity)) {
+            return JNI_FALSE;
+        }
+
+        const int64_t rowBytes = static_cast<int64_t>(width) * 4;
+        if (rowStride < rowBytes) return JNI_FALSE;
+        const int64_t required = static_cast<int64_t>(offset) +
+                                 static_cast<int64_t>(height - 1) * rowStride + rowBytes;
+        if (required < 0 || required > static_cast<int64_t>(limit)) return JNI_FALSE;
+
+        const char* nativeMetricsTag = env->GetStringUTFChars(metricsTag, nullptr);
+        if (!nativeMetricsTag) return JNI_FALSE;
+        bool bound = false;
+        try {
+            bound = detector->setScreenBuffer(base + offset, width, height, rowStride, pixelStride, nativeMetricsTag);
+        } catch (...) {
+            env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+            throwRuntimeException(env, "Could not bind direct screen buffer");
+            return JNI_FALSE;
+        }
+        env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+        return bound ? JNI_TRUE : JNI_FALSE;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearScreenImageNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearScreenImage();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_registerTemplateKeyNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheKey,
+            jint expectedWidth,
+            jint expectedHeight
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheKey) return -1;
+        const ScopedUtfChars nativeKey(env, cacheKey);
+        if (!nativeKey.get()) return -1;
+        try {
+            return detector->registerTemplateKey(std::string(nativeKey.get()), expectedWidth, expectedHeight);
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return -1;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Template key registration failed");
+            return -1;
+        }
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTemplateKeysNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearTemplateKeyHandles();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_registerTextQueryNative(
+            JNIEnv *env,
+            jobject self,
+            jstring conditionText,
+            jstring recognitionModelId
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !conditionText || !recognitionModelId) return -1;
+        const ScopedUtfChars nativeText(env, conditionText);
+        if (!nativeText.get()) return -1;
+        const ScopedUtfChars nativeModelId(env, recognitionModelId);
+        if (!nativeModelId.get()) return -1;
+        try {
+            return detector->registerTextQuery(std::string(nativeText.get()), std::string(nativeModelId.get()));
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return -1;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Text query registration failed");
+            return -1;
+        }
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTextQueryHandlesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearTextQueryHandles();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_evaluateConditionsBatchNative(
+            JNIEnv *env,
+            jobject self,
+            jint op,
+            jintArray descriptors,
+            jint count,
+            jdoubleArray outResults
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !descriptors || !outResults || count <= 0) return 0;
+        const jsize descLen = env->GetArrayLength(descriptors);
+        const jsize outLen = env->GetArrayLength(outResults);
+        // Divide before comparing to prevent signed int32 overflow in count * stride.
+        if (descLen < 0 || outLen < 0 ||
+                descLen / kCondDescStride < count || outLen / kCondResultStride < count) {
+            return 0;
+        }
+
+        int evaluated = 0;
+        try {
+            constexpr jint kStackBatchCap = 32;
+            const size_t descSize = static_cast<size_t>(count) * static_cast<size_t>(kCondDescStride);
+            const size_t outSize = static_cast<size_t>(count) * static_cast<size_t>(kCondResultStride);
+            jint stackDesc[kStackBatchCap * kCondDescStride];
+            jdouble stackOut[kStackBatchCap * kCondResultStride];
+            std::vector<jint> heapDesc;
+            std::vector<jdouble> heapOut;
+            jint* descPtr = stackDesc;
+            jdouble* outPtr = stackOut;
+            if (count > kStackBatchCap) {
+                heapDesc.resize(descSize);
+                heapOut.resize(outSize, 0.0);
+                descPtr = heapDesc.data();
+                outPtr = heapOut.data();
+            } else {
+                std::fill_n(stackOut, outSize, 0.0);
+            }
+            env->GetIntArrayRegion(descriptors, 0, static_cast<jsize>(descSize), descPtr);
+            if (env->ExceptionCheck()) return 0;
+
+            evaluated = detector->evaluateConditionsBatch(op, descPtr, count, outPtr);
+            if (env->ExceptionCheck()) return 0;
+            if (evaluated > 0 && evaluated <= count) {
+                const jsize writeLen = static_cast<jsize>(static_cast<size_t>(evaluated) * static_cast<size_t>(kCondResultStride));
+                env->SetDoubleArrayRegion(outResults, 0, writeLen, outPtr);
+                if (env->ExceptionCheck()) return 0;
+            } else if (evaluated < 0 || evaluated > count) {
+                return 0;
+            }
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return 0;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Batch condition evaluation failed");
+            return 0;
+        }
+        return evaluated;
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(
             JNIEnv *env,
             jobject self

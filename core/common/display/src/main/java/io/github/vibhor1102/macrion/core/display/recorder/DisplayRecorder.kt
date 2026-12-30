@@ -244,6 +244,35 @@ class DisplayRecorder @Inject internal constructor(
     /** @return the last image of the screen with its monotonic generation id, or null if unavailable. */
     suspend fun acquireLatestFrame(): CapturedFrame? = mutex.withLock { acquireLatestFrameLocked() }
 
+    /**
+     * Experiment: synchronously borrow the latest direct RGBA_8888 Image plane for non-suspending
+     * native evaluation without copying into a Bitmap.
+     *
+     * Safety invariants:
+     * - [borrow] is strictly non-suspending: the open Image can never be held across coroutine
+     *   suspensions or ActionExecutor calls (preserving `maxImages = 2` starvation safety).
+     * - `ImageReaderProxy.withLatestImagePlane` closes the Image inside `finally` before returning
+     *   and before releasing [mutex].
+     * - If [borrow] returns `null` (e.g. non-direct buffer, `pixelStride != 4`, or rejected tag),
+     *   returns [FrameBorrowOutcome.Fallback] converted from that exact same open Image.
+     */
+    suspend fun <T> withBorrowedFrame(
+        needsSameImageFallback: (T) -> Boolean = { false },
+        retainBitmapForReplay: (T) -> Boolean = { false },
+        borrow: (
+            buffer: java.nio.ByteBuffer,
+            offset: Int,
+            width: Int,
+            height: Int,
+            rowStride: Int,
+            pixelStride: Int,
+        ) -> T?,
+    ): FrameBorrowOutcome<T> = mutex.withLock {
+        if (!isCaptureGeometryReady()) return@withLock FrameBorrowOutcome.NoFrame
+        val outcome = imageReaderProxy.withLatestImagePlane(needsSameImageFallback, retainBitmapForReplay, borrow)
+        if (!isCaptureGeometryReady()) FrameBorrowOutcome.NoFrame else outcome
+    }
+
     private fun acquireLatestBitmapLocked(): Bitmap? = acquireLatestFrameLocked()?.bitmap
 
     private fun acquireLatestFrameLocked(): CapturedFrame? {

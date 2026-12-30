@@ -35,13 +35,20 @@ bool ScreenImage::shouldConvertGrayRoiOnly(
     return roiArea * 2 < frameArea;
 }
 
-void ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
-    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return;
+bool ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
+    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return false;
 
     this->colorMat = std::move(*newData);
     grayValid = false;
     hsvValid = false;
     ++frameId;
+    return true;
+}
+
+void ScreenImage::clear() {
+    this->colorMat = cv::Mat();
+    grayValid = false;
+    hsvValid = false;
 }
 
 cv::Mat ScreenImage::cropColor(const cv::Rect &roi) const {

@@ -19,7 +19,10 @@
 #define MACRION_DETECTOR_HPP
 
 #include <opencv2/imgproc/imgproc.hpp>
+#include <cstdint>
 #include <map>
+#include <unordered_map>
+#include <vector>
 
 #include "matching/color/color_matcher.hpp"
 #include "matching/color/color_matching_result.hpp"
@@ -33,12 +36,49 @@
 
 namespace smartautoclicker {
 
+    static constexpr int kCondDescStride = 8;
+    static constexpr int kCondResultStride = 8;
+
+    enum class BatchConditionType : int {
+        IMAGE = 0,
+        COLOR = 1,
+        NUMBER = 2,
+        TEXT = 3,
+    };
+
+    enum BatchConditionFlags : int {
+        FLAG_SHOULD_BE_DETECTED = 1 << 0,
+        // Stops batch immediately after evaluating this slot so Kotlin can apply dynamic counter comparisons.
+        FLAG_STOP_AFTER_EVAL = 1 << 1,
+    };
+
+    enum class BatchResultStatus : int {
+        NOT_EVALUATED = 0,
+        EVALUATED = 1,
+        CACHE_MISS = 2,
+    };
+
+    struct TemplateKeyEntry {
+        std::string key;
+        int expectedWidth = 0;
+        int expectedHeight = 0;
+    };
+
+    struct TextQueryEntry {
+        std::string conditionText;
+        std::string recognitionModelId;
+    };
+
     class Detector {
 
     private:
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
+        std::vector<TemplateKeyEntry> templateKeyTable;
+        std::unordered_map<std::string, int> templateKeyToHandle;
+        std::vector<TextQueryEntry> textQueryTable;
+        std::unordered_map<std::string, int> textQueryToHandle;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -50,6 +90,26 @@ namespace smartautoclicker {
 
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
+        bool setScreenBuffer(uint8_t* data, int width, int height, int rowStride, int pixelStride, const char* metricsTag);
+        void clearScreenImage();
+
+        int registerTemplateKey(const std::string& cacheKey, int expectedWidth, int expectedHeight);
+        void clearTemplateKeyHandles();
+
+        int registerTextQuery(const std::string& conditionText, const std::string& recognitionModelId);
+        void clearTextQueryHandles();
+
+        /**
+         * Evaluates a flat primitive batch of IMAGE (prepared cache hit) and COLOR conditions
+         * in order with exact AND (op=0) / OR (op=1) short-circuiting.
+         * Returns the number of slots inspected (1..count); on IMAGE CACHE_MISS stops so Kotlin
+         * can prepare the cold template and resume.
+         */
+        int evaluateConditionsBatch(
+                int op,
+                const int* descriptors,
+                int count,
+                double* outResults);
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
