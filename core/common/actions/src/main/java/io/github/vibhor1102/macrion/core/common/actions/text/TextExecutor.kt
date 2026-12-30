@@ -29,11 +29,20 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class TextExecutor @Inject constructor() {
+internal class TextExecutor internal constructor(
+    private val recycleNodesEnabled: Boolean = false,
+    private val maxVisitedNodes: Int = DEFAULT_MAX_VISITED_NODES,
+) {
+
+    @Inject constructor() : this(recycleNodesEnabled = false, maxVisitedNodes = DEFAULT_MAX_VISITED_NODES)
 
     fun writeText(service: AccessibilityService, text: String, validateInput: Boolean): Boolean =
         try {
-            writeToFocusedInput(service, text, validateInput)
+            if (recycleNodesEnabled) {
+                writeToFocusedInputBounded(service, text, validateInput)
+            } else {
+                writeToFocusedInput(service, text, validateInput)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: RuntimeException) {
@@ -62,6 +71,30 @@ internal class TextExecutor @Inject constructor() {
             return false
         }
         return true
+    }
+
+    private fun writeToFocusedInputBounded(service: AccessibilityService, text: String, validateInput: Boolean): Boolean {
+        val focusedItem = service.findTextInputNodeBounded(maxVisitedNodes) ?: let {
+            Log.d(TAG, "Cannot write text, no focused item found")
+            return false
+        }
+
+        try {
+            if (!focusedItem.writeText(text)) {
+                if (!focusedItem.pasteText(service, text)) {
+                    Log.d(TAG, "Cannot write text, focused item can't be written on")
+                    return false
+                }
+            }
+
+            if (validateInput && !focusedItem.validateInput()) {
+                Log.d(TAG, "Cannot validate text input, focused item can't be validated")
+                return false
+            }
+            return true
+        } finally {
+            focusedItem.recycleIfNeeded()
+        }
     }
 }
 
@@ -93,6 +126,77 @@ private fun AccessibilityNodeInfo.findTextInputNode(): AccessibilityNodeInfo? {
     return null
 }
 
+private fun AccessibilityService.findTextInputNodeBounded(maxVisitedNodes: Int): AccessibilityNodeInfo? {
+    val root = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+    val budget = maxVisitedNodes.coerceAtLeast(1)
+    val nodes = ArrayDeque<AccessibilityNodeInfo>()
+    var depths = IntArray(minOf(budget, 16))
+    var depthSize = 0
+    var acquired = 1
+
+    fun push(node: AccessibilityNodeInfo, depth: Int) {
+        if (depthSize == depths.size) depths = depths.copyOf(depths.size * 2)
+        nodes.addLast(node)
+        depths[depthSize++] = depth
+    }
+
+    push(root, 0)
+    try {
+        while (nodes.isNotEmpty()) {
+            val node = nodes.removeLast()
+            val depth = depths[--depthSize]
+
+            val isFocused = try {
+                node.isFocused
+            } catch (error: RuntimeException) {
+                node.recycleIfNeeded()
+                throw error
+            }
+            if (isFocused) return node
+
+            if (depth < FOCUS_FINDER_MAX_DEPTH && acquired < budget) {
+                val childCount = try {
+                    node.childCount
+                } catch (error: RuntimeException) {
+                    node.recycleIfNeeded()
+                    throw error
+                }
+                for (i in childCount - 1 downTo 0) {
+                    if (acquired >= budget) break
+                    val child = try {
+                        node.getChild(i)
+                    } catch (error: RuntimeException) {
+                        node.recycleIfNeeded()
+                        throw error
+                    } ?: continue
+                    acquired++
+                    push(child, depth + 1)
+                }
+            }
+
+            node.recycleIfNeeded()
+        }
+    } finally {
+        while (nodes.isNotEmpty()) {
+            nodes.removeLast().recycleIfNeeded()
+        }
+    }
+
+    Log.d(TAG, "Can't find focusable view for input within children.")
+    return null
+}
+
+@Suppress("DEPRECATION")
+private fun AccessibilityNodeInfo.recycleIfNeeded() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        try {
+            recycle()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not recycle accessibility node", error)
+        }
+    }
+}
+
 private fun AccessibilityNodeInfo.writeText(textToWrite: String): Boolean =
     performAction(
         AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -121,5 +225,6 @@ private fun AccessibilityNodeInfo.validateInput(): Boolean {
     return performAction(actionImeEnter.id)
 }
 
+private const val DEFAULT_MAX_VISITED_NODES = 64
 private const val FOCUS_FINDER_MAX_DEPTH = 10
 private const val TAG = "TextExecutor"
