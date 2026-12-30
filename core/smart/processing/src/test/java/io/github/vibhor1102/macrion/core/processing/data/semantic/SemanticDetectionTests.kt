@@ -475,4 +475,61 @@ class SemanticDetectionTests {
         assertEquals(SemanticFallbackReason.GAME_OR_CUSTOM_SURFACE, processor.processSemantic(surfaceSnap, geometryRevision = 1L))
         processor.onScenarioEnd()
     }
+
+    @Test
+    fun scenarioProcessor_fallbackBlocksScreenActionsButStillRunsTimerTrigger() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nowMs = AtomicLong(1_000L)
+        val screenEvt = screenEvent(
+            id = 31L,
+            conditions = listOf(textCondition(id = 32L, eventId = 31L, text = "Confirm")),
+            keepDetecting = true,
+        )
+        val timerCond = TriggerCondition.OnTimerReached(
+            id = Identifier(databaseId = 42L),
+            eventId = Identifier(databaseId = 41L),
+            name = "DueTimer",
+            durationMs = 100L,
+            restartWhenReached = false,
+        )
+        val timerEvt = TriggerEvent(
+            id = Identifier(databaseId = 41L),
+            scenarioId = Identifier(databaseId = 1L),
+            name = "TimerEvent",
+            conditionOperator = AND,
+            enabledOnStart = true,
+            conditions = listOf(timerCond),
+            actions = emptyList(),
+        )
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = ZeroCaptureGuardImageDetector,
+            scalingManager = mock(ScalingManager::class.java),
+            randomize = false,
+            screenEvents = listOf(screenEvt),
+            triggerEvents = listOf(timerEvt),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> throw AssertionError("No bitmaps allowed") },
+            androidExecutor = mock(AndroidActionExecutor::class.java),
+            onStopRequested = {},
+            progressListener = null,
+            elapsedRealtimeMs = nowMs::get,
+            elapsedRealtimeNanos = { nowMs.get() * 1_000_000L },
+        )
+
+        processor.onScenarioStart(context)
+        val timerEnd = processor.processingState.getNextTimerEndMs()
+        assertNotNull(timerEnd)
+        // Advance past timer deadline so trigger is due during a stale/custom-surface fallback.
+        nowMs.set(timerEnd!! + 10L)
+
+        val staleSnap = snapshot(listOf(node(text = "Confirm")), capturedAtMs = 1_000L, geometryRevision = 1L)
+        val fallback = processor.processSemantic(staleSnap, geometryRevision = 2L)
+        assertEquals(SemanticFallbackReason.STALE_SNAPSHOT, fallback)
+        // Non-repeating timer was evaluated and disabled (not missed/dropped during fallback).
+        assertNull(processor.processingState.getNextTimerEndMs())
+        // Screen event cooldown must NOT have been armed (no screen action emitted).
+        assertNull(processor.processingState.getNextCooldownEndMs())
+        processor.onScenarioEnd()
+    }
 }
