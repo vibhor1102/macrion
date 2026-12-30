@@ -31,7 +31,12 @@ HsvWindowSearchResult runBaselineExact(
 ) {
     return findBestColorValidCandidateWithRowFiller(
             [&](int y, uint8_t* dst) {
-                rgbaToHsvRowExact(rgba + static_cast<size_t>(y) * rgbaStride, w, dst);
+                const uint8_t* rgbaRow = rgba + static_cast<size_t>(y) * rgbaStride;
+                for (int x = 0; x < w; ++x) {
+                    const size_t o = static_cast<size_t>(x) * 4u;
+                    rgbaToHsvPixelExact(rgbaRow[o], rgbaRow[o + 1u], rgbaRow[o + 2u],
+                            dst[x * 3], dst[x * 3 + 1], dst[x * 3 + 2]);
+                }
             },
             w, h, tw, th, ranks, ranksStep, rh, rw, targetHsv, threshold, flat, minConf);
 }
@@ -307,6 +312,17 @@ void test_benchmark_summary() {
     assert(act.match.found && act.match.bestX == 700 && act.match.bestY == 1800);
     assert(act.path == AdaptiveHsvPath::SPARSE_DIRECT);
     assert(act.boxesEvaluated == 17);
+
+    // Dense hit with a higher peak in a sea of 0.92f: row-max ordering must prune remaining rows!
+    std::fill(ranks.begin(), ranks.end(), 0.92f);
+    ranks[static_cast<size_t>(1800) * rw + 700] = 0.95f;
+    auto denseHit = findBestColorValidCandidateAdaptive(
+            rgba.data(), W * 4, W, H, tw, th, ranks.data(), rw, rh, rw, targetHsv, 10, false, 0.8, ws);
+    assert(denseHit.match.found && denseHit.match.bestX == 700 && denseHit.match.bestY == 1800);
+    assert(denseHit.path == AdaptiveHsvPath::DENSE_DEAD_GAP_RING);
+    assert(denseHit.rowsPrunedByRank == static_cast<size_t>(rh - 1));
+    assert(denseHit.rowsConverted == 0);
+    assert(denseHit.boxesEvaluated == 1);
 }
 
 } // namespace

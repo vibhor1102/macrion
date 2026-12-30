@@ -127,6 +127,9 @@ interface ImageDetector : AutoCloseable {
     /** Set the maximum byte budget for the native prepared-template cache. */
     fun setTemplateCacheMaxBytes(maxBytes: Long) {}
 
+    /** Opt-in toggle for the adaptive sparse/dead-gap exact HSV verifier (default off). */
+    fun setAdaptiveHsvVerifierEnabled(enabled: Boolean) {}
+
     /** Evict all entries from the native prepared-template cache. */
     fun clearPreparedTemplates() {}
 

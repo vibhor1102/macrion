@@ -52,6 +52,8 @@ namespace smartautoclicker {
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
+        void setAdaptiveHsvVerifierEnabled(bool enabled);
+        [[nodiscard]] bool isAdaptiveHsvVerifierEnabled() const;
         void clearPreparedTemplates();
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;

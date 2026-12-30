@@ -39,6 +39,16 @@ void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
     preparedTemplates.setMaxBytes(maxBytes);
 }
 
+void Detector::setAdaptiveHsvVerifierEnabled(bool enabled) {
+    if (templateMatcher) {
+        templateMatcher->setAdaptiveHsvVerifierEnabled(enabled);
+    }
+}
+
+bool Detector::isAdaptiveHsvVerifierEnabled() const {
+    return templateMatcher && templateMatcher->isAdaptiveHsvVerifierEnabled();
+}
+
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
 }

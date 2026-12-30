@@ -90,6 +90,11 @@ class NativeDetector private constructor() : ImageDetector {
         setTemplateCacheMaxBytesNative(maxBytes.coerceAtLeast(0L))
     }
 
+    override fun setAdaptiveHsvVerifierEnabled(enabled: Boolean) {
+        if (isClosed) return
+        setAdaptiveHsvVerifierEnabledNative(enabled)
+    }
+
     override fun clearPreparedTemplates() {
         if (isClosed) return
         clearPreparedTemplatesNative()
@@ -393,6 +398,8 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun releaseScreenImage(screenBitmap: Bitmap)
 
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
+
+    private external fun setAdaptiveHsvVerifierEnabledNative(enabled: Boolean)
 
     private external fun clearPreparedTemplatesNative()
 

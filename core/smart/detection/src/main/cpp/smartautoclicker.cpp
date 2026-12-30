@@ -154,6 +154,16 @@ extern "C" {
         detector->setTemplateCacheMaxBytes(maxBytes > 0 ? static_cast<size_t>(maxBytes) : 0);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setAdaptiveHsvVerifierEnabledNative(
+            JNIEnv *env,
+            jobject self,
+            jboolean enabled
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setAdaptiveHsvVerifierEnabled(enabled == JNI_TRUE);
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearPreparedTemplatesNative(
             JNIEnv *env,
             jobject self
