@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "orthogonal_haar_engine.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,8 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        ohpc_exp::OhpcSearchMode ohpcMode = ohpc_exp::OhpcSearchMode::Disabled;
+        ohpc_exp::FrameIntegrals ohpcIntegrals;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -43,6 +46,8 @@ namespace smartautoclicker {
 
     public:
         void reset();
+        void setOhpcSearchMode(ohpc_exp::OhpcSearchMode mode);
+        [[nodiscard]] ohpc_exp::OhpcSearchMode getOhpcSearchMode() const { return ohpcMode; }
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
                 const cv::Rect& conditionRoi,

@@ -56,6 +56,9 @@ namespace smartautoclicker {
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
 
+        void setOhpcSearchMode(int mode);
+        [[nodiscard]] int getOhpcSearchMode() const;
+
         TemplateMatchingResult* detectPreparedImage(
                 const std::string& cacheKey,
                 int targetConditionWidth,

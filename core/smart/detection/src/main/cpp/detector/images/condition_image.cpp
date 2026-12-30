@@ -39,12 +39,14 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedOhpc.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
         const cv::Mat& input,
         int targetWidth,
-        int targetHeight
+        int targetHeight,
+        bool prepareOhpc
 ) {
     PreparedConditionData out;
     if (input.empty() || targetWidth <= 0 || targetHeight <= 0) return out;
@@ -76,12 +78,18 @@ PreparedConditionData ConditionImage::prepareFromMat(
     // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
     if (out.flatTemplate) {
         out.colorMat = std::move(ownedColor);
+    } else if (prepareOhpc) {
+        auto built = ohpc_exp::PreparedOhpcTemplate::build(out.grayMat);
+        if (built && built->usable) {
+            out.ohpcTemplate = std::move(built);
+        }
     }
 
     out.width = targetWidth;
     out.height = targetHeight;
     out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
             + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
+            + (out.ohpcTemplate ? out.ohpcTemplate->byteSize : 0)
             + sizeof(PreparedConditionData);
     return out;
 }
@@ -94,6 +102,7 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
     preparedHsvMean = prepared.hsvMean;
+    preparedOhpc = prepared.ohpcTemplate;
 }
 
 cv::Rect ConditionImage::getEffectiveRoi() const {

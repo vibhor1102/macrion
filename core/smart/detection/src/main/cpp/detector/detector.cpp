@@ -51,6 +51,20 @@ size_t Detector::getPreparedTemplateCacheCount() const {
     return preparedTemplates.size();
 }
 
+void Detector::setOhpcSearchMode(int mode) {
+    const auto previous = templateMatcher->getOhpcSearchMode();
+    const auto next = ohpc_exp::sanitizeOhpcSearchMode(mode);
+    templateMatcher->setOhpcSearchMode(next);
+    if (previous == ohpc_exp::OhpcSearchMode::Disabled &&
+        next != ohpc_exp::OhpcSearchMode::Disabled) {
+        preparedTemplates.clear();
+    }
+}
+
+int Detector::getOhpcSearchMode() const {
+    return static_cast<int>(templateMatcher->getOhpcSearchMode());
+}
+
 TemplateMatchingResult* Detector::detectPreparedImage(
         const std::string& cacheKey,
         int targetConditionWidth,
@@ -92,10 +106,12 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         return templateMatcher->getMatchingResults();
     }
 
+    const bool prepareOhpc = templateMatcher->getOhpcSearchMode() != ohpc_exp::OhpcSearchMode::Disabled;
     PreparedConditionData prepared = ConditionImage::prepareFromMat(
             *conditionMat,
             targetConditionWidth,
-            targetConditionHeight);
+            targetConditionHeight,
+            prepareOhpc);
     if (prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
     }
