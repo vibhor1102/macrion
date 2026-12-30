@@ -172,6 +172,12 @@ class AndroidAccessibilitySemanticTreeProvider(
 
                     if (depth < budget.maxDepth) {
                         for (i in childCount - 1 downTo 0) {
+                            if (nodes.size + stack.size >= budget.maxNodes ||
+                                (elapsedRealtimeNs() - startNs) >= maxDurationNs
+                            ) {
+                                truncated = true
+                                break
+                            }
                             ipcCalls++
                             val child = node.getChild(i) ?: continue
                             stack.addLast(child to (depth + 1))
@@ -197,7 +203,7 @@ class AndroidAccessibilitySemanticTreeProvider(
 
         return SemanticSnapshot(
             windowId = rootWindowId,
-            packageName = rootPackage,
+            packageName = if (containsSensitive) null else rootPackage,
             capturedAtElapsedMs = nowMs,
             geometryRevision = geometryRevision,
             displayWidth = displayWidth,
@@ -244,11 +250,13 @@ class AndroidAccessibilitySemanticTreeProvider(
             "Unreal",
             "FlutterView",
             "WebView",
+            "Godot",
+            "SDL",
         )
 
         internal fun isCustomSurfaceClass(className: String?): Boolean {
             if (className.isNullOrEmpty()) return false
-            return CUSTOM_SURFACE_MARKERS.any { marker -> className.contains(marker, ignoreCase = false) }
+            return CUSTOM_SURFACE_MARKERS.any { marker -> className.contains(marker, ignoreCase = true) }
         }
 
         private fun isAccessibilityDataSensitiveCompat(node: AccessibilityNodeInfo): Boolean =

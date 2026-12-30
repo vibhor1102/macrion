@@ -91,10 +91,31 @@ class SmartAutoClickerService : AccessibilityService() {
     private var localSession: LocalService? = null
     @Volatile
     private var semanticEventSink: ((eventType: Int, windowId: Int, packageName: CharSequence?) -> Unit)? = null
+    private var previousEventTypes: Int? = null
 
-    /** Registers a metadata-only event sink while an opt-in zero-capture semantic session is active. */
+    /**
+     * Registers a metadata-only event sink while an opt-in zero-capture semantic session is active.
+     * Dynamically enables event delivery on the existing AccessibilityServiceInfo only while active
+     * and restores the previous mask on clear, keeping default-off overhead at zero.
+     */
     fun setSemanticEventSink(sink: ((eventType: Int, windowId: Int, packageName: CharSequence?) -> Unit)?) {
         semanticEventSink = sink
+        val info = serviceInfo ?: return
+        if (sink != null) {
+            if (previousEventTypes == null) previousEventTypes = info.eventTypes
+            info.eventTypes = info.eventTypes or
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_SCROLLED or
+                AccessibilityEvent.TYPE_VIEW_FOCUSED
+            serviceInfo = info
+        } else {
+            previousEventTypes?.let { restored ->
+                info.eventTypes = restored
+                serviceInfo = info
+                previousEventTypes = null
+            }
+        }
     }
 
     override fun onServiceConnected() {
@@ -166,7 +187,7 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun disconnectLocalSession() {
-        semanticEventSink = null
+        setSemanticEventSink(null)
         val session = localSession ?: return
         localSession = null
         releaseConnection(session)

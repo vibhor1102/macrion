@@ -404,4 +404,75 @@ class SemanticDetectionTests {
         assertNotNull(processor.processingState.getNextCooldownEndMs())
         processor.onScenarioEnd()
     }
+
+    @Test
+    fun matcher_rejectsDuplicateNumbersAndTruncatedTreesEvenWithCandidate() {
+        val dupNumbers = snapshot(
+            listOf(
+                node(text = "100", left = 40, top = 200, right = 200, bottom = 300),
+                node(text = "100", left = 600, top = 200, right = 760, bottom = 300),
+            )
+        )
+        val dupResult = SemanticMatcher.matchNumber(dupNumbers, numberCondition(), nowElapsedMs = 1050L, expectedGeometryRevision = 1L)
+        assertFalse(dupResult.isDetected)
+        assertEquals(SemanticFallbackReason.AMBIGUOUS_OR_SPOOFED_NODE, dupResult.fallbackReason)
+
+        val truncatedWithMatch = snapshot(
+            listOf(node(text = "Confirm", left = 100, top = 200, right = 300, bottom = 300)),
+            truncated = true,
+        )
+        val truncText = SemanticMatcher.matchText(truncatedWithMatch, textCondition(), nowElapsedMs = 1050L, expectedGeometryRevision = 1L)
+        assertFalse(truncText.isDetected)
+        assertEquals(SemanticFallbackReason.TRAVERSAL_BUDGET_EXCEEDED, truncText.fallbackReason)
+
+        val truncNum = SemanticMatcher.matchNumber(
+            snapshot(listOf(node(text = "150")), truncated = true),
+            numberCondition(),
+            nowElapsedMs = 1050L,
+            expectedGeometryRevision = 1L,
+        )
+        assertFalse(truncNum.isDetected)
+        assertEquals(SemanticFallbackReason.TRAVERSAL_BUDGET_EXCEEDED, truncNum.fallbackReason)
+    }
+
+    @Test
+    fun scenarioProcessor_throttledConditionPreservesSemanticFallbackReason() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nowMs = AtomicLong(2_000L)
+        val throttledText = ScreenCondition.Text(
+            id = Identifier(databaseId = 99L),
+            eventId = Identifier(databaseId = 19L),
+            name = "Throttled",
+            threshold = 10,
+            shouldBeDetected = true,
+            priority = 0,
+            text = "Confirm",
+            detectionArea = Rect(0, 0, 1080, 2400),
+            alphabet = OCRAlphabet.LATIN,
+            computeRate = 1.0, // 1 Hz -> next call at +100ms hits cache
+        )
+        val evt = screenEvent(id = 19L, conditions = listOf(throttledText), keepDetecting = true)
+        val processor = ScenarioProcessor(
+            processingTag = "test",
+            imageDetector = ZeroCaptureGuardImageDetector,
+            scalingManager = mock(ScalingManager::class.java),
+            randomize = false,
+            screenEvents = listOf(evt),
+            triggerEvents = emptyList(),
+            counters = emptyList(),
+            bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mock(AndroidActionExecutor::class.java),
+            onStopRequested = {},
+            progressListener = null,
+            elapsedRealtimeMs = nowMs::get,
+            elapsedRealtimeNanos = { nowMs.get() * 1_000_000L },
+        )
+        processor.onScenarioStart(context)
+        val surfaceSnap = snapshot(listOf(node(text = "Confirm")), capturedAtMs = nowMs.get(), containsCustomSurface = true)
+        assertEquals(SemanticFallbackReason.GAME_OR_CUSTOM_SURFACE, processor.processSemantic(surfaceSnap, geometryRevision = 1L))
+        nowMs.addAndGet(100L)
+        // Cached fallback must still surface as fallback instead of looking like a clean non-match.
+        assertEquals(SemanticFallbackReason.GAME_OR_CUSTOM_SURFACE, processor.processSemantic(surfaceSnap, geometryRevision = 1L))
+        processor.onScenarioEnd()
+    }
 }

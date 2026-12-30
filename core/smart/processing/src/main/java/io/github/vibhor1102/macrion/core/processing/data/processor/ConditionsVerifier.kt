@@ -122,8 +122,13 @@ internal class ConditionsVerifier(
         for (condition in conditions) {
             val conditionId = condition.id
             if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
-                verificationResult = state.getCachedConditionResult(conditionId)
-                    ?: condition.toUnfulfilledConditionResult()
+                val cached = state.getCachedConditionResult(conditionId)
+                if (activeSemanticSnapshot != null && cached is ProcessedConditionResult.Screen &&
+                    cached.semanticFallbackReason != null
+                ) {
+                    lastSemanticFallbackReason = cached.semanticFallbackReason
+                }
+                verificationResult = cached ?: condition.toUnfulfilledConditionResult()
             } else {
                 verificationResult = debugReportTimingListener?.let { timingListener ->
                     lastConditionReusedCache = false
@@ -391,13 +396,14 @@ internal class ConditionsVerifier(
                     semanticFallbackReason = match.fallbackReason,
                 )
             }
+            val fulfilled = match.isDetected == condition.shouldBeDetected
             return ProcessedConditionResult.Screen(
-                isFulfilled = match.isDetected == condition.shouldBeDetected,
+                isFulfilled = fulfilled,
                 haveBeenDetected = match.isDetected,
                 condition = condition,
                 confidenceRate = match.confidenceRate,
-                position = match.position,
-                size = match.size,
+                position = if (fulfilled) match.position else null,
+                size = if (fulfilled) match.size else null,
                 detectionSource = DetectionSource.NATIVE_SEMANTIC,
             )
         }

@@ -110,7 +110,7 @@ object SemanticMatcher {
             )
         }
 
-        if (snapshot.truncated && bestCandidate == null) {
+        if (snapshot.truncated) {
             return fallback(SemanticFallbackReason.TRAVERSAL_BUDGET_EXCEEDED, sensitiveSkipped, spoofedRejected)
         }
 
@@ -179,7 +179,7 @@ object SemanticMatcher {
         if (matches.size > 1) {
             val distinctValues = matches.any { abs(it.value - matches[0].value) > DOUBLE_EQUALS_EPSILON }
             val distinctLocations = matches.drop(1).any { !boundsOverlapSignificantly(matches[0].bounds, it.bounds) }
-            if (distinctValues && distinctLocations) {
+            if (distinctLocations || distinctValues) {
                 return fallback(
                     SemanticFallbackReason.AMBIGUOUS_OR_SPOOFED_NODE,
                     sensitiveSkipped = sensitiveSkipped,
@@ -188,7 +188,7 @@ object SemanticMatcher {
             }
         }
 
-        if (snapshot.truncated && matches.isEmpty()) {
+        if (snapshot.truncated) {
             return fallback(SemanticFallbackReason.TRAVERSAL_BUDGET_EXCEEDED, sensitiveSkipped, spoofedRejected)
         }
 

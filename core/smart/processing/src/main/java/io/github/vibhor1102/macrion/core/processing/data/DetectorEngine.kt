@@ -470,16 +470,21 @@ class DetectorEngine @Inject constructor(
                     nextTimerDeadlineMs = { processor.processingState.getNextTimerEndMs() },
                     nextCooldownDeadlineMs = { processor.processingState.getNextCooldownEndMs() },
                     elapsedRealtimeMs = SystemClock::elapsedRealtime,
-                    onEvaluate = {
+                    onEvaluate = { reason ->
+                        if (reason == SemanticTriggerReason.GEOMETRY_CHANGED) {
+                            processor.onCaptureGeometryChanged()
+                        }
                         val currentDisplay = displayConfigManager.displayConfig
-                        val rev = appliedGeometryRevision
+                        val rev = geometryRevision.get()
+                        appliedGeometryRevision = rev
                         val snapshot = treeProvider.captureSnapshot(
                             geometryRevision = rev,
                             displayWidth = currentDisplay.sizePx.x,
                             displayHeight = currentDisplay.sizePx.y,
                             budget = budget,
                         )
-                        val fallback = processor.processSemantic(snapshot, rev, budget)
+                        val liveRev = geometryRevision.get()
+                        val fallback = processor.processSemantic(snapshot, liveRev, budget)
                         if (fallback != null) SemanticLoopAction.Fallback(fallback)
                         else SemanticLoopAction.Continue
                     },
@@ -519,8 +524,8 @@ class DetectorEngine @Inject constructor(
             Log.d(TAG, "onScreenGeometryChanged")
             val revision = geometryRevision.incrementAndGet()
             if (isZeroCaptureMode) {
-                appliedGeometryRevision = revision
-                scenarioProcessor?.onCaptureGeometryChanged()
+                // Keep appliedGeometryRevision behind until the processingScope loop consumes the change,
+                // so in-flight semantic evaluations cannot dispatch gestures against stale coordinates.
                 semanticLoopRunner?.signal(SemanticTriggerReason.GEOMETRY_CHANGED)
                 return
             }

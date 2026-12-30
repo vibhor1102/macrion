@@ -113,7 +113,15 @@ class SemanticEventLoopRunner(
                     val elapsed = elapsedRealtimeMs() - lastEventEvalMs
                     val waitMs = budget.minEventIntervalMs - elapsed
                     if (waitMs > 0L) {
-                        delay(waitMs.milliseconds)
+                        val preempted = withTimeoutOrNull(waitMs.milliseconds) {
+                            wakeChannel.receive()
+                            true
+                        } == true
+                        if (preempted && (pendingGeometry.get() || pendingBroadcast.get())) {
+                            pendingReason = consumePendingReason()
+                            pendingA11yEvent.set(true)
+                            continue
+                        }
                     }
                 }
 
