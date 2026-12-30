@@ -30,16 +30,21 @@ namespace smartautoclicker {
  * Execution modes for the Adaptive Shift-Orbit Haar + Block-Interval Cascade (ASOHC).
  *
  * Strictly default-off (Disabled).
- *  - ExactFull: strict OpenCV 4.13.0 TM_CCOEFF_NORMED parity (with explicit fallback on
- *    degenerate, near-tie, low-contrast, threshold-boundary, HSV-rejected tie, or miss
- *    metadata recovery).
- *  - DecisionOnly: early-exit on first valid above-threshold candidate passing optional
- *    HSV validation; skips miss-argmax recovery.
+ *  - ExactFull: strict OpenCV 4.13.0 TM_CCOEFF_NORMED parity including sub-threshold miss
+ *    argmax metadata fallback.
+ *  - ExactTop1: provably safe branch-and-bound global-best valid peak selection. Dynamically
+ *    tightens the pruning bound ONLY on HSV-verified incumbents (preserving safety margins
+ *    strictly wider than kNearTieEps), so click-on-match / keepDetecting / metadata callers
+ *    get exact global-best coordinates, rank, and confidence while skipping miss argmax scans.
+ *  - DecisionOnly: strictly Boolean-only early-exit on the first valid candidate exceeding
+ *    threshold + HSV check. MUST NOT be used by callers requiring global-best coordinates,
+ *    rank, or confidence.
  */
 enum class AsHocMode : int {
     Disabled = 0,
     ExactFull = 1,
-    DecisionOnly = 2,
+    ExactTop1 = 2,
+    DecisionOnly = 3,
 };
 
 struct AsHocStats {
@@ -590,8 +595,22 @@ public:
 
         const int clampedThr = std::max(1, thresholdPct);
         const double tau = (100.0 - static_cast<double>(clampedThr)) / 100.0;
-        const double tauPrune = std::max(0.0, tau - kBoundSafetyEps);
         const bool earlyExit = (mode == AsHocMode::DecisionOnly);
+        const bool exactTop1 = (mode == AsHocMode::ExactTop1);
+        const bool needsExactPeak = (mode == AsHocMode::ExactFull || exactTop1);
+
+        // Dynamic branch-and-bound threshold: monotonically tightened ONLY by HSV-verified
+        // incumbents in ExactTop1 mode (margin stays strictly wider than kNearTieEps!).
+        double activeTau = tau;
+        double tauPrune = std::max(0.0, activeTau - kBoundSafetyEps);
+#if defined(__AVX2__) || ASOHC_HAS_NEON
+        float tauPruneF = static_cast<float>(std::max(0.0, activeTau - 3.0e-4));
+#endif
+#if defined(__AVX2__)
+        __m256 vTau = _mm256_set1_ps(tauPruneF);
+#elif ASOHC_HAS_NEON
+        float32x4_t vTau = vdupq_n_f32(tauPruneF);
+#endif
 
         double bestRank = -2.0;
         int bestX = -1;
@@ -604,8 +623,20 @@ public:
             if (varW <= 0.0 || dSqW <= 0.0) {
                 return false;
             }
-            if (varW < kMinWindowRelContrast * dSqW) {
-                if (mode == AsHocMode::ExactFull) {
+            const bool lowContrast = (varW < kMinWindowRelContrast * dSqW);
+            if (lowContrast && mode == AsHocMode::ExactFull) {
+                out.usedFallback = true;
+                out.stats.fallbacks++;
+                return true;
+            }
+
+            const double dot = exactDotZeroMean(frame.gray.data(), W, x, y, tpl);
+            const double corr = dot / (std::sqrt(varW) * tpl.tNorm);
+
+            if (lowContrast) {
+                // In ExactTop1, only fall back if this low-contrast window is actually near/above tau;
+                // in DecisionOnly, skip low-contrast background corners safely.
+                if (exactTop1 && corr > tau - 0.05) {
                     out.usedFallback = true;
                     out.stats.fallbacks++;
                     return true;
@@ -613,10 +644,7 @@ public:
                 return false;
             }
 
-            const double dot = exactDotZeroMean(frame.gray.data(), W, x, y, tpl);
-            const double corr = dot / (std::sqrt(varW) * tpl.tNorm);
-
-            if (mode == AsHocMode::ExactFull && std::abs(corr - tau) < kThresholdFallbackEps) {
+            if (needsExactPeak && std::abs(corr - tau) < kThresholdFallbackEps) {
                 out.usedFallback = true;
                 out.stats.fallbacks++;
                 return true;
@@ -635,6 +663,45 @@ public:
                         out.bestX = x;
                         out.bestY = y;
                         return true;
+                    }
+                }
+                return false;
+            }
+
+            if (exactTop1) {
+                // Only HSV-verified candidates above tau may become the incumbent or tighten activeTau.
+                if (corr > tau) {
+                    // Skip HSV check only if strictly worse than incumbent minus near-tie epsilon.
+                    if (bestRank > tau && corr <= bestRank - kNearTieEps) {
+                        return false;
+                    }
+                    bool hsvOk = true;
+                    if (hsvValidator) {
+                        out.stats.hsvChecks++;
+                        hsvOk = hsvValidator(x, y);
+                    }
+                    if (!hsvOk) {
+                        return false;
+                    }
+                    if (corr > bestRank || (corr == bestRank && (y < bestY || (y == bestY && x < bestX)))) {
+                        secondBestRank = bestRank;
+                        bestRank = corr;
+                        bestX = x;
+                        bestY = y;
+                        if (corr > activeTau) {
+                            activeTau = corr;
+                            tauPrune = std::max(0.0, activeTau - kBoundSafetyEps);
+#if defined(__AVX2__) || ASOHC_HAS_NEON
+                            tauPruneF = static_cast<float>(std::max(0.0, activeTau - 3.0e-4));
+#endif
+#if defined(__AVX2__)
+                            vTau = _mm256_set1_ps(tauPruneF);
+#elif ASOHC_HAS_NEON
+                            vTau = vdupq_n_f32(tauPruneF);
+#endif
+                        }
+                    } else if (corr > secondBestRank) {
+                        secondBestRank = corr;
                     }
                 }
                 return false;
@@ -704,6 +771,9 @@ public:
                     out.stats.fallbacks++;
                     return true;
                 }
+                if (exactTop1) {
+                    return verifyExactPixel(x, y, varW, dSq);
+                }
                 return false;
             }
 
@@ -747,7 +817,6 @@ public:
         const uint64_t* sq4Base = frame.sqsum4.data();
 
 #if defined(__AVX2__) || ASOHC_HAS_NEON
-        const float tauPruneF = static_cast<float>(std::max(0.0, tau - 3.0e-4));
         const float maxRadiusF = tpl.maxRadius;
         const float maxRF = tpl.maxR;
         const float invAreaUF = static_cast<float>(tpl.invAreaU);
@@ -836,7 +905,6 @@ public:
 
                 int mx = minMX;
 #if defined(__AVX2__)
-                const __m256 vTau = _mm256_set1_ps(tauPruneF);
                 const __m256 vInvAreaC = _mm256_set1_ps(invAreaCF);
                 const __m256 vInvAreaU = _mm256_set1_ps(invAreaUF);
                 const __m256 vMinRel = _mm256_set1_ps(minRelContF);
@@ -947,7 +1015,6 @@ public:
                     }
                 }
 #elif ASOHC_HAS_NEON
-                const float32x4_t vTau = vdupq_n_f32(tauPruneF);
                 const float32x4_t vInvAreaC = vdupq_n_f32(invAreaCF);
                 const float32x4_t vInvAreaU = vdupq_n_f32(invAreaUF);
                 const float32x4_t vMinRel = vdupq_n_f32(minRelContF);
@@ -1194,20 +1261,18 @@ public:
         }
 
         if (bestRank > tau) {
-            if (mode == AsHocMode::ExactFull) {
-                if ((bestRank - secondBestRank) < kNearTieEps) {
+            if (needsExactPeak && (bestRank - secondBestRank) < kNearTieEps) {
+                out.usedFallback = true;
+                out.stats.fallbacks++;
+                return out;
+            }
+            if (mode == AsHocMode::ExactFull && hsvValidator) {
+                out.stats.hsvChecks++;
+                if (!hsvValidator(bestX, bestY)) {
+                    // Top rank failed HSV; fall back to OpenCV row-major HSV search
                     out.usedFallback = true;
                     out.stats.fallbacks++;
                     return out;
-                }
-                if (hsvValidator) {
-                    out.stats.hsvChecks++;
-                    if (!hsvValidator(bestX, bestY)) {
-                        // Top rank failed HSV; fall back to OpenCV row-major HSV search
-                        out.usedFallback = true;
-                        out.stats.fallbacks++;
-                        return out;
-                    }
                 }
             }
             out.found = true;

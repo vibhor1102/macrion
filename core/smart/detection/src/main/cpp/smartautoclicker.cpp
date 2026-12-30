@@ -445,6 +445,30 @@ extern "C" {
         releaseBitmapLock(env, screenBitmap);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setAsHocModeNative(
+            JNIEnv *env,
+            jobject self,
+            jint mode
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+
+        const auto clamped = (mode >= static_cast<jint>(AsHocMode::Disabled) &&
+                              mode <= static_cast<jint>(AsHocMode::DecisionOnly))
+                ? static_cast<AsHocMode>(mode)
+                : AsHocMode::Disabled;
+        detector->setAsHocMode(clamped);
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getAsHocModeNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return static_cast<jint>(AsHocMode::Disabled);
+        return static_cast<jint>(detector->getAsHocMode());
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(
             JNIEnv *env,
             jobject self

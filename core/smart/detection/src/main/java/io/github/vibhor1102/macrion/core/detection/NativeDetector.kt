@@ -95,6 +95,17 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setAsHocMode(mode: AsHocMode) {
+        if (isClosed) return
+        setAsHocModeNative(mode.nativeValue)
+    }
+
+    override fun getAsHocMode(): AsHocMode {
+        if (isClosed) return AsHocMode.DISABLED
+        val value = getAsHocModeNative()
+        return AsHocMode.entries.firstOrNull { it.nativeValue == value } ?: AsHocMode.DISABLED
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -395,6 +406,10 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setAsHocModeNative(mode: Int)
+
+    private external fun getAsHocModeNative(): Int
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

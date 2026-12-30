@@ -154,6 +154,33 @@ interface ImageDetector : AutoCloseable {
         detectionArea: Rect,
         threshold: Int,
     ): DetectionResult = detectImage(conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold)
+
+    /**
+     * Configure the opt-in Adaptive Shift-Orbit Haar + Block-Interval Cascade (ASOHC) mode.
+     * Defaults to [AsHocMode.DISABLED] (untouched OpenCV baseline).
+     * Callers requiring global-best coordinates, rank, or confidence (e.g. click-on-match,
+     * debug, keepDetecting) MUST NOT use [AsHocMode.DECISION_ONLY]; use [AsHocMode.EXACT_TOP1]
+     * or [AsHocMode.EXACT_FULL].
+     */
+    fun setAsHocMode(mode: AsHocMode) {}
+
+    /** Return the currently active ASOHC mode. */
+    fun getAsHocMode(): AsHocMode = AsHocMode.DISABLED
+}
+
+/** Opt-in execution modes for the native ASOHC textured template matcher. */
+enum class AsHocMode(val nativeValue: Int) {
+    /** Default: untouched OpenCV matchTemplate + HSV search. */
+    DISABLED(0),
+
+    /** Strict baseline parity including sub-threshold miss argmax metadata fallback. */
+    EXACT_FULL(1),
+
+    /** Provably safe branch-and-bound global-best valid peak; skips miss argmax scan. */
+    EXACT_TOP1(2),
+
+    /** Strictly Boolean-only: early-exits on first valid match; unsafe for coordinate consumers. */
+    DECISION_ONLY(3),
 }
 
 /** The minimum detection quality for the algorithm. */

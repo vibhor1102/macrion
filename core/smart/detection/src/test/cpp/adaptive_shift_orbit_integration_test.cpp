@@ -112,7 +112,7 @@ void compareProduction(
     const auto* fastRes = fastMatcher.getMatchingResults();
 
     const bool detOk = (baseRes->isDetected() == fastRes->isDetected());
-    if (mode == AsHocMode::ExactFull) {
+    if (mode == AsHocMode::ExactFull || mode == AsHocMode::ExactTop1) {
         const bool areaOk = !baseRes->isDetected() || (baseRes->getResultArea() == fastRes->getResultArea());
         const bool confOk = !baseRes->isDetected() ||
                             std::abs(baseRes->getResultConfidence() - fastRes->getResultConfidence()) < 1e-3;
@@ -189,25 +189,69 @@ void runProductionBenchmark() {
         };
 
         const double baseMs = runMode(AsHocMode::Disabled);
+        const double top1Ms = runMode(AsHocMode::ExactTop1);
         const double decMs = runMode(AsHocMode::DecisionOnly);
-        std::printf("%-28s | Base=%7.2f ms | Dec=%6.2f ms | %6.2fx\n",
-                    label, baseMs, decMs, baseMs / decMs);
+        std::printf("%-28s | Base=%7.2f | Top1=%6.2f (%5.2fx) | Dec=%6.2f (%5.2fx)\n",
+                    label, baseMs, top1Ms, baseMs / top1Ms, decMs, baseMs / decMs);
     };
 
     bench("Prod 1-tpl 64x64 HIT", hitFrames, {{&hitPrepared, fullRoi}}, 20);
     bench("Prod 1-tpl 56x56 MISS", frames, {{&tpls10[0], fullRoi}}, 20);
 
-    std::vector<std::pair<const PreparedConditionData*, cv::Rect>> q5, q10, qMix;
+    std::vector<std::pair<const PreparedConditionData*, cv::Rect>> q5, q10, qMixTextured, qMixAll;
     for (int i = 0; i < 5; ++i) q5.push_back({&tpls10[i], fullRoi});
     for (int i = 0; i < 10; ++i) q10.push_back({&tpls10[i], fullRoi});
-    qMix.push_back({&flatPrepared, fullRoi});
-    qMix.push_back({&hitPrepared, fullRoi});
-    for (int i = 0; i < 4; ++i) qMix.push_back({&tpls10[i], fullRoi});
-    qMix.push_back({&tpls10[5], cv::Rect(100, 200, 400, 400)});
+    qMixTextured.push_back({&hitPrepared, fullRoi});
+    for (int i = 0; i < 4; ++i) qMixTextured.push_back({&tpls10[i], fullRoi});
+    qMixTextured.push_back({&tpls10[5], cv::Rect(100, 200, 400, 400)});
+    qMixAll.push_back({&flatPrepared, fullRoi});
+    for (const auto& q : qMixTextured) qMixAll.push_back(q);
 
     bench("Prod 5-tpl MISS", frames, q5, 20);
     bench("Prod 10-tpl MISS", frames, q10, 20);
-    bench("Prod Mixed(flat+hit+4+roi)", hitFrames, qMix, 20);
+    bench("Prod Mixed(textured+hit+roi)", hitFrames, qMixTextured, 20);
+    bench("Prod Mixed(+flat TM_SQDIFF)", hitFrames, qMixAll, 20);
+
+    // Mixed true Boolean-only + ExactTop1 metadata consumption on the SAME frame (10 templates: 5 bool + 5 meta)
+    {
+        auto runMixedConsumers = [&](bool useAsHoc) -> double {
+            TemplateMatcher matcher;
+            ScreenImage screen;
+            ConditionImage cond;
+            constexpr const char* kTag = "io.github.vibhor1102.macrion.test";
+            screen.processNewData(std::make_unique<cv::Mat>(hitFrames[0].clone()), kTag);
+            cond.loadPrepared(hitPrepared);
+            matcher.setAsHocMode(useAsHoc ? AsHocMode::ExactTop1 : AsHocMode::Disabled);
+            matcher.reset();
+            matcher.matchTemplate(screen, cond, fullRoi, 20);
+
+            auto t0 = Clock::now();
+            for (size_t fi = 0; fi < hitFrames.size(); ++fi) {
+                screen.processNewData(std::make_unique<cv::Mat>(hitFrames[fi].clone()), kTag);
+                // 5 metadata consumers (ExactTop1: exact click-on-match coordinates/rank/confidence)
+                matcher.setAsHocMode(useAsHoc ? AsHocMode::ExactTop1 : AsHocMode::Disabled);
+                for (int i = 0; i < 5; ++i) {
+                    const auto& tpl = (i == 0) ? hitPrepared : tpls10[i];
+                    cond.loadPrepared(tpl);
+                    matcher.reset();
+                    matcher.matchTemplate(screen, cond, fullRoi, 20);
+                }
+                // 5 true Boolean-only consumers (DecisionOnly)
+                matcher.setAsHocMode(useAsHoc ? AsHocMode::DecisionOnly : AsHocMode::Disabled);
+                for (int i = 5; i < 10; ++i) {
+                    cond.loadPrepared(tpls10[i]);
+                    matcher.reset();
+                    matcher.matchTemplate(screen, cond, fullRoi, 20);
+                }
+            }
+            auto t1 = Clock::now();
+            return elapsedMs(t0, t1) / static_cast<double>(hitFrames.size());
+        };
+        const double bMs = runMixedConsumers(false);
+        const double mMs = runMixedConsumers(true);
+        std::printf("%-28s | Base=%7.2f | Mix(5 Top1 + 5 Dec)=%6.2f (%5.2fx)\n",
+                    "Prod 10-tpl (5 meta+5 bool)", bMs, mMs, bMs / mMs);
+    }
 }
 
 } // namespace
@@ -237,6 +281,7 @@ int main() {
         };
         for (const auto& roi : rois) {
             compareProduction("roi-exact", screen, prep, roi, 20, AsHocMode::ExactFull);
+            compareProduction("roi-top1", screen, prep, roi, 20, AsHocMode::ExactTop1);
             compareProduction("roi-dec", screen, prep, roi, 20, AsHocMode::DecisionOnly);
         }
     }
@@ -259,19 +304,62 @@ int main() {
 
         PreparedConditionData prep = prepareWithAsHoc(trueIcon, 48, 48);
         compareProduction("hsv-decoy-exact", screen, prep, cv::Rect(0, 0, 500, 400), 10, AsHocMode::ExactFull);
+        compareProduction("hsv-decoy-top1", screen, prep, cv::Rect(0, 0, 500, 400), 10, AsHocMode::ExactTop1);
         compareProduction("hsv-decoy-dec", screen, prep, cv::Rect(0, 0, 500, 400), 10, AsHocMode::DecisionOnly);
-        // Verify DecisionOnly skips the earlier hue-shifted decoy and locates the true red icon.
+        // Verify DecisionOnly and ExactTop1 skip the earlier hue-shifted decoy and locate the true red icon.
         ScreenImage hsvScreen;
         hsvScreen.processNewData(std::make_unique<cv::Mat>(screen.clone()), "io.github.vibhor1102.macrion.test");
         ConditionImage hsvCond;
         hsvCond.loadPrepared(prep);
         TemplateMatcher hsvMatcher;
+        hsvMatcher.setAsHocMode(AsHocMode::ExactTop1);
+        hsvMatcher.reset();
+        hsvMatcher.matchTemplate(hsvScreen, hsvCond, cv::Rect(0, 0, 500, 400), 10);
+        check(hsvMatcher.getMatchingResults()->isDetected() &&
+              hsvMatcher.getMatchingResults()->getResultArea().tl() == cv::Point(300, 220),
+              "hsv-decoy-top1-skips-decoy");
         hsvMatcher.setAsHocMode(AsHocMode::DecisionOnly);
         hsvMatcher.reset();
         hsvMatcher.matchTemplate(hsvScreen, hsvCond, cv::Rect(0, 0, 500, 400), 10);
         check(hsvMatcher.getMatchingResults()->isDetected() &&
               hsvMatcher.getMatchingResults()->getResultArea().tl() == cv::Point(300, 220),
               "hsv-decoy-dec-skips-decoy");
+    }
+
+    // 3b. Adversarial two valid peaks: weaker HSV-valid peak FIRST, exact strongest peak LATER.
+    //     ExactTop1 & ExactFull MUST return the later stronger peak (exact click-on-match coordinates!).
+    {
+        cv::Mat screen(480, 640, CV_8UC4, cv::Scalar(35, 35, 45, 255));
+        cv::Mat icon = makeCleanIconRgba(64, 64, 654);
+
+        // Weaker valid peak (same icon with slight local occlusion/dimming) placed FIRST at (60, 80)
+        cv::Mat weaker = icon.clone();
+        cv::rectangle(weaker, cv::Rect(0, 0, 14, 64), cv::Scalar(90, 90, 100, 255), -1);
+        weaker.copyTo(screen(cv::Rect(60, 80, 64, 64)));
+
+        // Strongest valid peak (exact match, corr = 1.0) placed LATER at (380, 320)
+        icon.copyTo(screen(cv::Rect(380, 320, 64, 64)));
+
+        PreparedConditionData prep = prepareWithAsHoc(icon, 64, 64);
+        compareProduction("two-peaks-exactfull", screen, prep, cv::Rect(0, 0, 640, 480), 25, AsHocMode::ExactFull);
+        compareProduction("two-peaks-exacttop1", screen, prep, cv::Rect(0, 0, 640, 480), 25, AsHocMode::ExactTop1);
+
+        // Explicitly assert exact global-best coordinates for ExactTop1 (action click-on-match target!)
+        ScreenImage s;
+        s.processNewData(std::make_unique<cv::Mat>(screen.clone()), "io.github.vibhor1102.macrion.test");
+        ConditionImage c;
+        c.loadPrepared(prep);
+        TemplateMatcher m;
+        m.setAsHocMode(AsHocMode::ExactTop1);
+        m.reset();
+        m.matchTemplate(s, c, cv::Rect(0, 0, 640, 480), 25);
+        check(m.getMatchingResults()->isDetected() &&
+              m.getMatchingResults()->getResultArea().tl() == cv::Point(380, 320) &&
+              m.getMatchingResults()->getResultConfidence() > 0.999,
+              "two-peaks-top1-returns-strongest-later-peak",
+              "got=(" + std::to_string(m.getMatchingResults()->getResultArea().x) + "," +
+              std::to_string(m.getMatchingResults()->getResultArea().y) + "," +
+              std::to_string(m.getMatchingResults()->getResultConfidence()) + ")");
     }
 
     // 4. Flat template (must stay on TM_SQDIFF and match exactly)
@@ -296,6 +384,7 @@ int main() {
 
         for (int thr : {0, 1, 20, 50, 99, 100}) {
             compareProduction("thr-exact", screen, prep, cv::Rect(0, 0, 512, 512), thr, AsHocMode::ExactFull);
+            compareProduction("thr-top1", screen, prep, cv::Rect(0, 0, 512, 512), thr, AsHocMode::ExactTop1);
             compareProduction("thr-dec", screen, prep, cv::Rect(0, 0, 512, 512), thr, AsHocMode::DecisionOnly);
         }
     }
@@ -310,16 +399,16 @@ int main() {
         cond.loadPrepared(prep);
         const cv::Rect full(0, 0, 640, 480);
 
-        // Frame 1: HIT
+        // Frame 1: ExactTop1 MUST return the exact stamped icon coordinates (100, 120)!
         constexpr const char* kTag = "io.github.vibhor1102.macrion.test";
         cv::Mat f1 = makeUiScreen(640, 480, 1);
         icon.copyTo(f1(cv::Rect(100, 120, 64, 64)));
         screen.processNewData(std::make_unique<cv::Mat>(f1), kTag);
-        matcher.setAsHocMode(AsHocMode::DecisionOnly);
+        matcher.setAsHocMode(AsHocMode::ExactTop1);
         matcher.reset();
         matcher.matchTemplate(screen, cond, full, 20);
         check(matcher.getMatchingResults()->isDetected(), "multiframe-f1-hit");
-        check(matcher.getMatchingResults()->getResultConfidence() > 0.80, "multiframe-f1-conf");
+        check(matcher.getMatchingResults()->getResultArea().tl() == cv::Point(100, 120), "multiframe-f1-exacttop1-loc");
 
         // Frame 2: MISS (same TemplateMatcher instance, must NOT reuse Frame 1 cache!)
         cv::Mat f2 = makeUiScreen(640, 480, 2);
@@ -353,6 +442,7 @@ int main() {
         cv::RNG(888).fill(tpl, cv::RNG::UNIFORM, 0, 255);
         PreparedConditionData prep = prepareWithAsHoc(tpl, 64, 64);
         compareProduction("noise-exact", noise, prep, cv::Rect(0, 0, 640, 480), 20, AsHocMode::ExactFull);
+        compareProduction("noise-top1", noise, prep, cv::Rect(0, 0, 640, 480), 20, AsHocMode::ExactTop1);
         compareProduction("noise-dec", noise, prep, cv::Rect(0, 0, 640, 480), 20, AsHocMode::DecisionOnly);
     }
 
