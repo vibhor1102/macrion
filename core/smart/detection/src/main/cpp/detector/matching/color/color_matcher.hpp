@@ -19,6 +19,7 @@
 #define MACRION_COLOR_MATCHER_HPP
 
 #include "color_matching_result.hpp"
+#include "color_rgb_tile_cache.hpp"
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
 
@@ -28,9 +29,15 @@ namespace smartautoclicker {
 
     private:
         ColorMatchingResult currentMatchingResult;
+        ColorMatchMode mode = ColorMatchMode::Baseline;
+        ExactRgbTileSumCache tileCache;
 
     public:
         void reset();
+        void setMode(ColorMatchMode newMode);
+        [[nodiscard]] ColorMatchMode getMode() const { return mode; }
+        void clearCache();
+        [[nodiscard]] size_t getCacheMemoryBytes() const { return tileCache.memoryBytes(); }
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
         void matchColor(
                 const ScreenImage& screenImage,

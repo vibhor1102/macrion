@@ -30,6 +30,18 @@ void ColorMatcher::reset() {
     currentMatchingResult.reset();
 }
 
+void ColorMatcher::setMode(ColorMatchMode newMode) {
+    if (mode == newMode) return;
+    mode = newMode;
+    if (mode == ColorMatchMode::Baseline) {
+        tileCache.reset();
+    }
+}
+
+void ColorMatcher::clearCache() {
+    tileCache.reset();
+}
+
 ColorMatchingResult *ColorMatcher::getMatchingResults() {
     return &currentMatchingResult;
 }
@@ -51,6 +63,42 @@ void ColorMatcher::matchColor(
         const cv::Rect& detectionArea,
         int threshold
 ) {
+    if (mode != ColorMatchMode::Baseline) {
+        const cv::Mat& colorMat = screenImage.getColorMat();
+        if (!colorMat.empty() && colorMat.type() == CV_8UC4) {
+            tileCache.bindFrame(
+                    colorMat.data,
+                    colorMat.cols,
+                    colorMat.rows,
+                    colorMat.step,
+                    screenImage.getFrameId());
+            const std::array<double, 3> targetRgb = {
+                    conditionColor.val[0],
+                    conditionColor.val[1],
+                    conditionColor.val[2],
+            };
+            const ColorMatchEvalResult eval = (mode == ColorMatchMode::ExactBoundEarlyExit)
+                    ? tileCache.matchColorExactBoundEarlyExit(
+                            detectionArea.x,
+                            detectionArea.y,
+                            detectionArea.width,
+                            detectionArea.height,
+                            targetRgb,
+                            threshold)
+                    : tileCache.matchColorExact(
+                            detectionArea.x,
+                            detectionArea.y,
+                            detectionArea.width,
+                            detectionArea.height,
+                            targetRgb,
+                            threshold);
+            if (eval.valid) {
+                currentMatchingResult.updateResults(detectionArea, eval.diff);
+                if (eval.detected) currentMatchingResult.markResultAsDetected();
+                return;
+            }
+        }
+    }
 
     // Crop the color screen image to get only the detection area
     cv::Mat screenCroppedColorMat = screenImage.cropColor(detectionArea);
