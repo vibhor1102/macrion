@@ -131,10 +131,10 @@ public:
     static constexpr size_t kDefaultMaxCacheBytes = 16u * 1024u * 1024u; // 16 MiB LRU budget
     static constexpr int kZeroConstCol = 80;       // Pure interior constant column of zero48 [18..141]
     static constexpr int kZeroConstMaxEnd = 142;   // Exclusive end of exact constant range in zero48
-    static constexpr int kTailRightStart = 144;    // Multiple-of-4 right-edge boundary start
-    static constexpr int kTailRightCols = 160 - kTailRightStart; // 16
-    static constexpr int kTailConstCols = 8;       // Multiple-of-4 pure interior guard block
-    static constexpr int kTailMaxActiveCols = 112; // Break-even threshold where compression wins
+    static constexpr int kTailRightStart = 140;    // Largest multiple-of-4 <= kZeroConstMaxEnd
+    static constexpr int kTailRightCols = 160 - kTailRightStart; // 20 (preserves [140..159] verbatim)
+    static constexpr int kTailConstCols = 12;      // Multiple-of-4 pure interior guard block so c71[a71+1] is strictly pure
+    static constexpr int kTailMaxActiveCols = 108; // Break-even threshold (108 + 12 + 20 = 140 <= 160)
 
     /** Exact SHA-256 digests of verified PP-OCRv3 Latin SVTR_LCNet rec.ncnn.param files. */
     static constexpr std::array<const char*, 2> kAllowedParamSha256 = {{
@@ -313,8 +313,8 @@ public:
             fresh.key = key;
             fresh.input = ncnn::Mat(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT, 3);
             fresh.input.fill(0.f);
-            // Zero-clone cold initialization: every stage starts pointing at zeroTpl's
-            // exact immutable zero-response activation until its first dirty update.
+            // Initialize each cold LRU slot from zeroTpl's exact zero-response activations
+            // (bounded to maxCacheEntries; slicing/SE/packing reuse preallocated scratch buffers).
             for (size_t s = 0; s < kNumStages; ++s) {
                 fresh.activations[s] = zeroTpl->activations[s].clone();
             }

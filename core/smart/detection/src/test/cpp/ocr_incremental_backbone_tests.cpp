@@ -268,28 +268,29 @@ void testIncrementalEdgeCasesAndBudget(ncnn::Net& recNet, const std::string& rec
         assert(err < tol);
     };
 
-    // High-entropy random widths with compressed tail ON
+    // High-entropy random widths with compressed tail ON (strict tolerance catches any contamination!)
     inc.setCompressedTailEnabled(true);
     const OcrIncrementalBackbone::CacheKey k{"LATIN", 10, 20, 0, 0, 120, 32, 0, false};
     ncnn::Mat m80 = makeRandomMat(80, 1);
-    checkParity(k, m80, 80, 1e-2f);
-    checkParity(k, m80, 80, 1e-2f);
+    checkParity(k, m80, 80, 1e-4f);
+    checkParity(k, m80, 80, 1e-4f);
     assert(inc.getStats().exactFullSkips == 1);
     for (int edgeX : {0, 1, 318, 319}) {
         ncnn::Mat mutated = m80.clone();
         mutated.channel(0).row(12)[edgeX] = 0.99f;
-        checkParity(k, mutated, 320, 1e-2f);
+        checkParity(k, mutated, 320, 1e-4f);
         m80 = std::move(mutated);
     }
-    for (int w : {32, 48, 64, 120, 160, 200, 320, 48}) {
-        checkParity(k, makeRandomMat(w, 100u + static_cast<unsigned>(w)), w, 1e-2f);
+    // Includes crossings of kTailMaxActiveCols (108): sliceW=172 -> a48=108, sliceW=196 -> a48=120
+    for (int w : {32, 48, 64, 120, 160, 172, 196, 172, 200, 320, 48}) {
+        checkParity(k, makeRandomMat(w, 100u + static_cast<unsigned>(w)), w, 1e-4f);
     }
 
     // Strict byte-budget LRU eviction check
     inc.setMaxEntries(4);
     for (int i = 0; i < 6; ++i) {
         const OcrIncrementalBackbone::CacheKey ek{"LATIN", i * 50, 0, 0, 0, 100, 30, 0, false};
-        checkParity(ek, makeRandomMat(96, 10u + static_cast<unsigned>(i)), 96, 1e-2f);
+        checkParity(ek, makeRandomMat(96, 10u + static_cast<unsigned>(i)), 96, 1e-4f);
     }
     const auto st = inc.getStats();
     assert(st.cachedEntries <= 4);
@@ -430,6 +431,7 @@ void testRealFixturesAndCold(ncnn::Net& detNet, ncnn::Net& recNet, const std::ve
             }
         }
         assert(exactText == totalCrops && exactConf == totalCrops);
+        assert(worstErr < (compTail ? 1e-4f : 1e-5f));
         std::printf("[PASS] Real fixtures (compTail=%d): %d/%d text, %d/%d conf, maxErr=%.2e | full=%.1fms inc=%.1fms (%.2fx)\n",
                     compTail ? 1 : 0, exactText, totalCrops, exactConf, totalCrops, worstErr, fullMs, incMs, fullMs / incMs);
     }
@@ -508,6 +510,11 @@ void benchWarmChangingHud(ncnn::Net& recNet, const std::vector<std::string>& dic
 } // namespace
 
 int main() {
+    // NIST SHA-256 vector ("abc") and missing-file check
+    const uint8_t abc[] = {'a', 'b', 'c'};
+    assert(detail::ocrSha256Hex(abc, 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert(detail::ocrSha256File("does/not/exist.param").empty());
+
     const std::string recSha = detail::ocrSha256File(kRecParam);
     assert(OcrIncrementalBackbone::isAllowedParamSha256(recSha));
     std::printf("Verified rec.ncnn.param SHA-256: %s\n", recSha.c_str());
