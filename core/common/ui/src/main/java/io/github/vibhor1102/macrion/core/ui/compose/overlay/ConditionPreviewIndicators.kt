@@ -51,6 +51,7 @@ internal fun DrawScope.drawImageConditionIndicator(
     cornerRadiusPx: Float,
     primaryColor: Color,
     backgroundColor: Color,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val pos = description.conditionPosition
     val bitmap = description.conditionBitmap
@@ -62,7 +63,7 @@ internal fun DrawScope.drawImageConditionIndicator(
                 val left = (size.width.toInt() - pos.width()) / 2
                 val top = (size.height.toInt() - pos.height()) / 2
                 drawImage(
-                    image = bitmap.asImageBitmap(),
+                    image = cache?.getOrWrapImageBitmap(bitmap) ?: bitmap.asImageBitmap(),
                     dstOffset = IntOffset(left, top),
                     dstSize = IntSize(pos.width(), pos.height()),
                 )
@@ -77,7 +78,7 @@ internal fun DrawScope.drawImageConditionIndicator(
                 detectionArea.right.toFloat(),
                 detectionArea.bottom.toFloat(),
             )
-            val fullPath = Path().apply {
+            val fullPath = (cache?.conditionHolePath?.apply { rewind() } ?: Path()).apply {
                 fillType = PathFillType.EvenOdd
                 addRect(Rect(0f, 0f, size.width, size.height))
                 addRect(holeRect)
@@ -106,7 +107,7 @@ internal fun DrawScope.drawImageConditionIndicator(
                     IntOffset(pos.left, pos.top)
                 }
                 drawImage(
-                    image = bitmap.asImageBitmap(),
+                    image = cache?.getOrWrapImageBitmap(bitmap) ?: bitmap.asImageBitmap(),
                     dstOffset = imageOffset,
                     dstSize = IntSize(pos.width(), pos.height()),
                 )
@@ -142,6 +143,7 @@ internal fun DrawScope.drawTextConditionIndicator(
     cornerRadiusPx: Float,
     primaryColor: Color,
     backgroundColor: Color,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val detectionArea = description.conditionDetectionArea
     val holeRect = Rect(
@@ -150,7 +152,7 @@ internal fun DrawScope.drawTextConditionIndicator(
         detectionArea.right.toFloat(),
         detectionArea.bottom.toFloat(),
     )
-    val fullPath = Path().apply {
+    val fullPath = (cache?.conditionHolePath?.apply { rewind() } ?: Path()).apply {
         fillType = PathFillType.EvenOdd
         addRect(Rect(0f, 0f, size.width, size.height))
         addRect(holeRect)
@@ -167,11 +169,12 @@ internal fun DrawScope.drawTextConditionIndicator(
     if (text.isNotEmpty()) {
         // Vertical gradient behind text
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color(0xA0, 0x00, 0x00, 0x00), Color.Transparent),
-                startY = borderTop,
-                endY = borderBottom,
-            ),
+            brush = cache?.getOrCreateTextVerticalGradient(borderTop, borderBottom)
+                ?: Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color(0xA0, 0x00, 0x00, 0x00), Color.Transparent),
+                    startY = borderTop,
+                    endY = borderBottom,
+                ),
             topLeft = Offset(borderLeft, borderTop),
             size = borderSize,
             cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
@@ -192,13 +195,14 @@ internal fun DrawScope.drawTextConditionIndicator(
         val maxHeight = borderSize.height - 2 * margin
         if (maxWidth > 0f && maxHeight > 0f) {
             drawIntoCanvas { canvas ->
-                val textPaint = AndroidPaint().apply {
+                val textPaint = (cache?.getTextConditionPaint() ?: AndroidPaint().apply {
                     isAntiAlias = true
                     color = AndroidColor.WHITE
                     textAlign = AndroidPaint.Align.CENTER
+                }).apply {
                     textSize = 48f
                 }
-                val bounds = AndroidRect()
+                val bounds = cache?.getTextConditionBounds() ?: AndroidRect()
                 textPaint.getTextBounds(text, 0, text.length, bounds)
 
                 val widthScale = maxWidth / bounds.width().coerceAtLeast(1)

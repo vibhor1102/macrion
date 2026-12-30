@@ -80,7 +80,9 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.createDebugOverlayMenu
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uistate.ScreenConditionResultUiState
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.view.DebugOverlayCacheConfig
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.view.DebugOverlayView
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.view.ZeroAllocScreenRectTracker
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
@@ -202,10 +204,17 @@ class TryImageConditionOverlayMenu(
                 )
                 val hostView = LocalView.current
                 DisposableEffect(hostView) {
+                    val tracker = ZeroAllocScreenRectTracker()
                     val listener = ViewTreeObserver.OnPreDrawListener {
-                        val next = computeOcrReadoutScreenRect(hostView, readoutBoundsInRoot)
-                        if (next != readoutScreenRect) {
-                            readoutScreenRect = next
+                        if (DebugOverlayCacheConfig.enabled) {
+                            tracker.updateIfChanged(hostView, readoutBoundsInRoot) { next ->
+                                readoutScreenRect = next
+                            }
+                        } else {
+                            val next = computeOcrReadoutScreenRect(hostView, readoutBoundsInRoot)
+                            if (next != readoutScreenRect) {
+                                readoutScreenRect = next
+                            }
                         }
                         true
                     }

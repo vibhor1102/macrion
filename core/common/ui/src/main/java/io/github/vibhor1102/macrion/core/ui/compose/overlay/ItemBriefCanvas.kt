@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.delay
@@ -187,7 +188,14 @@ fun ItemBriefCanvas(
         }
     }
 
+    val cacheEnabled = OverlayRenderCacheConfig.enabled
+    val drawCache = remember(cacheEnabled) { if (cacheEnabled) OverlayDrawFrameCache() else null }
+    DisposableEffect(drawCache) {
+        onDispose { drawCache?.clear() }
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
+        val activeCache = if (OverlayRenderCacheConfig.enabled) drawCache else null
         when (description) {
             is ActionCarouselDescription -> {
                 val badges = if (showTouchLocationsInPreview) {
@@ -206,7 +214,7 @@ fun ItemBriefCanvas(
                 val distinctBadges = badges.distinctBy { it.order to it.center }
                 // End crossing geometry at the badge stroke's centerline. The stroke covers
                 // that join, while its inner half keeps paths out of the transparent center.
-                val badgeCutouts = Path().apply {
+                val badgeCutouts = (activeCache?.badgeCutoutPath?.apply { rewind() } ?: Path()).apply {
                     distinctBadges.forEach { badge ->
                         val cutoutRadius = actionNumberBadgeRadius.toPx()
                         addOval(Rect(
@@ -228,6 +236,7 @@ fun ItemBriefCanvas(
                             innerColor = innerColor,
                             backgroundColor = backgroundColor,
                             pass = pass,
+                            cache = activeCache,
                         )
                         is PauseDescription -> if (pass != IndicatorPass.BACKGROUND) drawPauseIndicator(
                             rotationDegrees = if (animate) pauseRotation.value else 0f,
@@ -236,11 +245,13 @@ fun ItemBriefCanvas(
                             primaryColor = primaryColor,
                             innerColor = innerColor,
                             backgroundColor = backgroundColor,
+                            cache = activeCache,
                         )
                         is DefaultDescription -> if (pass != IndicatorPass.BACKGROUND) drawDefaultIndicator(
                             description = fallback,
                             outerRadiusPx = outerRadiusPx,
                             backgroundColor = backgroundColor,
+                            cache = activeCache,
                         )
                         is SplitDescription -> fallback.subDescriptions.forEach { child ->
                             if (child is ClickDescription) drawClickIndicator(
@@ -254,6 +265,7 @@ fun ItemBriefCanvas(
                                 innerColor = innerColor,
                                 backgroundColor = backgroundColor,
                                 pass = pass,
+                                cache = activeCache,
                             )
                         }
                         else -> Unit
@@ -264,6 +276,7 @@ fun ItemBriefCanvas(
                             outerRadiusPx, innerRadiusPx, thicknessPx, primaryColor, secondaryColor, innerColor, backgroundColor,
                             showTouchLocations = showTouchLocationsInPreview,
                             pass = pass,
+                            cache = activeCache,
                         )
                     }
                     description.previews.firstOrNull { it.order == description.focusedOrder }?.let { preview ->
@@ -272,6 +285,7 @@ fun ItemBriefCanvas(
                             outerRadiusPx, innerRadiusPx, thicknessPx, primaryColor, secondaryColor, innerColor, backgroundColor,
                             showTouchLocations = showTouchLocationsInPreview,
                             pass = pass,
+                            cache = activeCache,
                         )
                     }
                 }
@@ -281,8 +295,8 @@ fun ItemBriefCanvas(
                 clipPath(badgeCutouts, clipOp = ClipOp.Difference) {
                     drawCarouselActions(IndicatorPass.FOREGROUND)
                 }
-                distinctBadges.filterNot { it.isFocused }.forEach { drawActionNumber(it, innerColor.copy(alpha = 0.7f)) }
-                distinctBadges.filter { it.isFocused }.forEach { drawActionNumber(it, innerColor) }
+                distinctBadges.filterNot { it.isFocused }.forEach { drawActionNumber(it, innerColor.copy(alpha = 0.7f), activeCache) }
+                distinctBadges.filter { it.isFocused }.forEach { drawActionNumber(it, innerColor, activeCache) }
             }
 
             is ClickDescription -> drawClickIndicator(
@@ -294,6 +308,7 @@ fun ItemBriefCanvas(
                 primaryColor = primaryColor,
                 innerColor = innerColor,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             is SwipeDescription -> drawSwipeIndicator(
@@ -306,6 +321,7 @@ fun ItemBriefCanvas(
                 secondaryColor = secondaryColor,
                 innerColor = innerColor,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             is SplitDescription -> {
@@ -321,6 +337,7 @@ fun ItemBriefCanvas(
                             secondaryColor = secondaryColor,
                             innerColor = innerColor,
                             backgroundColor = backgroundColor,
+                            cache = activeCache,
                         )
 
                         is ClickDescription -> drawClickIndicator(
@@ -332,6 +349,7 @@ fun ItemBriefCanvas(
                             primaryColor = primaryColor,
                             innerColor = innerColor,
                             backgroundColor = backgroundColor,
+                            cache = activeCache,
                         )
 
                         else -> Unit
@@ -346,6 +364,7 @@ fun ItemBriefCanvas(
                 primaryColor = primaryColor,
                 innerColor = innerColor,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             is ImageConditionDescription -> drawImageConditionIndicator(
@@ -355,6 +374,7 @@ fun ItemBriefCanvas(
                 cornerRadiusPx = cornerRadiusPx,
                 primaryColor = primaryColor,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             is ColorConditionDescription -> drawColorConditionIndicator(
@@ -368,12 +388,14 @@ fun ItemBriefCanvas(
                 cornerRadiusPx = cornerRadiusPx,
                 primaryColor = primaryColor,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             is DefaultDescription -> drawDefaultIndicator(
                 description = description,
                 outerRadiusPx = outerRadiusPx,
                 backgroundColor = backgroundColor,
+                cache = activeCache,
             )
 
             null -> Unit

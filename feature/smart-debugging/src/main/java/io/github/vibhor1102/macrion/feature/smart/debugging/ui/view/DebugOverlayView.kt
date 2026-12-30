@@ -38,17 +38,26 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
     private var displayedResults by mutableStateOf(emptyList<DisplayedResult>())
     private var isOcrBoxesVisible by mutableStateOf(false)
+    private val labelCache = OcrCandidateLabelCache()
 
     fun setShowOcrBoxes(show: Boolean) {
         isOcrBoxesVisible = show
     }
 
     fun setResults(newResults: List<ScreenConditionResultUiState>) {
-        displayedResults = mapResultsForDisplay(newResults)
+        val mapped = mapResultsForDisplay(newResults)
+        if (DebugOverlayCacheConfig.enabled && mapped == displayedResults) return
+        displayedResults = mapped
     }
 
     fun clear() {
         displayedResults = emptyList()
+        labelCache.clear()
+    }
+
+    override fun onDetachedFromWindow() {
+        labelCache.clear()
+        super.onDetachedFromWindow()
     }
 
     @Composable
@@ -168,12 +177,22 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
             .coerceAtLeast(1)
 
         val measuredPills = candidates.map { (index, candidate) ->
-            val measured = textMeasurer.measure(
-                text = buildCandidateLabel(candidate),
-                style = CandidateLabelTextStyle,
-                maxLines = 1,
-                constraints = Constraints(maxWidth = maxTextWidth),
-            )
+            val measured = if (DebugOverlayCacheConfig.enabled) {
+                labelCache.getOrMeasure(
+                    textMeasurer = textMeasurer,
+                    text = candidate.text,
+                    recognitionConfidence = candidate.recognitionConfidence,
+                    style = CandidateLabelTextStyle,
+                    maxTextWidthPx = maxTextWidth,
+                )
+            } else {
+                textMeasurer.measure(
+                    text = buildCandidateLabel(candidate),
+                    style = CandidateLabelTextStyle,
+                    maxLines = 1,
+                    constraints = Constraints(maxWidth = maxTextWidth),
+                )
+            }
             val pillWidth = (measured.size.width + pillPadStart + pillPadEnd + dotRadius * 2f + dotGap)
                 .coerceAtMost(maxRegionWidth)
             val pillHeight = measured.size.height + pillPadY * 2f
