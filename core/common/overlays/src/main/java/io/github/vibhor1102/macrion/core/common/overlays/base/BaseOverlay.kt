@@ -123,6 +123,11 @@ abstract class BaseOverlay internal constructor(
 
     private var rotationState = RotationState.Current
 
+    protected val isRebuildingForRotation: Boolean
+        get() = rotationState == RotationState.Rebuilding
+
+    protected open fun onRecreateAborted() = Unit
+
     override fun show() {
         resume()
     }
@@ -332,7 +337,15 @@ abstract class BaseOverlay internal constructor(
         lifecycleRegistry = LifecycleRegistry(this)
         savedStateController = SavedStateRegistryController.create(this)
         val appContext = if (this::parentAppContext.isInitialized) parentAppContext else context
-        create(appContext, dismissListener = null, restoredState = restoredState)
+        try {
+            create(appContext, dismissListener = null, restoredState = restoredState)
+        } catch (error: Throwable) {
+            onRecreateAborted()
+            throw error
+        }
+        if (lifecycleRegistry.currentState < State.CREATED) {
+            onRecreateAborted()
+        }
     }
 
     /**

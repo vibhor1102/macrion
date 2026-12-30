@@ -16,7 +16,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose
 
 import android.graphics.Rect
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -26,6 +25,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
 import io.github.vibhor1102.macrion.core.common.tutorial.di.TutorialEntryPoint
@@ -74,18 +76,19 @@ fun Modifier.tutorialAnchor(
 
     val currentClick by rememberUpdatedState(onClick)
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(type, enabled, currentClick) {
+    LifecycleStartEffect(type, enabled, lifecycleOwner = lifecycleOwner) {
         if (enabled && currentClick != null) {
             manager.setClickHandler(type) { currentClick?.invoke() }
         }
-        onDispose {
+        onStopOrDispose {
             manager.detach(type)
         }
     }
 
     return this.onGloballyPositioned { coordinates ->
-        if (coordinates.isAttached) {
+        if (coordinates.isAttached && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             val windowLocation = IntArray(2)
             view.getLocationOnScreen(windowLocation)
             val bounds = coordinates.boundsInRoot()
@@ -112,12 +115,18 @@ fun Modifier.tutorialTextAnchor(
     val isMonitoring by manager.isViewMonitoringEnabled().collectAsStateWithLifecycle()
     if (!isMonitoring) return this
 
-    LaunchedEffect(type, text) {
-        manager.updateText(type, text)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentText by rememberUpdatedState(text)
+
+    LaunchedEffect(type, text, lifecycleOwner) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            manager.updateText(type, text)
+        }
     }
 
-    DisposableEffect(type) {
-        onDispose {
+    LifecycleStartEffect(type, lifecycleOwner = lifecycleOwner) {
+        manager.updateText(type, currentText)
+        onStopOrDispose {
             manager.updateText(type, null)
         }
     }

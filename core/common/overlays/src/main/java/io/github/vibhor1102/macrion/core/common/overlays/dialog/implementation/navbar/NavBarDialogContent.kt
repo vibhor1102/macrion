@@ -38,6 +38,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.di.OverlayComponent
 import io.github.vibhor1102.macrion.core.common.overlays.di.OverlayComponentBuilderEntryPoint
 
 import io.github.vibhor1102.macrion.core.ui.bindings.dialogs.DialogNavigationButton
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayHostOptimizations
 import io.github.vibhor1102.macrion.core.common.overlays.di.createHiltViewModelFactory
 import io.github.vibhor1102.macrion.core.ui.R
 import dagger.hilt.EntryPoints
@@ -71,6 +72,8 @@ abstract class NavBarDialogContent(
     private lateinit var rootContainer: ViewGroup
     /** The root view of the content. Provided by the implementation via [onCreateView]. */
     private lateinit var root: ViewGroup
+    /** Whether tab views remain attached (HIDDEN via View.GONE) across tab switches until dialog destroy. */
+    private var retainCompositionOnStop: Boolean = false
 
     /** The owner of the dialog. */
     lateinit var dialogController: NavBarDialog
@@ -85,7 +88,12 @@ abstract class NavBarDialogContent(
     var activeModal: (@Composable () -> Unit)?
         get() = dialogController.activeModal
         set(value) {
-            dialogController.activeModal = value
+            if (!retainCompositionOnStop ||
+                value == null ||
+                lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                dialogController.activeModal = value
+            }
         }
 
     /**
@@ -102,6 +110,7 @@ abstract class NavBarDialogContent(
         navBarId = identifier
         dialogController = controller
         rootContainer = container
+        retainCompositionOnStop = OverlayHostOptimizations.retainNavBarTabCompositionsEnabled
         root = onCreateView(container).apply { disposeTabCompositionsOnDetach() }
 
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
@@ -115,7 +124,10 @@ abstract class NavBarDialogContent(
     fun start() {
         if (lifecycleRegistry.currentState != Lifecycle.State.CREATED) return
 
-        rootContainer.addView(root)
+        if (root.parent == null) {
+            rootContainer.addView(root)
+        }
+        root.visibility = View.VISIBLE
         CrashDiagnostics.record(CrashDiagnostics.Event.TAB_SHOWN, javaClass.name,
             lifecycleRegistry.currentState.ordinal, root.isAttachedToWindow)
 
@@ -152,7 +164,11 @@ abstract class NavBarDialogContent(
         if (lifecycleRegistry.currentState != Lifecycle.State.STARTED) return
 
         onStop()
-        rootContainer.removeView(root)
+        if (retainCompositionOnStop) {
+            root.visibility = View.GONE
+        } else {
+            rootContainer.removeView(root)
+        }
         CrashDiagnostics.record(CrashDiagnostics.Event.TAB_HIDDEN, javaClass.name,
             lifecycleRegistry.currentState.ordinal, root.isAttachedToWindow)
 
@@ -168,6 +184,9 @@ abstract class NavBarDialogContent(
 
         pause()
         stop()
+        if (::root.isInitialized && root.parent === rootContainer) {
+            rootContainer.removeView(root)
+        }
 
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         viewModelStore.clear()

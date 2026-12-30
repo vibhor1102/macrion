@@ -32,6 +32,9 @@ import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.common.overlays.base.Overlay
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialogHost
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayHostOptimizations
 import io.github.vibhor1102.macrion.core.common.overlays.manager.navigation.OverlayNavigationRequest
 import io.github.vibhor1102.macrion.core.common.overlays.manager.navigation.OverlayNavigationRequestStack
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.OverlayMenuPositionDataSource
@@ -129,6 +132,13 @@ class OverlayManager @Inject internal constructor(
     private var applyingStackVisibility = false
     private var topOverlaySavedState: Lifecycle.State? = null
     private val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private var dialogHostFactory: (Context, Int) -> OverlayDialogHost = { context, theme ->
+        OverlayDialogHost(context, theme)
+    }
+
+    internal fun setDialogHostFactoryForTesting(factory: (Context, Int) -> OverlayDialogHost) {
+        dialogHostFactory = factory
+    }
 
     /** The stack top after navigation completes, or null once the stack is empty. */
     val backStackTopFlow: Flow<Overlay?> = navigationStatus
@@ -446,44 +456,80 @@ class OverlayManager @Inject internal constructor(
             }
 
         // Create the new one and add it to the stack
+        val sharedHost = resolveSharedDialogHost(context, currentOverlay, request.overlay)
+        if (sharedHost != null && request.overlay is OverlayDialog) {
+            request.overlay.hostedDialogHost = sharedHost
+        }
+
         var addedToStack = false
-        request.overlay.create(
-            appContext = context,
-            dismissListener = { dismissContext, overlay ->
-                if (addedToStack) onOverlayDismissed(dismissContext, overlay)
-            },
-        )
-        if (request.overlay is BaseOverlay && request.overlay.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-            finishNavigateTo(context)
-            return
-        }
-
-        // Update current lifecycle
-        currentOverlay?.apply {
-            if (isHiddenForAnyReason()) {
-                lifecyclesRegistry.saveNewOverlayState(this, if (request.hideCurrent) Lifecycle.State.CREATED else Lifecycle.State.STARTED)
-            } else {
-                pause()
-                if (request.hideCurrent) stop()
-            }
-        }
-
-        if (!closeAllRequested) {
-            if (isHiddenForAnyReason()) {
-                Log.d(TAG, "Stack is hidden, stay in created state")
-                lifecyclesRegistry.saveNewOverlayState(request.overlay, Lifecycle.State.RESUMED)
-            } else {
-                request.overlay.start()
-                if (request.overlay is BaseOverlay && request.overlay.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-                    finishNavigateTo(context)
-                    return
+        val executeTransition: () -> Unit = transition@{
+            try {
+                request.overlay.create(
+                    appContext = context,
+                    dismissListener = { dismissContext, overlay ->
+                        if (addedToStack) onOverlayDismissed(dismissContext, overlay)
+                    },
+                )
+            } finally {
+                if (sharedHost != null && sharedHost.entryCount == 0 && !sharedHost.isDestroyed) {
+                    sharedHost.dismissIfEmpty()
                 }
             }
+            if (request.overlay is BaseOverlay && request.overlay.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                finishNavigateTo(context)
+                return@transition
+            }
+
+            // Update current lifecycle
+            currentOverlay?.apply {
+                if (isHiddenForAnyReason()) {
+                    lifecyclesRegistry.saveNewOverlayState(this, if (request.hideCurrent) Lifecycle.State.CREATED else Lifecycle.State.STARTED)
+                } else {
+                    pause()
+                    if (request.hideCurrent) stop()
+                }
+            }
+
+            if (!closeAllRequested) {
+                if (isHiddenForAnyReason()) {
+                    Log.d(TAG, "Stack is hidden, stay in created state")
+                    lifecyclesRegistry.saveNewOverlayState(request.overlay, Lifecycle.State.RESUMED)
+                } else {
+                    request.overlay.start()
+                    if (request.overlay is BaseOverlay && request.overlay.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                        finishNavigateTo(context)
+                        return@transition
+                    }
+                }
+            }
+
+            addedToStack = true
+            overlayBackStack.push(request.overlay)
+            finishNavigateTo(context)
         }
 
-        addedToStack = true
-        overlayBackStack.push(request.overlay)
-        finishNavigateTo(context)
+        if (sharedHost != null && currentOverlay is OverlayDialog && currentOverlay.hostedDialogHost === sharedHost) {
+            sharedHost.withTransition(executeTransition)
+        } else {
+            executeTransition()
+        }
+    }
+
+    private fun resolveSharedDialogHost(
+        context: Context,
+        currentOverlay: Overlay?,
+        newOverlay: Overlay,
+    ): OverlayDialogHost? {
+        if (!OverlayHostOptimizations.sharedDialogWindowEnabled || newOverlay !is OverlayDialog) return null
+        if (!newOverlay.canUseSharedDialogHost) return null
+
+        val targetTheme = newOverlay.effectiveDialogTheme
+        val existingHost = (currentOverlay as? OverlayDialog)?.hostedDialogHost?.takeIf {
+            !it.isDestroyed && it.dialogTheme == targetTheme
+        }
+        if (existingHost != null) return existingHost
+
+        return dialogHostFactory(context, targetTheme)
     }
 
     private fun finishNavigateTo(context: Context) {

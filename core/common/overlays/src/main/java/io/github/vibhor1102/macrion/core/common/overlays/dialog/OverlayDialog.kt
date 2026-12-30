@@ -30,6 +30,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 
 import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.addCallback
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.annotation.CallSuper
@@ -59,6 +61,25 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
     /** Tells if the dialog is visible. */
     private var isShown = false
 
+    /** Effective Android theme resource used for this dialog's window/host segment. */
+    internal val effectiveDialogTheme: Int
+        get() = theme ?: io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
+
+    /**
+     * Whether this dialog can be hosted inside a shared [OverlayDialogHost] window when
+     * [OverlayHostOptimizations.sharedDialogWindowEnabled] is enabled.
+     *
+     * Subclasses that mutate `dialog` or `dialog.window` directly inside [onDialogCreated]
+     * should override this to return `false` so they receive an isolated OS window.
+     */
+    protected open val supportsSharedDialogHost: Boolean = true
+
+    internal val canUseSharedDialogHost: Boolean
+        get() = supportsSharedDialogHost
+
+    /** Shared persistent window host when opted in via [OverlayHostOptimizations.sharedDialogWindowEnabled]. */
+    internal var hostedDialogHost: OverlayDialogHost? = null
+
     /**
      * The dialog currently displayed by this controller.
      * Null until [onDialogCreated] is called, or if it has been dismissed.
@@ -86,7 +107,7 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
     final override fun onCreate() {
         inputMethodManager = context.getSystemService(InputMethodManager::class.java)
 
-        val dialogTheme = theme ?: io.github.vibhor1102.macrion.core.ui.R.style.AppTheme
+        val dialogTheme = effectiveDialogTheme
         val view = onCreateView()
         val component = javaClass.name
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -119,56 +140,77 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
         view.setViewTreeSavedStateRegistryOwner(this)
         view.setViewTreeViewModelStoreOwner(this)
 
-        dialog = ComponentDialog(context, dialogTheme).apply compDialog@ {
-            view.setViewTreeOnBackPressedDispatcherOwner(this)
-            onBackPressedDispatcher.addCallback(this@OverlayDialog) {
-                this@OverlayDialog.back()
-            }
+        val wrapper = FrameLayout(context).apply {
+            addView(
+                view,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM,
+                ),
+            )
+        }
 
-            // Fit the full-height host around the IME before measuring the editor. This keeps
-            // compact sheets above the keyboard and gives scrolling editors the actual viewport.
-            setContentView(FrameLayout(context).apply {
-                addView(
-                    view,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM,
-                    ),
-                )
-            })
-            setCancelable(false)
-            setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    onBackPressedDispatcher.onBackPressed()
-                    true
-                } else {
-                    false
+        val activeHost = hostedDialogHost?.takeIf { !it.isDestroyed }
+        if (activeHost != null) {
+            // Give each hosted dialog its own OnBackPressedDispatcherOwner so Compose
+            // BackHandlers inside lower dialogs (hideCurrent = false) cannot intercept
+            // Back presses intended for the visible top dialog.
+            val entryBackDispatcher = OnBackPressedDispatcher { this@OverlayDialog.back() }
+            val entryBackOwner = object : OnBackPressedDispatcherOwner {
+                override val lifecycle = this@OverlayDialog.lifecycle
+                override val onBackPressedDispatcher = entryBackDispatcher
+            }
+            view.setViewTreeOnBackPressedDispatcherOwner(entryBackOwner)
+            wrapper.setViewTreeOnBackPressedDispatcherOwner(entryBackOwner)
+
+            // Attach into the shared persistent host window (no new ComponentDialog or OS window).
+            activeHost.attachEntry(this, wrapper, entryBackDispatcher)
+            dialog = activeHost.dialog
+        } else {
+            hostedDialogHost = null
+            dialog = ComponentDialog(context, dialogTheme).apply compDialog@ {
+                view.setViewTreeOnBackPressedDispatcherOwner(this)
+                onBackPressedDispatcher.addCallback(this@OverlayDialog) {
+                    this@OverlayDialog.back()
                 }
-            }
-            create()
 
-            window?.apply {
-                decorView.setViewTreeLifecycleOwner(this@OverlayDialog)
-                decorView.setViewTreeSavedStateRegistryOwner(this@OverlayDialog)
-                decorView.setViewTreeViewModelStoreOwner(this@OverlayDialog)
-                decorView.setViewTreeOnBackPressedDispatcherOwner(this@compDialog)
+                // Fit the full-height host around the IME before measuring the editor. This keeps
+                // compact sheets above the keyboard and gives scrolling editors the actual viewport.
+                setContentView(wrapper)
+                setCancelable(false)
+                setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                        onBackPressedDispatcher.onBackPressed()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                create()
 
-                setType(OverlayManager.OVERLAY_WINDOW_TYPE)
-                setLayout(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                setBackgroundDrawableResource(android.R.color.transparent)
-                setDimAmount(0.6f)
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                // Older Android versions use the legacy resize path.
-                @Suppress("DEPRECATION")
-                setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
-                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
-                )
-                fitOverlayEditorInsets()
+                window?.apply {
+                    decorView.setViewTreeLifecycleOwner(this@OverlayDialog)
+                    decorView.setViewTreeSavedStateRegistryOwner(this@OverlayDialog)
+                    decorView.setViewTreeViewModelStoreOwner(this@OverlayDialog)
+                    decorView.setViewTreeOnBackPressedDispatcherOwner(this@compDialog)
+
+                    setType(OverlayManager.OVERLAY_WINDOW_TYPE)
+                    setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    setBackgroundDrawableResource(android.R.color.transparent)
+                    setDimAmount(0.6f)
+                    addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    // Older Android versions use the legacy resize path.
+                    @Suppress("DEPRECATION")
+                    setSoftInputMode(
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                    )
+                    fitOverlayEditorInsets()
+                }
             }
         }
 
@@ -179,7 +221,13 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
     override fun onStart() {
         if (isShown) return
 
-        if (dialog?.tryShowAsOverlay() != true) {
+        val host = hostedDialogHost
+        val shown = if (host != null && !host.isDestroyed) {
+            host.showEntry(this)
+        } else {
+            dialog?.tryShowAsOverlay() == true
+        }
+        if (!shown) {
             finish()
             return
         }
@@ -197,13 +245,31 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
         if (!isShown) return
 
         hideSoftInput()
-        dialog?.hide()
+        val host = hostedDialogHost
+        if (host != null && !host.isDestroyed) {
+            host.hideEntry(this, forRebuild = isRebuildingForRotation)
+        } else {
+            dialog?.hide()
+        }
         isShown = false
+    }
+
+    override fun onRecreateAborted() {
+        hostedDialogHost?.abortEntryRebuild(this)
+        hostedDialogHost = null
     }
 
     @CallSuper
     override fun onDestroy() {
-        dialog?.dismiss()
+        val host = hostedDialogHost
+        if (host != null && !host.isDestroyed) {
+            val rebuilding = isRebuildingForRotation
+            host.detachEntry(this, forRebuild = rebuilding)
+            if (!rebuilding) hostedDialogHost = null
+        } else {
+            dialog?.dismiss()
+            hostedDialogHost = null
+        }
         dialog = null
     }
 
@@ -218,8 +284,13 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
 
     /** Hide the software keyboard. */
     private fun hideSoftInput() {
-        dialog?.let {
-            inputMethodManager.hideSoftInputFromWindow(it.window!!.decorView.windowToken, 0)
+        val host = hostedDialogHost
+        if (host != null && !host.isDestroyed) {
+            host.hideSoftInput()
+        } else {
+            dialog?.let {
+                inputMethodManager.hideSoftInputFromWindow(it.window!!.decorView.windowToken, 0)
+            }
         }
     }
 
@@ -229,6 +300,7 @@ abstract class OverlayDialog(@StyleRes theme: Int? = null) : BaseOverlay(theme, 
 
         writer.append(contentPrefix)
             .append("isDialogShown=$isShown; ")
+            .append("isHosted=${hostedDialogHost != null}; ")
             .println()
     }
 }
