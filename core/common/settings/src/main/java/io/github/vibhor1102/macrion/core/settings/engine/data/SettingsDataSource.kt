@@ -59,6 +59,7 @@ internal class SettingsDataSource @Inject constructor(
         private val LEGACY_NOTIFICATION_UI = TogglePreference("isLegacyNotificationUiEnabled", default = false)
         private val FORCE_ENTIRE_SCREEN = TogglePreference("forceEntireScreen", default = false)
         private val INPUT_BLOCK_WORKAROUND = TogglePreference("inputBlockWorkaround", default = false)
+        private val NATIVE_SEMANTIC_DETECTION = TogglePreference("isNativeSemanticDetectionEnabled", default = false)
         val KEY_ARE_ADVANCED_SETTINGS_ENABLED: Preferences.Key<Boolean> =
             booleanPreferencesKey("areAdvancedSettingsEnabled")
         val KEY_HAS_SEEN_ADVANCED_WARNING: Preferences.Key<Boolean> =
@@ -131,6 +132,12 @@ internal class SettingsDataSource @Inject constructor(
         if (!isImpactedByInputBlock()) return
         toggle(INPUT_BLOCK_WORKAROUND)
     }
+
+    internal fun isNativeSemanticDetectionEnabled(): Flow<Boolean> =
+        observe(NATIVE_SEMANTIC_DETECTION)
+
+    internal suspend fun toggleNativeSemanticDetection() =
+        toggle(NATIVE_SEMANTIC_DETECTION)
 
     internal fun toolbarScalePercent(): Flow<Int> =
         dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_SCALE_PERCENT] ?: 100 }

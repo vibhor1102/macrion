@@ -52,6 +52,11 @@ interface SettingsRepository {
     fun isInputBlockWorkaroundEnabled(): Boolean
     fun toggleInputBlockWorkaround()
 
+    /** Opt-in experimental zero-capture native accessibility semantic detection (default off). */
+    val isNativeSemanticDetectionEnabledFlow: Flow<Boolean>
+    fun isNativeSemanticDetectionEnabled(): Boolean
+    fun toggleNativeSemanticDetection()
+
     val toolbarScalePercentFlow: Flow<Int>
     fun getToolbarScalePercent(): Int
     fun setToolbarScalePercent(percent: Int)

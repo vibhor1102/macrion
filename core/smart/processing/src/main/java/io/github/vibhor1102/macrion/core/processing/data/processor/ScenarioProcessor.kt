@@ -28,6 +28,9 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticFallbackReason
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticSnapshot
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticTraversalBudget
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
 import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
@@ -65,8 +68,10 @@ internal class ScenarioProcessor(
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val reportSessionStartNs: Long? = null,
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    onBroadcastReceived: (() -> Unit)? = null,
 ) {
 
     /** Handle the processing state of the scenario. */
@@ -75,6 +80,7 @@ internal class ScenarioProcessor(
         triggerEvents = triggerEvents,
         counters = counters,
         progressListener = progressListener,
+        onBroadcastReceived = onBroadcastReceived,
     )
     /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
     private var activeScreenBitmap: Bitmap? = null
@@ -88,6 +94,8 @@ internal class ScenarioProcessor(
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
+        elapsedRealtimeMs = elapsedRealtimeMs,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
     )
     private var pendingScreenFrame: Bitmap? = null
 
@@ -178,6 +186,90 @@ internal class ScenarioProcessor(
         }
     }
 
+    /**
+     * Evaluate trigger and screen events against a bounded accessibility [SemanticSnapshot]
+     * without touching MediaProjection, Bitmaps, or neural OCR.
+     *
+     * @return a [SemanticFallbackReason] when safe semantic evaluation could not complete, or null otherwise.
+     */
+    suspend fun processSemantic(
+        snapshot: SemanticSnapshot,
+        geometryRevision: Long,
+        budget: SemanticTraversalBudget = SemanticTraversalBudget(),
+    ): SemanticFallbackReason? {
+        if (processingState.areAllEventsDisabled()) {
+            onStopRequested()
+            return null
+        }
+
+        progressListener?.onFrameProcessingStarted()
+        try {
+            processingState.snapshotPendingBroadcasts()
+            if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+            if (canDispatchGesture?.invoke() == false) return null
+            if (!processingState.areAllScreenEventsDisabled()) {
+                conditionsVerifier.setSemanticContext(snapshot, geometryRevision, budget)
+                try {
+                    processScreenEventsLoop(
+                        onFallback = { reason -> if (reason != null) return@processSemantic reason }
+                    )
+                    val fallback = conditionsVerifier.lastSemanticFallbackReason
+                    if (fallback != null) return fallback
+                } finally {
+                    conditionsVerifier.setSemanticContext(null)
+                }
+            }
+            actionExecutor.onScenarioLoopFinished()
+            return null
+        } finally {
+            progressListener?.onFrameProcessingCompleted()
+        }
+    }
+
+    private suspend inline fun processScreenEventsLoop(
+        onFallback: (SemanticFallbackReason?) -> Unit = {},
+    ) {
+        // Check all events
+        for (screenEvent in processingState.getScreenEvents()) {
+            if (canDispatchGesture?.invoke() == false) break
+
+            // Enabled state of the event might have changed during the loop
+            if (!processingState.isEventEnabled(screenEvent.id)) continue
+
+            // No conditions ? This should not happen, skip this event
+            if (screenEvent.conditions.isEmpty()) continue
+
+            // Event is under cooldown, skip it
+            if (processingState.isCooldownRunning(screenEvent)) continue
+
+            progressListener?.onEventProcessingStarted(screenEvent)
+            val results = conditionsVerifier.verifyConditions(
+                operator = screenEvent.conditionOperator,
+                conditions = screenEvent.conditions,
+            )
+            conditionsVerifier.lastSemanticFallbackReason?.let { reason ->
+                progressListener?.onEventProcessingCompleted(screenEvent, false, progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty())
+                onFallback(reason)
+                return
+            }
+            val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
+            val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
+            progressListener?.onEventProcessingCompleted(screenEvent, results.fulfilled == true, conditionResults)
+            if (results.fulfilled == true) {
+                val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
+                if (!executed) break
+                processingState.startCooldownIfNeeded(screenEvent)
+                val conditionIds = screenEvent.conditions.map { it.id }
+                processingState.invalidateConditionResults(conditionIds)
+                conditionsVerifier.invalidateScreenResults(conditionIds)
+                if (!screenEvent.keepDetecting) break
+            }
+
+            // Stop processing if requested without forcing a scheduler queue round-trip.
+            currentCoroutineContext().ensureActive()
+        }
+    }
+
     private suspend fun processScreenEvents(screenFrame: Bitmap, frameGeneration: Long?) {
         conditionsVerifier.setFrameGeneration(frameGeneration)
         pendingScreenFrame = screenFrame
@@ -185,40 +277,7 @@ internal class ScenarioProcessor(
 
         try {
             if (frameGeneration == null) ensureScreenBitmapBound()
-            // Check all events
-            for (screenEvent in processingState.getScreenEvents()) {
-                if (canDispatchGesture?.invoke() == false) break
-
-                // Enabled state of the event might have changed during the loop
-                if (!processingState.isEventEnabled(screenEvent.id)) continue
-
-                // No conditions ? This should not happen, skip this event
-                if (screenEvent.conditions.isEmpty()) continue
-
-                // Event is under cooldown, skip it
-                if (processingState.isCooldownRunning(screenEvent)) continue
-
-                progressListener?.onEventProcessingStarted(screenEvent)
-                val results = conditionsVerifier.verifyConditions(
-                    operator = screenEvent.conditionOperator,
-                    conditions = screenEvent.conditions,
-                )
-                val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
-                val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
-                progressListener?.onEventProcessingCompleted(screenEvent, results.fulfilled == true, conditionResults)
-                if (results.fulfilled == true) {
-                    val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
-                    if (!executed) break
-                    processingState.startCooldownIfNeeded(screenEvent)
-                    val conditionIds = screenEvent.conditions.map { it.id }
-                    processingState.invalidateConditionResults(conditionIds)
-                    conditionsVerifier.invalidateScreenResults(conditionIds)
-                    if (!screenEvent.keepDetecting) break
-                }
-
-                // Stop processing if requested without forcing a scheduler queue round-trip.
-                currentCoroutineContext().ensureActive()
-            }
+            processScreenEventsLoop()
         } finally {
             val boundFrame = activeScreenBitmap
             activeScreenBitmap = null

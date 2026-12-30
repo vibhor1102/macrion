@@ -30,6 +30,7 @@ interface IBroadcastsState {
 
 internal class BroadcastsState(
     triggerEvents: List<TriggerEvent>,
+    private val onBroadcastReceived: (() -> Unit)? = null,
 ): IBroadcastsState {
 
     private val monitoredActions: Set<String> = buildSet {
@@ -55,6 +56,7 @@ internal class BroadcastsState(
             val action = intent?.action ?: return
             if (action !in monitoredActions) return
             synchronized(pendingLock) { pendingActions.add(action) }
+            onBroadcastReceived?.invoke()
         }
     }
 

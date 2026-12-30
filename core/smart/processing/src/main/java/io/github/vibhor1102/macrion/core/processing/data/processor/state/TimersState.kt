@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 interface ITimersState {
 
     fun getTimerEndMs(conditionId: Identifier): Long?
+    fun getNextTimerEndMs(): Long?
     fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached)
 
     fun setTimerToDisabled(conditionId: Identifier)
@@ -55,6 +56,9 @@ internal class TimersState(
 
     override fun getTimerEndMs(conditionId: Identifier): Long? =
         idToTimerEnd[conditionId]
+
+    override fun getNextTimerEndMs(): Long? =
+        idToTimerEnd.values.minOrNull()
 
     override fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached) {
         idToTimerEnd[condition.id] = condition.getEndTimeMs(SystemClock.elapsedRealtime())

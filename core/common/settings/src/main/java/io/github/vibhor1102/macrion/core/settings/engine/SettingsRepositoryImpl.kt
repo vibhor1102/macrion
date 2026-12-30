@@ -111,6 +111,10 @@ internal class SettingsRepositoryImpl @Inject constructor(
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
     override val isInputBlockWorkaroundEnabledFlow: Flow<Boolean> = _isInputBlockWorkaroundEnabledFlow
 
+    private val _isNativeSemanticDetectionEnabledFlow: StateFlow<Boolean> = dataSource.isNativeSemanticDetectionEnabled()
+        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
+    override val isNativeSemanticDetectionEnabledFlow: Flow<Boolean> = _isNativeSemanticDetectionEnabledFlow
+
     private val _toolbarScalePercentFlow: StateFlow<Int> = dataSource.toolbarScalePercent()
         .stateIn(coroutineScope, SharingStarted.Eagerly, 100)
     override val toolbarScalePercentFlow: Flow<Int> = _toolbarScalePercentFlow
@@ -218,6 +222,13 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
     override fun toggleInputBlockWorkaround() {
         enqueueWrite { dataSource.toggleInputBlockWorkaround() }
+    }
+
+    override fun isNativeSemanticDetectionEnabled(): Boolean =
+        _isNativeSemanticDetectionEnabledFlow.value
+
+    override fun toggleNativeSemanticDetection() {
+        enqueueWrite { dataSource.toggleNativeSemanticDetection() }
     }
 
     override fun setScenarioSortType(type: ScenarioSortType) {

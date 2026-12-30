@@ -89,6 +89,13 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var tutorialRepository: TutorialRepository
 
     private var localSession: LocalService? = null
+    @Volatile
+    private var semanticEventSink: ((eventType: Int, windowId: Int, packageName: CharSequence?) -> Unit)? = null
+
+    /** Registers a metadata-only event sink while an opt-in zero-capture semantic session is active. */
+    fun setSemanticEventSink(sink: ((eventType: Int, windowId: Int, packageName: CharSequence?) -> Unit)?) {
+        semanticEventSink = sink
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -159,6 +166,7 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun disconnectLocalSession() {
+        semanticEventSink = null
         val session = localSession ?: return
         localSession = null
         releaseConnection(session)
@@ -248,7 +256,12 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     override fun onInterrupt() { /* Unused */ }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { /* Unused */ }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val sink = semanticEventSink ?: return
+        event ?: return
+        // Forward metadata only; never read or log AccessibilityEvent.text here.
+        sink(event.eventType, event.windowId, event.packageName)
+    }
 }
 
 /** Tag for the logs. */

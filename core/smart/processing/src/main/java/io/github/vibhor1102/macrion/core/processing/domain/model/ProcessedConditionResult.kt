@@ -20,6 +20,8 @@ import android.graphics.Point
 import android.graphics.Rect
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+import io.github.vibhor1102.macrion.core.processing.data.semantic.DetectionSource
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticFallbackReason
 
 /** One OCR candidate detected while evaluating a Text or Number condition. */
 data class ProcessedOcrCandidate(
@@ -42,6 +44,8 @@ sealed class ProcessedConditionResult {
      * @param condition the condition that triggered this result.
      * @param confidenceRate the confidence rate of the detection algorithm on this result. Between [0 - 1].
      * @param position the position at which the condition have been detected. Null if not detected.
+     * @param detectionSource distinguishes pixel/OCR detection from native accessibility semantic matching.
+     * @param semanticFallbackReason non-null when semantic evaluation could not safely decide.
      */
     data class Screen(
         override val isFulfilled: Boolean,
@@ -53,6 +57,8 @@ sealed class ProcessedConditionResult {
         val recognizedText: String? = null,
         val detectedNumber: Double? = null,
         val ocrCandidates: List<ProcessedOcrCandidate> = emptyList(),
+        val detectionSource: DetectionSource = DetectionSource.PIXEL_DETECTION,
+        val semanticFallbackReason: SemanticFallbackReason? = null,
     ) : ProcessedConditionResult()
 
     /**

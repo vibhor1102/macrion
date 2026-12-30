@@ -34,6 +34,11 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
+import io.github.vibhor1102.macrion.core.processing.data.semantic.DetectionSource
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticFallbackReason
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticMatcher
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticSnapshot
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticTraversalBudget
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedOcrCandidate
@@ -54,7 +59,27 @@ internal class ConditionsVerifier(
     private val progressListener: SmartProcessingListener? = null,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val onBeforeScreenDetection: (() -> Unit)? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
+    private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
 ) {
+
+    /** Active semantic snapshot for zero-capture evaluation, null on pixel/OCR path. */
+    private var activeSemanticSnapshot: SemanticSnapshot? = null
+    private var activeSemanticGeometryRevision: Long = 0L
+    private var activeSemanticBudget: SemanticTraversalBudget = SemanticTraversalBudget()
+    var lastSemanticFallbackReason: SemanticFallbackReason? = null
+        private set
+
+    fun setSemanticContext(
+        snapshot: SemanticSnapshot?,
+        geometryRevision: Long = 0L,
+        budget: SemanticTraversalBudget = SemanticTraversalBudget(),
+    ) {
+        activeSemanticSnapshot = snapshot
+        activeSemanticGeometryRevision = geometryRevision
+        activeSemanticBudget = budget
+        lastSemanticFallbackReason = null
+    }
 
     /** List of results for the last call to verifyConditions. */
     private val verificationResults: ConditionsResults = ConditionsResults()
@@ -90,8 +115,8 @@ internal class ConditionsVerifier(
 
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
         verificationResults.reset()
-        val verificationStartedAtMs = SystemClock.elapsedRealtime()
-        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val verificationStartedAtMs = elapsedRealtimeMs()
+        val currentTsNs = elapsedRealtimeNanos()
 
         var verificationResult: ProcessedConditionResult
         for (condition in conditions) {
@@ -181,6 +206,19 @@ internal class ConditionsVerifier(
     }
 
     private fun verifyColorCondition(condition: ScreenCondition.Color): ProcessedConditionResult.Screen {
+        if (activeSemanticSnapshot != null) {
+            lastSemanticFallbackReason = SemanticFallbackReason.MIXED_CONDITION_UNSUPPORTED
+            return ProcessedConditionResult.Screen(
+                isFulfilled = false,
+                haveBeenDetected = false,
+                condition = condition,
+                confidenceRate = 0.0,
+                position = null,
+                size = null,
+                detectionSource = DetectionSource.NATIVE_SEMANTIC,
+                semanticFallbackReason = SemanticFallbackReason.MIXED_CONDITION_UNSUPPORTED,
+            )
+        }
         cachedScreenResults[condition.id]?.let {
             lastConditionReusedCache = true
             return it
@@ -199,6 +237,19 @@ internal class ConditionsVerifier(
     }
 
     private suspend fun verifyImageCondition(condition: ScreenCondition.Image): ProcessedConditionResult.Screen {
+        if (activeSemanticSnapshot != null) {
+            lastSemanticFallbackReason = SemanticFallbackReason.MIXED_CONDITION_UNSUPPORTED
+            return ProcessedConditionResult.Screen(
+                isFulfilled = false,
+                haveBeenDetected = false,
+                condition = condition,
+                confidenceRate = 0.0,
+                position = null,
+                size = null,
+                detectionSource = DetectionSource.NATIVE_SEMANTIC,
+                semanticFallbackReason = SemanticFallbackReason.MIXED_CONDITION_UNSUPPORTED,
+            )
+        }
         cachedScreenResults[condition.id]?.let {
             lastConditionReusedCache = true
             return it
@@ -259,6 +310,43 @@ internal class ConditionsVerifier(
     }
 
     private fun verifyNumberCondition(condition: ScreenCondition.Number): ProcessedConditionResult.Screen {
+        activeSemanticSnapshot?.let { snapshot ->
+            val match = SemanticMatcher.matchNumber(
+                snapshot = snapshot,
+                condition = condition,
+                nowElapsedMs = elapsedRealtimeMs(),
+                expectedGeometryRevision = activeSemanticGeometryRevision,
+                budget = activeSemanticBudget,
+            )
+            if (match.requiresFallback) {
+                lastSemanticFallbackReason = match.fallbackReason
+                return ProcessedConditionResult.Screen(
+                    isFulfilled = false,
+                    haveBeenDetected = false,
+                    condition = condition,
+                    confidenceRate = 0.0,
+                    position = null,
+                    size = null,
+                    detectionSource = DetectionSource.NATIVE_SEMANTIC,
+                    semanticFallbackReason = match.fallbackReason,
+                )
+            }
+            val number = match.detectedNumber
+            val operandValue = condition.counterValue.getComparisonValue()
+            val fulfilled = match.isDetected && number != null && operandValue != null &&
+                condition.comparisonOperation.matches(number, operandValue)
+            return ProcessedConditionResult.Screen(
+                isFulfilled = fulfilled,
+                haveBeenDetected = match.isDetected && number != null,
+                condition = condition,
+                confidenceRate = match.confidenceRate,
+                position = if (fulfilled) match.position else null,
+                size = if (fulfilled) match.size else null,
+                detectedNumber = number,
+                detectionSource = DetectionSource.NATIVE_SEMANTIC,
+            )
+        }
+
         val detection = cachedNumberDetections[condition.id]?.also {
             lastConditionReusedCache = true
         } ?: run {
@@ -282,6 +370,38 @@ internal class ConditionsVerifier(
     }
 
     private fun verifyTextCondition(condition: ScreenCondition.Text): ProcessedConditionResult.Screen {
+        activeSemanticSnapshot?.let { snapshot ->
+            val match = SemanticMatcher.matchText(
+                snapshot = snapshot,
+                condition = condition,
+                nowElapsedMs = elapsedRealtimeMs(),
+                expectedGeometryRevision = activeSemanticGeometryRevision,
+                budget = activeSemanticBudget,
+            )
+            if (match.requiresFallback) {
+                lastSemanticFallbackReason = match.fallbackReason
+                return ProcessedConditionResult.Screen(
+                    isFulfilled = false,
+                    haveBeenDetected = false,
+                    condition = condition,
+                    confidenceRate = 0.0,
+                    position = null,
+                    size = null,
+                    detectionSource = DetectionSource.NATIVE_SEMANTIC,
+                    semanticFallbackReason = match.fallbackReason,
+                )
+            }
+            return ProcessedConditionResult.Screen(
+                isFulfilled = match.isDetected == condition.shouldBeDetected,
+                haveBeenDetected = match.isDetected,
+                condition = condition,
+                confidenceRate = match.confidenceRate,
+                position = match.position,
+                size = match.size,
+                detectionSource = DetectionSource.NATIVE_SEMANTIC,
+            )
+        }
+
         cachedScreenResults[condition.id]?.let {
             lastConditionReusedCache = true
             return it
