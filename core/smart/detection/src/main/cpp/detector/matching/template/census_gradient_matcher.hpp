@@ -170,8 +170,8 @@ namespace smartautoclicker {
         /** Branchless-bounds extraction when [row] has a padded trailing zero word. */
         inline uint64_t loadShiftedWordPadded(const uint64_t* row, int wordIdx, int shift) noexcept {
             const uint64_t lo = row[wordIdx];
-            const uint64_t hi = row[wordIdx + 1];
             if (shift == 0) return lo;
+            const uint64_t hi = row[wordIdx + 1];
             return (lo >> shift) | (hi << (64 - shift));
         }
 
@@ -463,10 +463,6 @@ namespace smartautoclicker {
             std::vector<uint16_t> fineY;
             std::vector<uint8_t> fineBits;
             std::vector<uint8_t> fineMask;
-
-            // Full-resolution bit-packed descriptors for fast SIMD localized checks
-            std::vector<uint8_t> l2PackedBits;
-            std::vector<uint8_t> l2PackedMask;
         };
 
         /**
@@ -484,7 +480,9 @@ namespace smartautoclicker {
             tmpl.width = width;
             tmpl.height = height;
 
-            if (width < config.minTemplateDim || height < config.minTemplateDim || !src) {
+            if (width < config.minTemplateDim || height < config.minTemplateDim ||
+                width < 16 || height < 16 || !src ||
+                (channels != 1 && channels != 3 && channels != 4)) {
                 tmpl.tooSmall = true;
                 tmpl.byteSize = sizeof(PreparedCensusTemplate);
                 return tmpl;
@@ -558,7 +556,7 @@ namespace smartautoclicker {
             }
 
             // Build L1 fine active pixel list (stride 2 on large templates keeps verification O(1) bounded!)
-            const int l1Stride = (width * height > 20000) ? 2 : 1;
+            const int l1Stride = (static_cast<int64_t>(width) * height > 20000) ? 2 : 1;
             const int fThr = static_cast<int>(config.fineGradThreshold);
             tmpl.fineActiveBits = 0;
             for (int y = 1; y < height - 1; y += l1Stride) {
@@ -623,8 +621,7 @@ namespace smartautoclicker {
             tmpl.byteSize = sizeof(PreparedCensusTemplate)
                     + tmpl.coarseSparse.size() * sizeof(SparseMaskWord)
                     + tmpl.midSparse.size() * sizeof(SparseMaskWord)
-                    + tmpl.fineX.size() * (sizeof(uint16_t) * 2 + sizeof(uint8_t) * 2)
-                    + tmpl.l2PackedBits.size() + tmpl.l2PackedMask.size();
+                    + tmpl.fineX.size() * (sizeof(uint16_t) * 2 + sizeof(uint8_t) * 2);
             return tmpl;
         }
 
@@ -638,6 +635,7 @@ namespace smartautoclicker {
             int height = 0;
             int w2 = 0, h2 = 0;
             int w4 = 0, h4 = 0;
+            uint8_t cachedMinScreenGrad = 0;
             bool valid = false;
             size_t byteSize = 0;
 
@@ -652,6 +650,7 @@ namespace smartautoclicker {
             void clear() {
                 frameId = 0;
                 width = height = w2 = h2 = w4 = h4 = 0;
+                cachedMinScreenGrad = 0;
                 valid = false;
                 b2Valid = false;
                 byteSize = 0;
@@ -673,11 +672,16 @@ namespace smartautoclicker {
                     bool isBgrOrder,
                     size_t maxCacheBytes,
                     uint8_t minScreenGrad = 2) {
-                if (valid && frameId == newFrameId && width == srcW && height == srcH) {
+                if (maxCacheBytes == 0) {
+                    clear();
+                    return false;
+                }
+                if (valid && frameId == newFrameId && width == srcW && height == srcH &&
+                    cachedMinScreenGrad == minScreenGrad && byteSize <= maxCacheBytes) {
                     return true;
                 }
                 clear();
-                if (!src || srcW < 16 || srcH < 16) return false;
+                if (!src || srcW < 16 || srcH < 16 || (channels != 1 && channels != 3 && channels != 4)) return false;
 
                 const int estW2 = srcW / 2;
                 const int estH2 = srcH / 2;
@@ -686,7 +690,7 @@ namespace smartautoclicker {
                 const size_t estBytes = static_cast<size_t>(estW2) * estH2
                         + static_cast<size_t>(estW4) * estH4
                         + static_cast<size_t>(2) * 4 * estH4 * ((estW4 + 63) / 64 + 1) * sizeof(uint64_t);
-                if (maxCacheBytes > 0 && estBytes > maxCacheBytes) {
+                if (estBytes > maxCacheBytes) {
                     return false;
                 }
 
@@ -697,6 +701,7 @@ namespace smartautoclicker {
                 frameId = newFrameId;
                 width = srcW;
                 height = srcH;
+                cachedMinScreenGrad = minScreenGrad;
                 valid = true;
                 b2Valid = false;
                 byteSize = estBytes;
@@ -704,9 +709,9 @@ namespace smartautoclicker {
             }
 
             void ensureL2BitPlanes(size_t maxCacheBytes, uint8_t minScreenGrad = 2) {
-                if (b2Valid || !valid || w2 < 4 || h2 < 4) return;
+                if (b2Valid || !valid || w2 < 4 || h2 < 4 || maxCacheBytes == 0) return;
                 const size_t b2Bytes = static_cast<size_t>(2) * 4 * h2 * ((w2 + 63) / 64 + 1) * sizeof(uint64_t);
-                if (maxCacheBytes > 0 && byteSize + b2Bytes > maxCacheBytes) {
+                if (b2Bytes > maxCacheBytes || byteSize > maxCacheBytes - b2Bytes) {
                     return;
                 }
                 buildBitPlanes4(g2.data(), w2, h2, static_cast<size_t>(w2), minScreenGrad, b2, &a2, nullptr);
@@ -780,7 +785,8 @@ namespace smartautoclicker {
                 return res;
             }
             if (roiX < 0 || roiY < 0 || roiW <= 0 || roiH <= 0 ||
-                roiX + roiW > pyramid.width || roiY + roiH > pyramid.height ||
+                roiW > pyramid.width || roiH > pyramid.height ||
+                roiX > pyramid.width - roiW || roiY > pyramid.height - roiH ||
                 roiW < tmpl.width || roiH < tmpl.height) {
                 res.fellBack = true;
                 res.fallbackReason = CensusFallbackReason::InvalidRoi;

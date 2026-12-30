@@ -52,9 +52,23 @@ size_t Detector::getPreparedTemplateCacheCount() const {
 }
 
 void Detector::setCensusMatcherConfig(const CensusConfig& config) {
+    const bool templateDescriptorChanged =
+            censusConfig.minTemplateDim != config.minTemplateDim ||
+            censusConfig.coarseGradThreshold != config.coarseGradThreshold ||
+            censusConfig.midGradThreshold != config.midGradThreshold ||
+            censusConfig.fineGradThreshold != config.fineGradThreshold ||
+            censusConfig.minCoarseActiveBits != config.minCoarseActiveBits ||
+            censusConfig.minFineActiveBits != config.minFineActiveBits;
+    const bool screenDescriptorChanged =
+            censusConfig.minScreenGrad != config.minScreenGrad ||
+            config.maxScreenCacheBytes < censusScreenPyramid.byteSize;
+
     censusConfig = config;
     censusTemplates.setMaxBytes(config.enabled ? config.maxTemplateCacheBytes : 0);
-    if (!config.enabled) {
+    if (!config.enabled || templateDescriptorChanged) {
+        censusTemplates.clear();
+    }
+    if (!config.enabled || screenDescriptorChanged) {
         censusScreenPyramid.clear();
     }
 }
@@ -90,17 +104,25 @@ TemplateMatchingResult* Detector::detectImageWithCensus(
 ) {
     lastCensusResult = CensusMatchResult{};
 
-    if (!censusConfig.enabled) {
+    const auto fallbackOrEmpty = [&](CensusFallbackReason reason) -> TemplateMatchingResult* {
         lastCensusResult.fellBack = true;
-        lastCensusResult.fallbackReason = CensusFallbackReason::Disabled;
+        lastCensusResult.fallbackReason = reason;
+        if (!conditionMat || conditionMat->empty()) {
+            templateMatcher->reset();
+            return templateMatcher->getMatchingResults();
+        }
         return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+    };
+
+    if (!censusConfig.enabled) {
+        return fallbackOrEmpty(CensusFallbackReason::Disabled);
     }
 
     const cv::Mat& screenColor = screenImage->getColorMat();
-    if (screenColor.empty()) {
-        lastCensusResult.fellBack = true;
-        lastCensusResult.fallbackReason = CensusFallbackReason::InvalidRoi;
-        return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+    const int screenChannels = screenColor.channels();
+    if (screenColor.empty() || screenColor.depth() != CV_8U ||
+        (screenChannels != 1 && screenChannels != 3 && screenChannels != 4)) {
+        return fallbackOrEmpty(CensusFallbackReason::InvalidRoi);
     }
 
     const bool pyrOk = censusScreenPyramid.build(
@@ -109,23 +131,22 @@ TemplateMatchingResult* Detector::detectImageWithCensus(
             screenColor.cols,
             screenColor.rows,
             screenColor.step,
-            screenColor.channels(),
+            screenChannels,
             /*isBgrOrder=*/false,  // Android Bitmap / ScreenImage is RGBA
             censusConfig.maxScreenCacheBytes,
             censusConfig.minScreenGrad);
     if (!pyrOk) {
-        lastCensusResult.fellBack = true;
-        lastCensusResult.fallbackReason = CensusFallbackReason::CacheBudgetExceeded;
-        return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+        return fallbackOrEmpty(CensusFallbackReason::CacheBudgetExceeded);
     }
 
     const census_detail::PreparedCensusTemplate* tmpl = censusTemplates.get(cacheKey);
     census_detail::PreparedCensusTemplate localTmpl;
     if (!tmpl || tmpl->width != targetConditionWidth || tmpl->height != targetConditionHeight) {
-        if (!conditionMat || conditionMat->empty() || targetConditionWidth <= 0 || targetConditionHeight <= 0) {
-            lastCensusResult.fellBack = true;
-            lastCensusResult.fallbackReason = CensusFallbackReason::InvalidRoi;
-            return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+        tmpl = nullptr;
+        if (!conditionMat || conditionMat->empty() || conditionMat->depth() != CV_8U ||
+            (conditionMat->channels() != 1 && conditionMat->channels() != 3 && conditionMat->channels() != 4) ||
+            targetConditionWidth <= 0 || targetConditionHeight <= 0) {
+            return fallbackOrEmpty(CensusFallbackReason::InvalidRoi);
         }
 
         cv::Mat resized;
@@ -154,9 +175,7 @@ TemplateMatchingResult* Detector::detectImageWithCensus(
     }
 
     if (!tmpl) {
-        lastCensusResult.fellBack = true;
-        lastCensusResult.fallbackReason = CensusFallbackReason::CacheBudgetExceeded;
-        return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+        return fallbackOrEmpty(CensusFallbackReason::CacheBudgetExceeded);
     }
 
     lastCensusResult = census_detail::match(
@@ -164,7 +183,7 @@ TemplateMatchingResult* Detector::detectImageWithCensus(
             *tmpl,
             screenColor.data,
             screenColor.step,
-            screenColor.channels(),
+            screenChannels,
             /*isBgrOrder=*/false,
             roi.x,
             roi.y,
@@ -174,7 +193,7 @@ TemplateMatchingResult* Detector::detectImageWithCensus(
             censusConfig);
 
     if (lastCensusResult.fellBack) {
-        return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+        return fallbackOrEmpty(lastCensusResult.fallbackReason);
     }
 
     templateMatcher->reset();

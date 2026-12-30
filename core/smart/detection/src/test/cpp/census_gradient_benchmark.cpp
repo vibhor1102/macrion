@@ -194,7 +194,8 @@ int main() {
     const cv::Mat contrast = cv::imread("core/smart/detection/src/androidTest/assets/fixtures/03_contrast_colors_backgrounds.png", cv::IMREAD_COLOR);
     const cv::Mat effects = cv::imread("core/smart/detection/src/androidTest/assets/fixtures/04_outlines_shadows_effects.png", cv::IMREAD_COLOR);
 
-    if (screen1.empty() || cond1.empty() || hud.empty()) {
+    if (screen1.empty() || cond1.empty() || cond1Gray.empty() || hud.empty() ||
+        fonts.empty() || contrast.empty() || effects.empty()) {
         std::cerr << "Failed to load repo fixtures.\n";
         return 1;
     }
@@ -249,22 +250,33 @@ int main() {
     printScenario("dist: duplicated exact target", dupScene, hudCrop, true, 100, 300, 20, cfg);
 
     // Performance benchmark against OpenCV 4.13
-    std::cout << "\n=== PERFORMANCE BENCHMARK (15 iterations, p50 / p95 ms) ===\n";
+    std::cout << "\n=== PERFORMANCE BENCHMARK (15 iterations, p50 / p95 ms; Census excludes cached prepareTemplate) ===\n";
     auto benchPair = [&](const std::string& label, const cv::Mat& scr, const cv::Mat& t) {
-        std::vector<double> ocv1, ocv8, cenCold, cenWarm;
+        std::vector<double> ocv1, ocv1Warm, ocv8, cenCold, cenWarm;
         ScreenCensusPyramid pyr;
         const PreparedCensusTemplate pt = prepareTemplate(t.data, t.cols, t.rows, t.step, t.channels(), true, cfg);
+        cv::Mat scrGray, tGray, res;
+        cv::cvtColor(scr, scrGray, scr.channels() == 4 ? cv::COLOR_BGRA2GRAY : cv::COLOR_BGR2GRAY);
+        cv::cvtColor(t, tGray, t.channels() == 4 ? cv::COLOR_BGRA2GRAY : cv::COLOR_BGR2GRAY);
         // Warmup
         runOpenCv(scr, t, 20, 1);
-        pyr.build(999, scr.data, scr.cols, scr.rows, scr.step, scr.channels(), true, cfg.maxScreenCacheBytes);
+        pyr.build(999, scr.data, scr.cols, scr.rows, scr.step, scr.channels(), true, cfg.maxScreenCacheBytes, cfg.minScreenGrad);
         match(pyr, pt, scr.data, scr.step, scr.channels(), true, 0, 0, scr.cols, scr.rows, 20, cfg);
 
         for (int i = 0; i < 15; ++i) {
             ocv1.push_back(runOpenCv(scr, t, 20, 1).ms);
             ocv8.push_back(runOpenCv(scr, t, 20, 8).ms);
 
+            cv::setNumThreads(1);
+            const auto tgw0 = std::chrono::steady_clock::now();
+            cv::matchTemplate(scrGray, tGray, res, cv::TM_CCOEFF_NORMED);
+            double maxVal; cv::Point maxLoc;
+            cv::minMaxLoc(res, nullptr, &maxVal, nullptr, &maxLoc);
+            const auto tgw1 = std::chrono::steady_clock::now();
+            ocv1Warm.push_back(std::chrono::duration<double, std::milli>(tgw1 - tgw0).count());
+
             const auto tc0 = std::chrono::steady_clock::now();
-            pyr.build(static_cast<uint64_t>(i + 1), scr.data, scr.cols, scr.rows, scr.step, scr.channels(), true, cfg.maxScreenCacheBytes);
+            pyr.build(static_cast<uint64_t>(i + 1), scr.data, scr.cols, scr.rows, scr.step, scr.channels(), true, cfg.maxScreenCacheBytes, cfg.minScreenGrad);
             match(pyr, pt, scr.data, scr.step, scr.channels(), true, 0, 0, scr.cols, scr.rows, 20, cfg);
             const auto tc1 = std::chrono::steady_clock::now();
             cenCold.push_back(std::chrono::duration<double, std::milli>(tc1 - tc0).count());
@@ -275,15 +287,17 @@ int main() {
             cenWarm.push_back(std::chrono::duration<double, std::milli>(tw1 - tw0).count());
         }
         const double p50_1 = percentile(ocv1, 0.5), p95_1 = percentile(ocv1, 0.95);
+        const double p50_1w = percentile(ocv1Warm, 0.5), p95_1w = percentile(ocv1Warm, 0.95);
         const double p50_8 = percentile(ocv8, 0.5), p95_8 = percentile(ocv8, 0.95);
         const double p50_c = percentile(cenCold, 0.5), p95_c = percentile(cenCold, 0.95);
         const double p50_w = percentile(cenWarm, 0.5), p95_w = percentile(cenWarm, 0.95);
 
         std::cout << label << "\n"
-                  << "  OpenCV 4.13 (1 thr): p50=" << p50_1 << " ms  p95=" << p95_1 << " ms\n"
-                  << "  OpenCV 4.13 (8 thr): p50=" << p50_8 << " ms  p95=" << p95_8 << " ms\n"
-                  << "  Census cold (pyr+m): p50=" << p50_c << " ms  p95=" << p95_c << " ms  (" << std::setprecision(1) << (p50_1 / p50_c) << "x vs 1t, " << (p50_8 / p50_c) << "x vs 8t)\n"
-                  << "  Census warm (match): p50=" << std::setprecision(3) << p50_w << " ms  p95=" << p95_w << " ms  (" << std::setprecision(1) << (p50_1 / p50_w) << "x vs 1t, " << (p50_8 / p50_w) << "x vs 8t)\n"
+                  << "  OpenCV 4.13 (1 thr cold): p50=" << p50_1 << " ms  p95=" << p95_1 << " ms\n"
+                  << "  OpenCV 4.13 (1 thr warm): p50=" << p50_1w << " ms  p95=" << p95_1w << " ms\n"
+                  << "  OpenCV 4.13 (8 thr cold): p50=" << p50_8 << " ms  p95=" << p95_8 << " ms\n"
+                  << "  Census cold (pyr+m):      p50=" << p50_c << " ms  p95=" << p95_c << " ms  (" << std::setprecision(1) << (p50_1 / p50_c) << "x vs 1t, " << (p50_8 / p50_c) << "x vs 8t)\n"
+                  << "  Census warm (match):      p50=" << std::setprecision(3) << p50_w << " ms  p95=" << p95_w << " ms  (" << std::setprecision(1) << (p50_1w / p50_w) << "x vs 1t-warm)\n"
                   << "  Memory: pyramid=" << (pyr.byteSize / 1024) << " KiB, tmplDesc=" << pt.byteSize << " B\n";
     };
 
@@ -305,22 +319,31 @@ int main() {
         ptmpls.push_back(prepareTemplate(t.data, t.cols, t.rows, t.step, t.channels(), true, cfg));
         tmpls.push_back(std::move(t));
     }
-    std::vector<double> multiOcv, multiCen;
+    std::vector<double> multiOcv1, multiOcv8, multiCen;
     ScreenCensusPyramid mpyr;
+    // Warmup both OpenCV and Census
+    mpyr.build(99, hud.data, hud.cols, hud.rows, hud.step, hud.channels(), true, cfg.maxScreenCacheBytes, cfg.minScreenGrad);
+    match(mpyr, ptmpls[0], hud.data, hud.step, hud.channels(), true, 0, 0, hud.cols, hud.rows, 20, cfg);
+    runOpenCv(hud, tmpls[0], 20, 1);
+
     for (int iter = 0; iter < 5; ++iter) {
-        const auto to0 = std::chrono::steady_clock::now();
-        cv::setNumThreads(1);
-        cv::Mat sg;
-        cv::cvtColor(hud, sg, cv::COLOR_BGR2GRAY);
-        for (const auto& t : tmpls) {
-            cv::Mat tg, res;
-            cv::cvtColor(t, tg, cv::COLOR_BGR2GRAY);
-            cv::matchTemplate(sg, tg, res, cv::TM_CCOEFF_NORMED);
-            double maxVal; cv::Point maxLoc;
-            cv::minMaxLoc(res, nullptr, &maxVal, nullptr, &maxLoc);
-        }
-        const auto to1 = std::chrono::steady_clock::now();
-        multiOcv.push_back(std::chrono::duration<double, std::milli>(to1 - to0).count());
+        const auto runMultiOcv = [&](int threads) {
+            const auto t0 = std::chrono::steady_clock::now();
+            cv::setNumThreads(threads);
+            cv::Mat sg;
+            cv::cvtColor(hud, sg, cv::COLOR_BGR2GRAY);
+            for (const auto& t : tmpls) {
+                cv::Mat tg, res;
+                cv::cvtColor(t, tg, cv::COLOR_BGR2GRAY);
+                cv::matchTemplate(sg, tg, res, cv::TM_CCOEFF_NORMED);
+                double maxVal; cv::Point maxLoc;
+                cv::minMaxLoc(res, nullptr, &maxVal, nullptr, &maxLoc);
+            }
+            const auto t1 = std::chrono::steady_clock::now();
+            return std::chrono::duration<double, std::milli>(t1 - t0).count();
+        };
+        multiOcv1.push_back(runMultiOcv(1));
+        multiOcv8.push_back(runMultiOcv(8));
 
         const auto tc0 = std::chrono::steady_clock::now();
         mpyr.build(static_cast<uint64_t>(iter + 100), hud.data, hud.cols, hud.rows, hud.step, hud.channels(), true, cfg.maxScreenCacheBytes, cfg.minScreenGrad);
@@ -330,10 +353,12 @@ int main() {
         const auto tc1 = std::chrono::steady_clock::now();
         multiCen.push_back(std::chrono::duration<double, std::milli>(tc1 - tc0).count());
     }
-    const double mo = percentile(multiOcv, 0.5);
+    const double mo1 = percentile(multiOcv1, 0.5);
+    const double mo8 = percentile(multiOcv8, 0.5);
     const double mc = percentile(multiCen, 0.5);
-    std::cout << "  OpenCV 4.13 (1 thr, 8 tmpls): p50=" << mo << " ms\n"
-              << "  Census (1 pyr + 8 matches):   p50=" << mc << " ms  (" << std::setprecision(1) << (mo / mc) << "x speedup)\n";
+    std::cout << "  OpenCV 4.13 (1 thr, 8 tmpls): p50=" << mo1 << " ms\n"
+              << "  OpenCV 4.13 (8 thr, 8 tmpls): p50=" << mo8 << " ms\n"
+              << "  Census (1 pyr + 8 matches):   p50=" << mc << " ms  (" << std::setprecision(1) << (mo1 / mc) << "x vs 1t, " << (mo8 / mc) << "x vs 8t)\n";
 
     return 0;
 }
