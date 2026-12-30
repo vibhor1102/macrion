@@ -16,7 +16,12 @@
  */
 #include <opencv2/imgproc/imgproc.hpp>
 #include <opencv2/imgproc/imgproc_c.h>
+#include <chrono>
+#include <cmath>
 #include <stdexcept>
+#if defined(NCNN_VULKAN) && NCNN_VULKAN
+#include <gpu.h>
+#endif
 
 #include "text_detector.hpp"
 #include "paddle_db_crop.hpp"
@@ -41,9 +46,93 @@ bool TextDetector::init(const std::string& modelPath) {
         return false;
     }
 
+    modelDirPath = modelPath;
     isInitialized = true;
     return true;
 }
+
+bool TextDetector::configureVulkan(const OcrBackendConfig& config) {
+    backendDispatcher_.setConfig(config);
+    backendDispatcher_.resetTelemetry();
+#if defined(NCNN_VULKAN) && NCNN_VULKAN
+    ncnnVulkanDetector.reset();
+    backendDispatcher_.markGpuContextWarm(false, 0);
+    vulkanDeviceIndex = -1;
+
+    if (!config.vulkanOptIn) {
+        backendDispatcher_.setGpuCaps({});
+        return false;
+    }
+
+    const int gpuCount = ncnn::get_gpu_count();
+    OcrGpuDeviceCaps caps;
+    for (int i = 0; i < gpuCount; ++i) {
+        const ncnn::GpuInfo& info = ncnn::get_gpu_info(i);
+        // ncnn::GpuInfo::type(): 0=discrete, 1=integrated, 2=virtual, 3=cpu
+        // (note: raw Vulkan VK_PHYSICAL_DEVICE_TYPE_CPU is 4).
+        const bool isSoftware = (static_cast<int>(info.type()) == 3);
+        if (config.rejectSoftwareGpu && isSoftware) continue;
+        caps.available = true;
+        caps.isSoftwareDevice = isSoftware;
+        caps.supportsFp16Storage = info.support_fp16_storage();
+        caps.computeQueueCount = static_cast<int>(info.compute_queue_count());
+        vulkanDeviceIndex = i;
+        break;
+    }
+    backendDispatcher_.setGpuCaps(caps);
+    return caps.available;
+#else
+    (void)config;
+    return false;
+#endif
+}
+
+#if defined(NCNN_VULKAN) && NCNN_VULKAN
+TextDetector::VulkanOutputStatus TextDetector::validateVulkanOutput(const ncnn::Mat& output) {
+    if (output.empty() || output.c != 1 || output.elempack != 1 ||
+            output.elemsize != sizeof(float) ||
+            (output.dims != 2 && output.dims != 3)) {
+        return VulkanOutputStatus::InvalidShape;
+    }
+    const int count = output.w * output.h;
+    const float* data = output.channel(0);
+    for (int i = 0; i < count; ++i) {
+        if (!std::isfinite(data[i])) return VulkanOutputStatus::NonFinite;
+    }
+    return VulkanOutputStatus::Ok;
+}
+
+bool TextDetector::ensureVulkanDetector(OcrPrecision precision) const {
+    if (ncnnVulkanDetector && vulkanLoadedPrecision == precision) return true;
+    if (modelDirPath.empty() || vulkanDeviceIndex < 0) return false;
+    if (backendDispatcher_.config().estimatedVulkanContextBytes >
+            backendDispatcher_.config().maxVulkanMemoryBudgetBytes) {
+        return false;
+    }
+
+    auto vkNet = std::make_unique<ncnn::Net>();
+    vkNet->opt.use_vulkan_compute = true;
+    vkNet->opt.lightmode = true;
+    vkNet->opt.use_fp16_packed = false;
+    vkNet->opt.use_fp16_storage = (precision == OcrPrecision::Fp16Storage);
+    // Intentionally keep FP32 arithmetic: full FP16 arithmetic produced NaN
+    // corruption in production DBNet on Intel UHD 620.
+    vkNet->opt.use_fp16_arithmetic = false;
+    vkNet->set_vulkan_device(vulkanDeviceIndex);
+
+    const std::string paramPath = modelDirPath + "/det.ncnn.param";
+    const std::string binPath = modelDirPath + "/det.ncnn.bin";
+    if (vkNet->load_param(paramPath.c_str()) != 0 || vkNet->load_model(binPath.c_str()) != 0) {
+        LOGE("TextDetector", "Can't load Vulkan detection model from %s", modelDirPath.c_str());
+        return false;
+    }
+
+    ncnnVulkanDetector = std::move(vkNet);
+    vulkanLoadedPrecision = precision;
+    backendDispatcher_.markGpuContextWarm(true, backendDispatcher_.config().estimatedVulkanContextBytes);
+    return true;
+}
+#endif
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
     // Resize screen image for optimal detection, then center inside a
@@ -137,11 +226,57 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
     // Normalize
     input.substract_mean_normalize(meanVals, normVals);
 
+#if defined(NCNN_VULKAN) && NCNN_VULKAN
+    const OcrBackendDecision decision = backendDispatcher_.selectBackend(paddedRgb.cols, paddedRgb.rows);
+    if (decision.backend == OcrBackend::Vulkan) {
+        if (ensureVulkanDetector(decision.precision)) {
+            const auto t0 = std::chrono::steady_clock::now();
+            ncnn::Extractor vkExtractor = ncnnVulkanDetector->create_extractor();
+            const bool inferOk =
+                    vkExtractor.input("in0", input) == 0 &&
+                    vkExtractor.extract("out0", output) == 0;
+            const auto t1 = std::chrono::steady_clock::now();
+            const int64_t durationUs =
+                    std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+            const VulkanOutputStatus status = inferOk
+                    ? validateVulkanOutput(output)
+                    : VulkanOutputStatus::InvalidShape;
+            if (status == VulkanOutputStatus::Ok) {
+                backendDispatcher_.recordOutcome(
+                        OcrBackend::Vulkan, decision.precision,
+                        paddedRgb.cols, paddedRgb.rows, durationUs, true, false);
+                return;
+            }
+            const bool nonFinite = (status == VulkanOutputStatus::NonFinite);
+            backendDispatcher_.recordOutcome(
+                    OcrBackend::Vulkan, decision.precision,
+                    paddedRgb.cols, paddedRgb.rows, durationUs, false, nonFinite);
+            output.release();
+        } else {
+            backendDispatcher_.recordOutcome(
+                    OcrBackend::Vulkan, decision.precision,
+                    paddedRgb.cols, paddedRgb.rows, 0, false, false);
+        }
+    }
+
+    const auto cpuStart = std::chrono::steady_clock::now();
+    ncnn::Extractor extractor = ncnnDetector->create_extractor();
+    if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+        throw std::runtime_error("OCR text detection inference failed");
+    }
+    const auto cpuEnd = std::chrono::steady_clock::now();
+    const int64_t cpuDurationUs =
+            std::chrono::duration_cast<std::chrono::microseconds>(cpuEnd - cpuStart).count();
+    backendDispatcher_.recordOutcome(
+            OcrBackend::Cpu, OcrPrecision::Fp32,
+            paddedRgb.cols, paddedRgb.rows, cpuDurationUs, true, false);
+#else
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
     if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
         throw std::runtime_error("OCR text detection inference failed");
     }
+#endif
     if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
             (output.dims != 2 && output.dims != 3)) {
         throw std::runtime_error("OCR text detection returned an invalid score map");
