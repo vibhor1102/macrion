@@ -22,6 +22,7 @@ import androidx.annotation.VisibleForTesting
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.display.recorder.FrameTileGrid
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -89,11 +90,29 @@ internal class ScenarioProcessor(
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
     )
+    private val scalingManager = scalingManager
     private var pendingScreenFrame: Bitmap? = null
+    private var pendingTileGrid: FrameTileGrid? = null
 
     private fun ensureScreenBitmapBound() {
         val frame = pendingScreenFrame ?: return
         if (activeScreenBitmap === frame) return
+        val grid = pendingTileGrid
+        if (grid != null) {
+            imageDetector.setScreenTileGrid(
+                frameGen = grid.frameGeneration,
+                epoch = grid.epoch,
+                width = grid.width,
+                height = grid.height,
+                gridW = grid.gridW,
+                gridH = grid.gridH,
+                frameMaxVersion = grid.frameMaxVersion,
+                rowMaxVersion = grid.copyRowMaxVersion(),
+                tileVersion = grid.copyTileVersion(),
+            )
+        } else {
+            imageDetector.clearScreenTileGrid()
+        }
         imageDetector.setScreenBitmap(frame, processingTag)
         activeScreenBitmap = frame
     }
@@ -108,14 +127,42 @@ internal class ScenarioProcessor(
         canDispatchFixedGesture = canDispatchFixedGesture,
     )
 
+    private var compiledPlan: CompiledScenarioPlan? = null
+
+    /** Controls experimental compiled CSE + cost-ordered evaluation (false = exact baseline). */
+    var experimentalCompiledDataflowEnabled: Boolean
+        get() = conditionsVerifier.experimentalCompiledDataflowEnabled
+        set(value) {
+            conditionsVerifier.experimentalCompiledDataflowEnabled = value
+        }
+
+    private fun rebuildCompiledPlan() {
+        val allEvents = ArrayList<Event>(
+            processingState.getScreenEvents().size + processingState.getTriggerEvents().size
+        ).apply {
+            addAll(processingState.getTriggerEvents())
+            addAll(processingState.getScreenEvents())
+        }
+        val plan = CompiledScenarioPlan.compile(
+            events = allEvents,
+            scalingManager = scalingManager,
+            supportsPreparedCache = imageDetector.supportsPreparedTemplateCache(),
+        )
+        compiledPlan = plan
+        conditionsVerifier.attachCompiledPlan(plan)
+    }
+
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
+        rebuildCompiledPlan()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.attachCompiledPlan(null)
+        compiledPlan = null
         imageDetector.clearPreparedTemplates()
         processingState.onProcessingStopped()
     }
@@ -123,19 +170,26 @@ internal class ScenarioProcessor(
     fun onCaptureGeometryChanged() {
         conditionsVerifier.clearScreenResults()
         imageDetector.clearPreparedTemplates()
+        rebuildCompiledPlan()
         processingState.clearScreenConditionResults()
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
-    suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null)
+    suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null, tileGrid = null)
 
     /**
      * Evaluate trigger and screen events for one captured frame.
      *
      * When [frameGeneration] matches the previous call and geometry/state were not invalidated, unchanged
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
+     * When an immutable [tileGrid] snapshot is also provided, per-condition dirty-tile reuse skips re-evaluating
+     * unchanged ROIs across frames.
      */
-    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+    suspend fun process(
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+        tileGrid: FrameTileGrid? = null,
+    ) {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
@@ -146,7 +200,7 @@ internal class ScenarioProcessor(
             processingState.snapshotPendingBroadcasts()
             if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
             if (canDispatchGesture?.invoke() == false) return
-            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration, tileGrid)
             actionExecutor.onScenarioLoopFinished()
         } finally {
             progressListener?.onFrameProcessingCompleted()
@@ -164,23 +218,32 @@ internal class ScenarioProcessor(
             if (triggerEvent.conditions.isEmpty()) continue
 
             progressListener?.onEventProcessingStarted(triggerEvent)
+            val eventPlan = compiledPlan?.eventPlan(triggerEvent.id)
             val results = conditionsVerifier.verifyConditions(
                 operator = triggerEvent.conditionOperator,
                 conditions = triggerEvent.conditions,
+                eventPlan = eventPlan,
             )
             val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
             val conditionResults = progressListener?.let { results.getAllTriggerConditionsResults() }.orEmpty()
             progressListener?.onEventProcessingCompleted(triggerEvent, results.fulfilled == true, conditionResults)
             if (results.fulfilled == true) {
                 val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
-                if (executed) processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
+                if (executed) {
+                    processingState.invalidateConditionResults(eventPlan?.conditionIds ?: triggerEvent.conditions.map { it.id })
+                }
             }
         }
     }
 
-    private suspend fun processScreenEvents(screenFrame: Bitmap, frameGeneration: Long?) {
-        conditionsVerifier.setFrameGeneration(frameGeneration)
+    private suspend fun processScreenEvents(
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+        tileGrid: FrameTileGrid?,
+    ) {
+        conditionsVerifier.setFrameGeneration(frameGeneration, tileGrid)
         pendingScreenFrame = screenFrame
+        pendingTileGrid = tileGrid
         activeScreenBitmap = null
 
         try {
@@ -199,9 +262,11 @@ internal class ScenarioProcessor(
                 if (processingState.isCooldownRunning(screenEvent)) continue
 
                 progressListener?.onEventProcessingStarted(screenEvent)
+                val eventPlan = compiledPlan?.eventPlan(screenEvent.id)
                 val results = conditionsVerifier.verifyConditions(
                     operator = screenEvent.conditionOperator,
                     conditions = screenEvent.conditions,
+                    eventPlan = eventPlan,
                 )
                 val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
                 val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
@@ -210,7 +275,7 @@ internal class ScenarioProcessor(
                     val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
                     if (!executed) break
                     processingState.startCooldownIfNeeded(screenEvent)
-                    val conditionIds = screenEvent.conditions.map { it.id }
+                    val conditionIds = eventPlan?.conditionIds ?: screenEvent.conditions.map { it.id }
                     processingState.invalidateConditionResults(conditionIds)
                     conditionsVerifier.invalidateScreenResults(conditionIds)
                     if (!screenEvent.keepDetecting) break
@@ -223,6 +288,7 @@ internal class ScenarioProcessor(
             val boundFrame = activeScreenBitmap
             activeScreenBitmap = null
             pendingScreenFrame = null
+            pendingTileGrid = null
             // Release the frame only if native detection actually bound it.
             if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
         }

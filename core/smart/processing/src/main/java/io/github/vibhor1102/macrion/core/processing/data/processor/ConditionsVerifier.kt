@@ -16,11 +16,13 @@
 package io.github.vibhor1102.macrion.core.processing.data.processor
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.display.recorder.FrameTileGrid
 import io.github.vibhor1102.macrion.core.detection.NumberFormatType as DetectionNumberFormatType
 import io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType as DomainNumberFormatType
 import io.github.vibhor1102.macrion.core.domain.model.AND
@@ -56,23 +58,83 @@ internal class ConditionsVerifier(
     private val onBeforeScreenDetection: (() -> Unit)? = null,
 ) {
 
+    /** Controls experimental per-condition cross-frame caching backed by [FrameTileGrid]. */
+    var experimentalTileGridEnabled: Boolean = true
+
+    /** Controls experimental compiled CSE + cost-ordered evaluation (false = exact baseline). */
+    var experimentalCompiledDataflowEnabled: Boolean = true
+
+    /** Optional compiled dataflow plan attached by [ScenarioProcessor]. */
+    private var compiledPlan: CompiledScenarioPlan? = null
+    /** Monotonic local frame epoch so identical queries deduplicate even when frameGeneration == null. */
+    private var localEpoch: Long = 0L
+
+    private data class CachedScreenEntry(
+        val result: ProcessedConditionResult.Screen,
+        val cachedAtGen: Long,
+        val gridEpoch: Long,
+        val detectionArea: Rect,
+        val threshold: Int,
+        val shouldBeDetected: Boolean,
+        val typeKey: String,
+    )
+
+    private data class CachedNumberEntry(
+        val detection: DetectionResult,
+        val cachedAtGen: Long,
+        val gridEpoch: Long,
+        val detectionArea: Rect,
+        val threshold: Int,
+    )
+
     /** List of results for the last call to verifyConditions. */
     private val verificationResults: ConditionsResults = ConditionsResults()
 
-    /** Monotonic generation of the frame whose screen detection results are currently cached. */
+    /** Monotonic generation of the frame currently being evaluated. */
     private var cachedFrameGeneration: Long? = null
-    /** Cached screen recognition results for [cachedFrameGeneration] (Color, Image, Text). */
-    private val cachedScreenResults: MutableMap<Identifier, ProcessedConditionResult.Screen> = mutableMapOf()
-    /** Cached raw OCR results for [cachedFrameGeneration] so counter comparisons stay fresh. */
-    private val cachedNumberDetections: MutableMap<Identifier, DetectionResult> = mutableMapOf()
+    /** Immutable dirty-tile snapshot for [cachedFrameGeneration], when available and enabled. */
+    private var currentTileGrid: FrameTileGrid? = null
+    /** Cached screen recognition results (Color, Image, Text). */
+    private val cachedScreenResults: MutableMap<Identifier, CachedScreenEntry> = mutableMapOf()
+    /** Cached raw OCR results so counter comparisons always re-evaluate freshly. */
+    private val cachedNumberDetections: MutableMap<Identifier, CachedNumberEntry> = mutableMapOf()
     /** Set when the current condition reused a cached recognition result instead of invoking native detection. */
     private var lastConditionReusedCache: Boolean = false
 
-    fun setFrameGeneration(frameGeneration: Long?) {
-        if (frameGeneration == null || frameGeneration != cachedFrameGeneration) {
+    fun attachCompiledPlan(plan: CompiledScenarioPlan?) {
+        compiledPlan = plan
+        plan?.clearAll()
+    }
+
+    fun setFrameGeneration(frameGeneration: Long?, tileGrid: FrameTileGrid? = null) {
+        if (frameGeneration == null) {
+            clearScreenResults()
+            localEpoch++
+            return
+        }
+
+        if (experimentalTileGridEnabled && tileGrid != null) {
+            val previousGrid = currentTileGrid
+            val previousGen = cachedFrameGeneration
+            if (previousGrid == null ||
+                previousGrid.epoch != tileGrid.epoch ||
+                (previousGen != null && frameGeneration < previousGen)
+            ) {
+                cachedScreenResults.clear()
+                cachedNumberDetections.clear()
+                compiledPlan?.clearAll()
+            }
+            cachedFrameGeneration = frameGeneration
+            currentTileGrid = tileGrid
+            return
+        }
+
+        if (currentTileGrid != null || frameGeneration != cachedFrameGeneration) {
             clearScreenResults()
             cachedFrameGeneration = frameGeneration
+            localEpoch++
         }
+        currentTileGrid = null
     }
 
     fun invalidateScreenResults(conditionIds: Collection<Identifier>) {
@@ -80,15 +142,46 @@ internal class ConditionsVerifier(
             cachedScreenResults.remove(id)
             cachedNumberDetections.remove(id)
         }
+        compiledPlan?.invalidateConditionIds(conditionIds)
     }
 
     fun clearScreenResults() {
         cachedFrameGeneration = null
+        currentTileGrid = null
         cachedScreenResults.clear()
         cachedNumberDetections.clear()
+        compiledPlan?.clearAll()
     }
 
-    suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
+    private fun isCacheEntryValid(
+        cachedAtGen: Long,
+        gridEpoch: Long,
+        cachedArea: Rect,
+        cachedThreshold: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): Boolean {
+        val currentGen = cachedFrameGeneration ?: return false
+        if (cachedThreshold != threshold || cachedArea != detectionArea) return false
+        val grid = if (experimentalTileGridEnabled) currentTileGrid else null
+        if (grid == null) {
+            return cachedAtGen == currentGen
+        }
+        return grid.isRoiCleanSince(detectionArea, cachedAtGen, gridEpoch)
+    }
+
+    private fun currentGridEpoch(): Long =
+        if (experimentalTileGridEnabled) currentTileGrid?.epoch ?: 0L else 0L
+
+    suspend fun verifyConditions(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        eventPlan: CompiledEventPlan? = null,
+    ): ConditionsResults {
+        val activePlan = if (experimentalCompiledDataflowEnabled) compiledPlan else null
+        if (activePlan != null && eventPlan != null) {
+            return verifyConditionsCompiled(operator, conditions, activePlan, eventPlan)
+        }
         verificationResults.reset()
         val verificationStartedAtMs = SystemClock.elapsedRealtime()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
@@ -132,6 +225,196 @@ internal class ConditionsVerifier(
 
         verificationResults.setFulfilledState(operator == AND)
         return verificationResults
+    }
+
+    /**
+     * Evaluates an event using its precompiled CSE query slots and cost-ordered schedule
+     * (Triggers < Color < Image < OCR), while flushing results into [verificationResults]
+     * strictly in original condition-list order so `getFirstScreenConditionDetectedResult()`
+     * matches the baseline verbatim.
+     */
+    private suspend fun verifyConditionsCompiled(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        plan: CompiledScenarioPlan,
+        eventPlan: CompiledEventPlan,
+    ): ConditionsResults {
+        verificationResults.reset()
+        val verificationStartedAtMs = SystemClock.elapsedRealtime()
+        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val orderedResults = arrayOfNulls<ProcessedConditionResult>(conditions.size)
+        val epoch = cachedFrameGeneration ?: localEpoch
+
+        var shortCircuited = false
+        var fulfilledState = (operator == AND)
+
+        for (step in eventPlan.evalOrder.indices) {
+            val idx = eventPlan.evalOrder[step]
+            val condition = conditions[idx]
+            val node = eventPlan.nodes[idx]
+            val conditionId = node.conditionId
+
+            val result: ProcessedConditionResult =
+                if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
+                    state.getCachedConditionResult(conditionId) ?: condition.toUnfulfilledConditionResult()
+                } else {
+                    val computed = debugReportTimingListener?.let { timingListener ->
+                        lastConditionReusedCache = false
+                        val startTimestampNs = SystemClock.elapsedRealtimeNanos()
+                        val r = verifyConditionCompiled(condition, node, plan, epoch, verificationStartedAtMs)
+                        if (!lastConditionReusedCache) {
+                            timingListener.onConditionChecked(
+                                conditionId = condition.getValidId(),
+                                durationNs = SystemClock.elapsedRealtimeNanos() - startTimestampNs,
+                                fulfilled = r.isFulfilled,
+                            )
+                        }
+                        r
+                    } ?: verifyConditionCompiled(condition, node, plan, epoch, verificationStartedAtMs)
+
+                    state.recordConditionRun(conditionId, currentTsNs, computed)
+                    computed
+                }
+
+            orderedResults[idx] = result
+
+            if (operator == OR && result.isFulfilled) {
+                fulfilledState = true
+                shortCircuited = true
+                break
+            }
+            if (operator == AND && !result.isFulfilled) {
+                fulfilledState = false
+                shortCircuited = true
+                break
+            }
+
+            currentCoroutineContext().ensureActive()
+        }
+
+        for (i in orderedResults.indices) {
+            val r = orderedResults[i] ?: continue
+            verificationResults.addResult(conditions[i].id, r)
+        }
+        verificationResults.setFulfilledState(if (shortCircuited) fulfilledState else (operator == AND))
+        return verificationResults
+    }
+
+    private suspend fun verifyConditionCompiled(
+        condition: Condition,
+        node: CompiledConditionNode,
+        plan: CompiledScenarioPlan,
+        epoch: Long,
+        verificationStartedAtMs: Long,
+    ): ProcessedConditionResult = when (condition) {
+        is TriggerCondition -> condition.toConditionResult(verifyTriggerCondition(condition, verificationStartedAtMs))
+        is ScreenCondition -> {
+            progressListener?.onScreenConditionProcessingStarted()
+            val screenResult = when (condition) {
+                is ScreenCondition.Color -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Color
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectColor(
+                                conditionColor = condition.color,
+                                detectionArea = scaling.detectionArea,
+                                threshold = condition.threshold,
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Image -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Image
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val width = scaling.imageArea.width()
+                    val height = scaling.imageArea.height()
+                    if (width <= 0 || height <= 0) {
+                        return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    }
+                    if (width > scaling.detectionArea.width() || height > scaling.detectionArea.height()) {
+                        return DetectionResult().toConditionResult(condition).also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            val cacheKey = node.templateCacheKey
+                            val preparedHit = if (cacheKey != null) {
+                                onBeforeScreenDetection?.invoke()
+                                imageDetector.detectPreparedImage(
+                                    cacheKey = cacheKey,
+                                    conditionWidth = width,
+                                    conditionHeight = height,
+                                    detectionArea = scaling.detectionArea,
+                                    threshold = condition.threshold,
+                                )
+                            } else null
+                            (preparedHit ?: run {
+                                val bitmap = bitmapSupplier(condition.path, width, height)
+                                    ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                                onBeforeScreenDetection?.invoke()
+                                if (cacheKey != null) {
+                                    imageDetector.prepareAndDetectImage(
+                                        cacheKey = cacheKey,
+                                        conditionBitmap = bitmap,
+                                        conditionWidth = width,
+                                        conditionHeight = height,
+                                        detectionArea = scaling.detectionArea,
+                                        threshold = condition.threshold,
+                                    )
+                                } else {
+                                    imageDetector.detectImage(
+                                        conditionBitmap = bitmap,
+                                        conditionWidth = width,
+                                        conditionHeight = height,
+                                        detectionArea = scaling.detectionArea,
+                                        threshold = condition.threshold,
+                                    )
+                                }
+                            }).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Text -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Text
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectText(
+                                conditionText = condition.text,
+                                recognitionModelId = condition.alphabet.name,
+                                detectionArea = scaling.detectionArea,
+                                threshold = 100 - condition.threshold.coerceIn(0, 100),
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Number -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Number
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectNumber(
+                                detectionArea = scaling.detectionArea,
+                                threshold = condition.threshold,
+                                numberFormatType = condition.numberFormatType.toDetectionNumberFormatType(),
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    val number = raw.numberDetected
+                    if (!raw.isDetected || number == null) {
+                        raw.toUnmatchedOcrConditionResult(condition)
+                    } else {
+                        val operandValue = condition.counterValue.getComparisonValue()
+                        if (operandValue == null) raw.toUnmatchedOcrConditionResult(condition)
+                        else raw.toConditionResult(condition, condition.comparisonOperation.matches(number, operandValue))
+                    }
+                }
+            }
+            progressListener?.onScreenConditionProcessingCompleted(screenResult)
+            screenResult
+        }
     }
 
     private suspend fun verifyCondition(condition: Condition, verificationStartedAtMs: Long): ProcessedConditionResult =
@@ -181,12 +464,25 @@ internal class ConditionsVerifier(
     }
 
     private fun verifyColorCondition(condition: ScreenCondition.Color): ProcessedConditionResult.Screen {
-        cachedScreenResults[condition.id]?.let {
-            lastConditionReusedCache = true
-            return it
-        }
         val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Color
             ?: return condition.toInvalidConditionResult()
+        val typeKey = "color:${condition.color}"
+        cachedScreenResults[condition.id]?.let { entry ->
+            if (entry.typeKey == typeKey &&
+                entry.shouldBeDetected == condition.shouldBeDetected &&
+                isCacheEntryValid(
+                    cachedAtGen = entry.cachedAtGen,
+                    gridEpoch = entry.gridEpoch,
+                    cachedArea = entry.detectionArea,
+                    cachedThreshold = entry.threshold,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            ) {
+                lastConditionReusedCache = true
+                return entry.result
+            }
+        }
 
         onBeforeScreenDetection?.invoke()
         val result = imageDetector.detectColor(
@@ -194,15 +490,21 @@ internal class ConditionsVerifier(
             detectionArea = scaling.detectionArea,
             threshold = condition.threshold,
         ).toConditionResult(condition)
-        if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+        cachedFrameGeneration?.let { gen ->
+            cachedScreenResults[condition.id] = CachedScreenEntry(
+                result = result,
+                cachedAtGen = gen,
+                gridEpoch = currentGridEpoch(),
+                detectionArea = Rect(scaling.detectionArea),
+                threshold = condition.threshold,
+                shouldBeDetected = condition.shouldBeDetected,
+                typeKey = typeKey,
+            )
+        }
         return result
     }
 
     private suspend fun verifyImageCondition(condition: ScreenCondition.Image): ProcessedConditionResult.Screen {
-        cachedScreenResults[condition.id]?.let {
-            lastConditionReusedCache = true
-            return it
-        }
         val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Image
             ?: return condition.toInvalidConditionResult()
         val width = scaling.imageArea.width()
@@ -211,6 +513,24 @@ internal class ConditionsVerifier(
         if (width > scaling.detectionArea.width() || height > scaling.detectionArea.height()) {
             // A display change can temporarily clip a search area. Keep the normal no-match semantics.
             return DetectionResult().toConditionResult(condition)
+        }
+
+        val typeKey = "image:${condition.path}|${width}x${height}"
+        cachedScreenResults[condition.id]?.let { entry ->
+            if (entry.typeKey == typeKey &&
+                entry.shouldBeDetected == condition.shouldBeDetected &&
+                isCacheEntryValid(
+                    cachedAtGen = entry.cachedAtGen,
+                    gridEpoch = entry.gridEpoch,
+                    cachedArea = entry.detectionArea,
+                    cachedThreshold = entry.threshold,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            ) {
+                lastConditionReusedCache = true
+                return entry.result
+            }
         }
 
         val cacheKey = if (imageDetector.supportsPreparedTemplateCache()) {
@@ -227,7 +547,17 @@ internal class ConditionsVerifier(
                 threshold = condition.threshold,
             )?.let { preparedMatch ->
                 val result = preparedMatch.toConditionResult(condition)
-                if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+                cachedFrameGeneration?.let { gen ->
+                    cachedScreenResults[condition.id] = CachedScreenEntry(
+                        result = result,
+                        cachedAtGen = gen,
+                        gridEpoch = currentGridEpoch(),
+                        detectionArea = Rect(scaling.detectionArea),
+                        threshold = condition.threshold,
+                        shouldBeDetected = condition.shouldBeDetected,
+                        typeKey = typeKey,
+                    )
+                }
                 return result
             }
         }
@@ -254,23 +584,51 @@ internal class ConditionsVerifier(
             )
         }
         val result = detection.toConditionResult(condition)
-        if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+        cachedFrameGeneration?.let { gen ->
+            cachedScreenResults[condition.id] = CachedScreenEntry(
+                result = result,
+                cachedAtGen = gen,
+                gridEpoch = currentGridEpoch(),
+                detectionArea = Rect(scaling.detectionArea),
+                threshold = condition.threshold,
+                shouldBeDetected = condition.shouldBeDetected,
+                typeKey = typeKey,
+            )
+        }
         return result
     }
 
     private fun verifyNumberCondition(condition: ScreenCondition.Number): ProcessedConditionResult.Screen {
-        val detection = cachedNumberDetections[condition.id]?.also {
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
+            ?: return condition.toInvalidConditionResult()
+        val cachedEntry = cachedNumberDetections[condition.id]?.takeIf { entry ->
+            isCacheEntryValid(
+                cachedAtGen = entry.cachedAtGen,
+                gridEpoch = entry.gridEpoch,
+                cachedArea = entry.detectionArea,
+                cachedThreshold = entry.threshold,
+                detectionArea = scaling.detectionArea,
+                threshold = condition.threshold,
+            )
+        }
+        val detection = cachedEntry?.detection?.also {
             lastConditionReusedCache = true
         } ?: run {
-            val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
-                ?: return condition.toInvalidConditionResult()
             onBeforeScreenDetection?.invoke()
             imageDetector.detectNumber(
                 detectionArea = scaling.detectionArea,
                 threshold = condition.threshold,
                 numberFormatType = condition.numberFormatType.toDetectionNumberFormatType(),
             ).also { fresh ->
-                if (cachedFrameGeneration != null) cachedNumberDetections[condition.id] = fresh
+                cachedFrameGeneration?.let { gen ->
+                    cachedNumberDetections[condition.id] = CachedNumberEntry(
+                        detection = fresh,
+                        cachedAtGen = gen,
+                        gridEpoch = currentGridEpoch(),
+                        detectionArea = Rect(scaling.detectionArea),
+                        threshold = condition.threshold,
+                    )
+                }
             }
         }
 
@@ -282,12 +640,25 @@ internal class ConditionsVerifier(
     }
 
     private fun verifyTextCondition(condition: ScreenCondition.Text): ProcessedConditionResult.Screen {
-        cachedScreenResults[condition.id]?.let {
-            lastConditionReusedCache = true
-            return it
-        }
         val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Text
             ?: return condition.toInvalidConditionResult()
+        val typeKey = "text:${condition.alphabet.name}:${condition.text}"
+        cachedScreenResults[condition.id]?.let { entry ->
+            if (entry.typeKey == typeKey &&
+                entry.shouldBeDetected == condition.shouldBeDetected &&
+                isCacheEntryValid(
+                    cachedAtGen = entry.cachedAtGen,
+                    gridEpoch = entry.gridEpoch,
+                    cachedArea = entry.detectionArea,
+                    cachedThreshold = entry.threshold,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            ) {
+                lastConditionReusedCache = true
+                return entry.result
+            }
+        }
 
         onBeforeScreenDetection?.invoke()
         val result = imageDetector.detectText(
@@ -296,7 +667,17 @@ internal class ConditionsVerifier(
             detectionArea = scaling.detectionArea,
             threshold = 100 - condition.threshold.coerceIn(0, 100),
         ).toConditionResult(condition)
-        if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+        cachedFrameGeneration?.let { gen ->
+            cachedScreenResults[condition.id] = CachedScreenEntry(
+                result = result,
+                cachedAtGen = gen,
+                gridEpoch = currentGridEpoch(),
+                detectionArea = Rect(scaling.detectionArea),
+                threshold = condition.threshold,
+                shouldBeDetected = condition.shouldBeDetected,
+                typeKey = typeKey,
+            )
+        }
         return result
     }
 

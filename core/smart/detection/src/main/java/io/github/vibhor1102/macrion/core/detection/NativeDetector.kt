@@ -83,6 +83,36 @@ class NativeDetector private constructor() : ImageDetector {
         setScreenImage(screenBitmap, metadata)
     }
 
+    override fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {
+        if (isClosed) return
+        setScreenTileGridNative(
+            frameGen = frameGen,
+            epoch = epoch,
+            width = width,
+            height = height,
+            gridW = gridW,
+            gridH = gridH,
+            frameMaxVersion = frameMaxVersion,
+            rowMaxVersion = rowMaxVersion,
+            tileVersion = tileVersion,
+        )
+    }
+
+    override fun clearScreenTileGrid() {
+        if (isClosed) return
+        clearScreenTileGridNative()
+    }
+
     override fun supportsPreparedTemplateCache(): Boolean = true
 
     override fun setTemplateCacheMaxBytes(maxBytes: Long) {
@@ -301,6 +331,20 @@ class NativeDetector private constructor() : ImageDetector {
      * @param screenBitmap the content of the screen as a bitmap.
      */
     private external fun setScreenImage(screenBitmap: Bitmap, metricsTag: String)
+
+    private external fun setScreenTileGridNative(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    )
+
+    private external fun clearScreenTileGridNative()
 
     /**
      * Native method for detecting if the bitmap is at a specific position in the current screen bitmap.
