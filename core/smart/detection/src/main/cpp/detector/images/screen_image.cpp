@@ -35,13 +35,42 @@ bool ScreenImage::shouldConvertGrayRoiOnly(
     return roiArea * 2 < frameArea;
 }
 
-void ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
-    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return;
-
-    this->colorMat = std::move(*newData);
+void ScreenImage::invalidateDerivedCaches() {
     grayValid = false;
     hsvValid = false;
+    gray4xValid = false;
+    sharedTexturedContext.invalidate();
+}
+
+bool ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
+    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return false;
+
+    this->colorMat = std::move(*newData);
+    invalidateDerivedCaches();
     ++frameId;
+    return true;
+}
+
+void ScreenImage::clear() {
+    this->colorMat = cv::Mat();
+    invalidateDerivedCaches();
+    gray4xMat.release();
+}
+
+const cv::Mat& ScreenImage::getGray4x() const {
+    if (gray4xValid) return gray4xMat;
+    const cv::Mat& gray = getGrayMat();
+    if (gray.empty() || gray.cols < 4 || gray.rows < 4) {
+        gray4xMat.release();
+        return gray4xMat;
+    }
+    cv::resize(
+            gray,
+            gray4xMat,
+            cv::Size(std::max(1, gray.cols / 4), std::max(1, gray.rows / 4)),
+            0.0, 0.0, cv::INTER_AREA);
+    gray4xValid = true;
+    return gray4xMat;
 }
 
 cv::Mat ScreenImage::cropColor(const cv::Rect &roi) const {
@@ -75,6 +104,12 @@ cv::Mat ScreenImage::cropHsv(const cv::Rect &roi) const {
     const cv::Mat& hsv = getHsvMat();
     if (hsv.empty()) return {};
     return cropMat(hsv, roi);
+}
+
+shared_exp::SharedFrameContext& ScreenImage::getSharedTexturedContext() const {
+    const cv::Mat& gray = getGrayMat();
+    sharedTexturedContext.beginFrame(frameId, colorMat, gray);
+    return sharedTexturedContext;
 }
 
 cv::Mat ScreenImage::cropMat(const cv::Mat& mat, const cv::Rect& roi) {

@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include "detection_image.hpp"
+#include "../matching/template/shared_textured_engine.hpp"
 
 namespace smartautoclicker {
 
@@ -28,8 +29,13 @@ namespace smartautoclicker {
 
     private:
         uint64_t frameId = 0;
+        mutable cv::Mat gray4xMat;
+        mutable bool gray4xValid = false;
+        mutable shared_exp::SharedFrameContext sharedTexturedContext;
 
         static cv::Mat cropMat(const cv::Mat& mat, const cv::Rect& roi);
+
+        void invalidateDerivedCaches();
 
     public:
         static bool shouldConvertGrayRoiOnly(
@@ -38,12 +44,15 @@ namespace smartautoclicker {
                 int validRoiWidth,
                 int validRoiHeight);
 
-        void processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        bool processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        void clear();
 
         [[nodiscard]] uint64_t getFrameId() const { return frameId; }
+        [[nodiscard]] const cv::Mat& getGray4x() const;
         [[nodiscard]] cv::Mat cropColor(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropGray(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropHsv(const cv::Rect& roi) const;
+        [[nodiscard]] shared_exp::SharedFrameContext& getSharedTexturedContext() const;
     };
 }
 

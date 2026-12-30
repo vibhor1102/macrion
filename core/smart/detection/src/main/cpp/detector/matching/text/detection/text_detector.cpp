@@ -28,6 +28,11 @@
 using namespace smartautoclicker;
 
 bool TextDetector::init(const std::string& modelPath) {
+    if (runtimeConfig.ncnnTuning) {
+        ncnnDetector->opt.num_threads = 2;
+        ncnnDetector->opt.use_packing_layout = true;
+        ncnnDetector->opt.lightmode = true;
+    }
 
     std::string paramPath = modelPath + "/det.ncnn.param";
     std::string binPath = modelPath + "/det.ncnn.bin";
@@ -43,6 +48,151 @@ bool TextDetector::init(const std::string& modelPath) {
 
     isInitialized = true;
     return true;
+}
+
+void TextDetector::setRuntimeConfig(const OcrRuntimeConfig& config) {
+    runtimeConfig = config;
+    // Never mutate ncnn::Net load-time options (num_threads, use_packing_layout) after load_model():
+    // changing packing/thread counts post-load causes weight layout mismatch / crash in ncnn-20260113.
+    if (ncnnDetector && !isInitialized) {
+        ncnnDetector->opt.num_threads = config.ncnnTuning ? 2 : 4;
+        ncnnDetector->opt.use_packing_layout = config.ncnnTuning;
+        ncnnDetector->opt.lightmode = config.ncnnTuning;
+    }
+}
+
+std::vector<std::vector<TextDetectorResult>> TextDetector::detectTextsAtlas(
+        const std::vector<cv::Mat>& rgbScreenCrops,
+        OcrRuntimeStats& stats)
+{
+    std::vector<std::vector<TextDetectorResult>> allResults(rgbScreenCrops.size());
+    if (rgbScreenCrops.empty()) return allResults;
+
+    // Fallback directly to standalone path when disabled or only 1 ROI.
+    if (!runtimeConfig.dbnetAtlas || rgbScreenCrops.size() < 2) {
+        for (size_t i = 0; i < rgbScreenCrops.size(); ++i) {
+            ++stats.dbnetCalls;
+            allResults[i] = detectText(rgbScreenCrops[i]);
+        }
+        return allResults;
+    }
+
+    std::vector<AtlasRoiRequest> reqs;
+    std::vector<cv::Mat> scaledCrops(rgbScreenCrops.size());
+    reqs.reserve(rgbScreenCrops.size());
+    constexpr float kMean = 127.5f;
+    constexpr float kInvStd = 1.0f / 127.5f;
+    const float detScale = std::clamp(runtimeConfig.atlasDetScale, 0.5f, 1.0f);
+
+    for (size_t i = 0; i < rgbScreenCrops.size(); ++i) {
+        const cv::Mat& orig = rgbScreenCrops[i];
+        if (orig.empty()) continue;
+        if (detScale < 0.999f) {
+            const int sw = std::max(32, static_cast<int>(std::round(orig.cols * detScale)));
+            const int sh = std::max(32, static_cast<int>(std::round(orig.rows * detScale)));
+            cv::resize(orig, scaledCrops[i], cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+        } else {
+            scaledCrops[i] = orig;
+        }
+        const cv::Mat& crop = scaledCrops[i];
+        const auto edgeColors = paddleDbEstimateEdgeBackgroundColors(
+                crop.cols, crop.rows,
+                [&](int x, int y) -> RgbSample {
+                    const cv::Vec3b& px = crop.at<cv::Vec3b>(y, x);
+                    return {px[0], px[1], px[2]};
+                });
+        reqs.push_back(AtlasRoiRequest{
+                static_cast<int>(i),
+                crop.cols,
+                crop.rows,
+                (edgeColors.fallback.r - kMean) * kInvStd,
+                (edgeColors.fallback.g - kMean) * kInvStd,
+                (edgeColors.fallback.b - kMean) * kInvStd,
+        });
+    }
+
+    const auto batches = ocrPlanDbNetAtlases(reqs, /*gutterPx=*/16, PADDLE_DB_MAX_SIDE, 480);
+    for (const auto& batch : batches) {
+        if (batch.placements.size() < 2) {
+            const int idx = batch.placements.front().roiIndex;
+            ++stats.dbnetCalls;
+            allResults[static_cast<size_t>(idx)] = detectText(rgbScreenCrops[static_cast<size_t>(idx)]);
+            continue;
+        }
+
+        // Fill atlas canvas once with neutral dark pad, then each ROI's edge-matched gutter.
+        atlasChwBuffer.ensureSize(batch.canvasWidth, batch.canvasHeight);
+        ocrFillChwRect(atlasChwBuffer, 0, 0, batch.canvasWidth, batch.canvasHeight, -1.f, -1.f, -1.f);
+
+        for (const auto& p : batch.placements) {
+            const cv::Mat& crop = scaledCrops[static_cast<size_t>(p.roiIndex)];
+            const auto& req = reqs[static_cast<size_t>(p.roiIndex)];
+            const int gx0 = std::max(0, p.atlasX - p.gutterPx / 2);
+            const int gy0 = std::max(0, p.atlasY - p.gutterPx / 2);
+            const int gx1 = std::min(batch.canvasWidth, p.atlasX + p.scaledW + p.gutterPx / 2);
+            const int gy1 = std::min(batch.canvasHeight, p.atlasY + p.scaledH + p.gutterPx / 2);
+            ocrFillChwRect(atlasChwBuffer, gx0, gy0, gx1 - gx0, gy1 - gy0, req.padR, req.padG, req.padB);
+            ocrFusedResizeNormalizeChw(
+                    crop.data, crop.step, crop.cols, crop.rows, crop.channels(),
+                    atlasChwBuffer, p.atlasX, p.atlasY, p.scaledW, p.scaledH);
+        }
+
+        ncnn::Mat input(batch.canvasWidth, batch.canvasHeight, 3, atlasChwBuffer.data.data());
+        ncnn::Extractor extractor = ncnnDetector->create_extractor();
+        if (usePooledAllocators) {
+            extractor.set_blob_allocator(&blobAllocator);
+            extractor.set_workspace_allocator(&workspaceAllocator);
+            extractor.set_light_mode(true);
+        } else if (runtimeConfig.ncnnTuning) {
+            extractor.set_light_mode(true);
+        }
+        ncnn::Mat output;
+        ++stats.dbnetCalls;
+        ++stats.dbnetAtlasBatches;
+        if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0 ||
+            output.empty() || output.w < batch.canvasWidth || output.h < batch.canvasHeight) {
+            // Fail closed: run isolated DBNet for every ROI in this batch.
+            for (const auto& p : batch.placements) {
+                ++stats.dbnetAtlasFallbacks;
+                ++stats.dbnetCalls;
+                allResults[static_cast<size_t>(p.roiIndex)] = detectText(rgbScreenCrops[static_cast<size_t>(p.roiIndex)]);
+            }
+            continue;
+        }
+
+        const auto demuxed = ocrDemuxAtlasScoreMap(
+                batch, reinterpret_cast<const float*>(output.data), static_cast<size_t>(output.w));
+
+        for (const auto& rb : demuxed) {
+            const size_t idx = static_cast<size_t>(rb.roiIndex);
+            if (rb.needsIsolatedFallback) {
+                ++stats.dbnetAtlasFallbacks;
+                ++stats.dbnetCalls;
+                allResults[idx] = detectText(rgbScreenCrops[idx]);
+                continue;
+            }
+            std::vector<cv::Rect> boxes;
+            boxes.reserve(rb.boxes.size());
+            const cv::Mat& orig = rgbScreenCrops[idx];
+            const cv::Mat& sc = scaledCrops[idx];
+            const float sx = static_cast<float>(orig.cols) / static_cast<float>(std::max(1, sc.cols));
+            const float sy = static_cast<float>(orig.rows) / static_cast<float>(std::max(1, sc.rows));
+            for (const auto& b : rb.boxes) {
+                const cv::Rect rawRect(b.x, b.y, b.width, b.height);
+                const cv::Rect exp = paddleDbExpandedCrop(
+                        rawRect, sc.cols, sc.rows,
+                        static_cast<float>(b.width), static_cast<float>(b.height));
+                const PaddleDbRect mapped = paddleDbScaleBoxOutward(
+                        {exp.x, exp.y, exp.width, exp.height}, sx, sy, orig.cols, orig.rows);
+                if (mapped.width > 0 && mapped.height > 0) {
+                    boxes.emplace_back(mapped.x, mapped.y, mapped.width, mapped.height);
+                }
+            }
+            allResults[idx] = formatResults(orig, boxes);
+        }
+    }
+
+    return allResults;
 }
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
@@ -101,14 +251,44 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     // padding provides clean border context without shifting coordinates.
     cv::Mat fullScoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
     cv::Mat scoreMap = fullScoreMap(contentRect);
-    cv::Mat rawBinary;
-    cv::Mat binaryResults = processDetectionOutput(scoreMap, rawBinary);
-    auto contours = findContours(binaryResults);
-    LOGD("TextDetector", "Contours found: %zu", contours.size());
 
     // Scaling factor for detection -> original.
     float scaleX = static_cast<float>(rgbScreenCrop.cols) / static_cast<float>(resizedSize.width);
     float scaleY = static_cast<float>(rgbScreenCrop.rows) / static_cast<float>(resizedSize.height);
+
+    if (runtimeConfig.fastPostProc) {
+        const auto fastBoxes = ocrFastExtractLineBoxes(
+                reinterpret_cast<const float*>(scoreMap.data),
+                scoreMap.step / sizeof(float),
+                scoreMap.cols,
+                scoreMap.rows);
+        std::vector<cv::Rect> rawBoxes;
+        std::vector<cv::Rect> expandedBoxes;
+        rawBoxes.reserve(fastBoxes.size());
+        expandedBoxes.reserve(fastBoxes.size());
+        for (const auto& b : fastBoxes) {
+            cv::Rect lb(b.x, b.y, b.width, b.height);
+            rawBoxes.push_back(lb);
+            expandedBoxes.push_back(paddleDbExpandedCrop(
+                    lb, resizedSize.width, resizedSize.height,
+                    static_cast<float>(b.width), static_cast<float>(b.height)));
+        }
+        std::vector<cv::Rect> boundingBoxes;
+        boundingBoxes.reserve(expandedBoxes.size());
+        for (const auto& bb : paddleDbSeparateNeighborCrops(rawBoxes, expandedBoxes)) {
+            const PaddleDbRect mapped = paddleDbScaleBoxOutward(
+                    {bb.x, bb.y, bb.width, bb.height}, scaleX, scaleY,
+                    rgbScreenCrop.cols, rgbScreenCrop.rows);
+            cv::Rect originalBox(mapped.x, mapped.y, mapped.width, mapped.height);
+            if (originalBox.width > 0 && originalBox.height > 0) boundingBoxes.push_back(originalBox);
+        }
+        return formatResults(rgbScreenCrop, boundingBoxes);
+    }
+
+    cv::Mat rawBinary;
+    cv::Mat binaryResults = processDetectionOutput(scoreMap, rawBinary);
+    auto contours = findContours(binaryResults);
+    LOGD("TextDetector", "Contours found: %zu", contours.size());
 
     // Remove irrelevant results
     auto filteredContours = filterContours(contours, scoreMap, resizedSize);
@@ -139,6 +319,13 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
 
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
+    if (usePooledAllocators) {
+        extractor.set_blob_allocator(&blobAllocator);
+        extractor.set_workspace_allocator(&workspaceAllocator);
+        extractor.set_light_mode(true);
+    } else if (runtimeConfig.ncnnTuning) {
+        extractor.set_light_mode(true);
+    }
     if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
         throw std::runtime_error("OCR text detection inference failed");
     }

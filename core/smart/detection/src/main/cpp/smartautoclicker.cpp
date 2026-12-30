@@ -144,6 +144,59 @@ extern "C" {
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenTileGridNative(
+            JNIEnv *env,
+            jobject self,
+            jlong frameGen,
+            jlong epoch,
+            jint width,
+            jint height,
+            jint gridW,
+            jint gridH,
+            jlong frameMaxVersion,
+            jlongArray rowMaxVersion,
+            jlongArray tileVersion
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || rowMaxVersion == nullptr || tileVersion == nullptr) return;
+        const jsize rowLen = env->GetArrayLength(rowMaxVersion);
+        const jsize tileLen = env->GetArrayLength(tileVersion);
+        if (rowLen <= 0 || tileLen <= 0 || gridW <= 0 || gridH <= 0 ||
+                rowLen != gridH || tileLen != gridW * gridH) {
+            detector->clearScreenTileGrid();
+            return;
+        }
+        static_assert(sizeof(jlong) == sizeof(uint64_t), "jlong must be 64-bit");
+        std::vector<uint64_t> rows(static_cast<size_t>(rowLen));
+        std::vector<uint64_t> tiles(static_cast<size_t>(tileLen));
+        env->GetLongArrayRegion(rowMaxVersion, 0, rowLen, reinterpret_cast<jlong*>(rows.data()));
+        env->GetLongArrayRegion(tileVersion, 0, tileLen, reinterpret_cast<jlong*>(tiles.data()));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            detector->clearScreenTileGrid();
+            return;
+        }
+        detector->setScreenTileGrid(
+                static_cast<uint64_t>(frameGen),
+                static_cast<uint64_t>(epoch),
+                static_cast<int>(width),
+                static_cast<int>(height),
+                static_cast<int>(gridW),
+                static_cast<int>(gridH),
+                static_cast<uint64_t>(frameMaxVersion),
+                std::move(rows),
+                std::move(tiles));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearScreenTileGridNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearScreenTileGrid();
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setTemplateCacheMaxBytesNative(
             JNIEnv *env,
             jobject self,
@@ -161,6 +214,34 @@ extern "C" {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return;
         detector->clearPreparedTemplates();
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setSharedTexturedModeNative(
+            JNIEnv *env,
+            jobject self,
+            jint mode
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setSharedTexturedMode(mode);
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getSharedTexturedModeNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return detector->getSharedTexturedMode();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastSharedTexturedPathUsedNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return detector->getLastSharedTexturedPathUsed();
     }
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectPreparedImageNative(
@@ -443,6 +524,318 @@ extern "C" {
             jobject screenBitmap
     ) {
         releaseBitmapLock(env, screenBitmap);
+    }
+
+    JNIEXPORT jboolean JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenBufferNative(
+            JNIEnv *env,
+            jobject self,
+            jobject buffer,
+            jint offset,
+            jint width,
+            jint height,
+            jint rowStride,
+            jint pixelStride,
+            jstring metricsTag
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !buffer || !metricsTag || pixelStride != 4 || width <= 0 || height <= 0 || offset < 0) {
+            return JNI_FALSE;
+        }
+        auto* base = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+        const jlong capacity = env->GetDirectBufferCapacity(buffer);
+        if (!base || capacity <= 0) return JNI_FALSE;
+
+        const int64_t rowBytes = static_cast<int64_t>(width) * 4;
+        if (rowStride < rowBytes) return JNI_FALSE;
+        const int64_t required = static_cast<int64_t>(offset) +
+                                 static_cast<int64_t>(height - 1) * rowStride + rowBytes;
+        if (required < 0 || capacity < required) return JNI_FALSE;
+
+        const char* nativeMetricsTag = env->GetStringUTFChars(metricsTag, nullptr);
+        if (!nativeMetricsTag) return JNI_FALSE;
+        bool bound = false;
+        try {
+            bound = detector->setScreenBuffer(base + offset, width, height, rowStride, pixelStride, nativeMetricsTag);
+        } catch (...) {
+            env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+            throwRuntimeException(env, "Could not bind direct screen buffer");
+            return JNI_FALSE;
+        }
+        env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+        return bound ? JNI_TRUE : JNI_FALSE;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearScreenImageNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearScreenImage();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_registerTemplateKeyNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheKey,
+            jint expectedWidth,
+            jint expectedHeight
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheKey) return -1;
+        const char* nativeKey = env->GetStringUTFChars(cacheKey, nullptr);
+        if (!nativeKey) return -1;
+        const int handle = detector->registerTemplateKey(std::string(nativeKey), expectedWidth, expectedHeight);
+        env->ReleaseStringUTFChars(cacheKey, nativeKey);
+        return handle;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTemplateKeysNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearTemplateKeyHandles();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_registerTextQueryNative(
+            JNIEnv *env,
+            jobject self,
+            jstring conditionText,
+            jstring recognitionModelId
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !conditionText || !recognitionModelId) return -1;
+        const ScopedUtfChars nativeText(env, conditionText);
+        const ScopedUtfChars nativeModelId(env, recognitionModelId);
+        if (!nativeText.get() || !nativeModelId.get()) return -1;
+        return detector->registerTextQuery(std::string(nativeText.get()), std::string(nativeModelId.get()));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearTextQueryHandlesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearTextQueryHandles();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_evaluateConditionsBatchNative(
+            JNIEnv *env,
+            jobject self,
+            jint op,
+            jintArray descriptors,
+            jint count,
+            jdoubleArray outResults
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !descriptors || !outResults || count <= 0) return 0;
+        const jsize descLen = env->GetArrayLength(descriptors);
+        const jsize outLen = env->GetArrayLength(outResults);
+        if (descLen < count * kCondDescStride || outLen < count * kCondResultStride) return 0;
+
+        std::vector<jint> descBuf(static_cast<size_t>(count) * kCondDescStride);
+        std::vector<jdouble> outBuf(static_cast<size_t>(count) * kCondResultStride, 0.0);
+        env->GetIntArrayRegion(descriptors, 0, static_cast<jsize>(descBuf.size()), descBuf.data());
+
+        int evaluated = 0;
+        try {
+            evaluated = detector->evaluateConditionsBatch(op, descBuf.data(), count, outBuf.data());
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return 0;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Batch condition evaluation failed");
+            return 0;
+        }
+        if (evaluated > 0) {
+            env->SetDoubleArrayRegion(outResults, 0, evaluated * kCondResultStride, outBuf.data());
+        }
+        return evaluated;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setOcrRuntimeFlagsNative(
+            JNIEnv *env,
+            jobject self,
+            jint flags
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setOcrRuntimeFlags(static_cast<uint32_t>(flags));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_resetOcrRuntimeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->resetOcrRuntimeStats();
+    }
+
+    JNIEXPORT jlongArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getOcrRuntimeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        jlongArray out = env->NewLongArray(OcrRuntimeStats::kSlotCount);
+        if (!out) return nullptr;
+        jlong values[OcrRuntimeStats::kSlotCount] = {};
+        if (detector) {
+            int64_t raw[OcrRuntimeStats::kSlotCount] = {};
+            detector->getOcrRuntimeStats().writeToArray(raw);
+            for (int i = 0; i < OcrRuntimeStats::kSlotCount; ++i) values[i] = static_cast<jlong>(raw[i]);
+        }
+        env->SetLongArrayRegion(out, 0, OcrRuntimeStats::kSlotCount, values);
+        return out;
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearOcrCachesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearOcrCaches();
+    }
+
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextBatchNative(
+            JNIEnv *env,
+            jobject self,
+            jintArray isNumber,
+            jobjectArray texts,
+            jobjectArray modelIds,
+            jintArray rects,
+            jintArray thresholds,
+            jintArray numberFormats,
+            jdoubleArray outMetrics
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !isNumber || !texts || !modelIds || !rects || !thresholds || !numberFormats || !outMetrics) {
+            return nullptr;
+        }
+        const jsize n = env->GetArrayLength(isNumber);
+        if (env->GetArrayLength(texts) != n || env->GetArrayLength(modelIds) != n ||
+            env->GetArrayLength(rects) != n * 4 || env->GetArrayLength(thresholds) != n ||
+            env->GetArrayLength(numberFormats) != n || env->GetArrayLength(outMetrics) < n * 5) {
+            throwRuntimeException(env, "Invalid OCR batch array lengths");
+            return nullptr;
+        }
+
+        std::vector<jint> isNumBuf(static_cast<size_t>(n));
+        std::vector<jint> rectBuf(static_cast<size_t>(n) * 4);
+        std::vector<jint> thBuf(static_cast<size_t>(n));
+        std::vector<jint> fmtBuf(static_cast<size_t>(n));
+        env->GetIntArrayRegion(isNumber, 0, n, isNumBuf.data());
+        env->GetIntArrayRegion(rects, 0, n * 4, rectBuf.data());
+        env->GetIntArrayRegion(thresholds, 0, n, thBuf.data());
+        env->GetIntArrayRegion(numberFormats, 0, n, fmtBuf.data());
+
+        std::vector<OcrBatchQuery> queries;
+        queries.reserve(static_cast<size_t>(n));
+        for (jsize i = 0; i < n; ++i) {
+            OcrBatchQuery q;
+            q.isNumber = isNumBuf[static_cast<size_t>(i)] != 0;
+            auto jt = static_cast<jstring>(env->GetObjectArrayElement(texts, i));
+            if (jt) {
+                ScopedUtfChars ct(env, jt);
+                if (ct.get()) q.text = ct.get();
+                env->DeleteLocalRef(jt);
+            }
+            auto jm = static_cast<jstring>(env->GetObjectArrayElement(modelIds, i));
+            if (jm) {
+                ScopedUtfChars cm(env, jm);
+                if (cm.get()) q.recognitionModelId = cm.get();
+                env->DeleteLocalRef(jm);
+            }
+            const size_t rb = static_cast<size_t>(i) * 4;
+            q.detectionArea = cv::Rect(rectBuf[rb], rectBuf[rb + 1], rectBuf[rb + 2], rectBuf[rb + 3]);
+            q.threshold = thBuf[static_cast<size_t>(i)];
+            q.numberFormat = static_cast<NumberFormat>(fmtBuf[static_cast<size_t>(i)]);
+            queries.push_back(std::move(q));
+        }
+
+        try {
+            const auto results = detector->detectTextBatch(queries);
+            jclass stringClass = env->FindClass("java/lang/String");
+            if (!stringClass) return nullptr;
+            jobjectArray outTexts = env->NewObjectArray(n, stringClass, nullptr);
+            if (!outTexts) return nullptr;
+            std::vector<jdouble> metrics(static_cast<size_t>(n) * 5, 0.0);
+            for (jsize i = 0; i < n; ++i) {
+                const auto& r = results[static_cast<size_t>(i)];
+                const size_t mb = static_cast<size_t>(i) * 5;
+                metrics[mb + 0] = r.detected ? 1.0 : 0.0;
+                metrics[mb + 1] = r.confidenceRate;
+                metrics[mb + 2] = static_cast<jdouble>(r.centerX);
+                metrics[mb + 3] = static_cast<jdouble>(r.centerY);
+                metrics[mb + 4] = r.numberValue;
+                if (!r.recognizedText.empty()) {
+                    jstring s = env->NewStringUTF(r.recognizedText.c_str());
+                    env->SetObjectArrayElement(outTexts, i, s);
+                    env->DeleteLocalRef(s);
+                }
+            }
+            env->SetDoubleArrayRegion(outMetrics, 0, n * 5, metrics.data());
+            return outTexts;
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            throwRuntimeException(env, "OCR batch detection failed");
+            return nullptr;
+        }
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setSustainedModeEnabledNative(
+            JNIEnv *env,
+            jobject self,
+            jboolean enabled
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setSustainedModeEnabled(enabled == JNI_TRUE);
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_applySustainedThreadBudgetNative(
+            JNIEnv *env,
+            jobject self,
+            jint openCvThreads,
+            jint ncnnOmpThreads
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->applySustainedThreadBudget(static_cast<int>(openCvThreads), static_cast<int>(ncnnOmpThreads));
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_trimSustainedNativePoolsNative(
+            JNIEnv *env,
+            jobject self,
+            jlong targetBytes,
+            jboolean clearCaches
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        const size_t bytes = targetBytes > 0 ? static_cast<size_t>(targetBytes) : 0u;
+        detector->trimSustainedNativePools(bytes, clearCaches == JNI_TRUE);
+    }
+
+    JNIEXPORT jlongArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getSustainedNativeStatsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+        int64_t raw[10] = {};
+        detector->getSustainedNativeStats(raw, 10);
+        jlongArray out = env->NewLongArray(10);
+        if (!out) return nullptr;
+        jlong jraw[10];
+        for (int i = 0; i < 10; ++i) jraw[i] = static_cast<jlong>(raw[i]);
+        env->SetLongArrayRegion(out, 0, 10, jraw);
+        return out;
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(

@@ -18,41 +18,58 @@
 #define MACRION_TEXT_MATCHER_HPP
 
 #include <opencv2/core/types.hpp>
+#include <limits>
 #include <map>
 #include <net.h>
-#include <limits>
+#include <string>
+#include <vector>
 
 #include "text_matching_result.hpp"
+#include "fuzzy_substring.hpp"
+#include "ocr_adaptive_glyph_bank.hpp"
+#include "ocr_dbnet_atlas.hpp"
+#include "ocr_direct_plane.hpp"
 #include "ocr_number_parser.hpp"
+#include "ocr_runtime_config.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
 #include "../../images/screen_image.hpp"
 
 namespace smartautoclicker {
 
+    struct OcrBatchQuery {
+        bool isNumber = false;
+        std::string text;
+        std::string recognitionModelId;
+        cv::Rect detectionArea;
+        int threshold = 80;
+        NumberFormat numberFormat = NumberFormat::AUTO;
+    };
+
+    struct OcrBatchResult {
+        bool detected = false;
+        double confidenceRate = 0.0;
+        int centerX = 0;
+        int centerY = 0;
+        double numberValue = std::numeric_limits<double>::lowest();
+        std::string recognizedText;
+    };
+
     /**
-     * Orchestrates the text matching process by combining text detection and recognition.
-     * It locates text areas on the screen, converts them to strings using OCR, and compares
-     * the results against a target condition using fuzzy string matching.
+     * Orchestrates OCR matching (text & number) with the original baseline path by default
+     * and independently opt-in exact & approximate runtime modes via OcrRuntimeConfig.
      */
     class TextMatcher {
 
     private:
-        /** Handles the localization of text bounding boxes. */
         std::unique_ptr<TextDetector> textLocator;
-        /** Handles the conversion of image crops to text. */
         std::unique_ptr<TextRecognizer> textRecognizer;
 
-        /** Buffer for Levenshtein distance calculations (previous row). */
         std::vector<int> comparisonPrevRow;
-        /** Buffer for Levenshtein distance calculations (current row). */
         std::vector<int> comparisonCurrRow;
-        /** Buffer for Levenshtein distance calculations (two rows back). */
         std::vector<int> comparisonPrevPrevRow;
 
-        /** Stores the result of the most recent match operation. */
         TextMatchingResult currentMatchingResult;
-
         std::string defaultRecognitionModelId;
 
         struct OcrRoiCacheEntry {
@@ -61,81 +78,75 @@ namespace smartautoclicker {
             std::vector<TextRecognizerResult> results;
         };
 
-        /** Bounded cache of raw OCR results for repeated checks on the same frame and ROI. */
+        /** Baseline same-frame cache (used when exactSharedCache is false). */
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
 
-        /**
-         * Runs the text detection and recognition on a specific area of the screen.
-         * @param screenImage The source screen capture.
-         * @param detectionArea The region of the screen to search in.
-         * @param recognitionModelId The identifier of the recognition model to use.
-         *
-         * @return A list of recognition results containing the text and confidence for each detected block.
-         */
+        /** Exact shared cross-frame & cross-ROI LRU keyed by (digest128, w, h, modelId). */
+        OcrSharedLruCache<std::vector<TextRecognizerResult>> sharedRoiCache{32};
+        FuzzySubstringScratch fuzzyScratch;
+
+        /** Independent runtime flags (all false by default = original baseline path). */
+        OcrRuntimeConfig runtimeConfig;
+        OcrRuntimeStats runtimeStats;
+        AdaptiveHudGlyphBank adaptiveHudBank;
         std::vector<TextRecognizerResult> recognizeText(
                 const ScreenImage& screenImage,
                 const cv::Rect& detectionArea,
                 const std::string& recognitionModelId);
 
-        /**
-         * Calculates the similarity between two strings.
-         * @param recognized The text recognized by the OCR.
-         * @param target The expected text.
-         * @param minSimilarity The threshold to consider a match successful.
-         *
-         * @return A value between 0.0 (no match) and 1.0 (perfect match).
-         */
+        void scoreTextResult(
+                const OcrBatchQuery& query,
+                const std::vector<TextRecognizerResult>& recognizerResults,
+                TextMatchingResult& outResult);
+
+        void scoreNumberResult(
+                const OcrBatchQuery& query,
+                const std::vector<TextRecognizerResult>& recognizerResults,
+                TextMatchingResult& outResult);
+
         float similarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
-
-        /**
-         * Finds the best substring match within the recognized text.
-         * Useful when the target text is part of a larger detected block.
-         * @param recognized The text recognized by the OCR.
-         * @param target The text to search for.
-         * @param minSimilarity The threshold for a valid match.
-         *
-         * @return The highest similarity score found.
-         */
         float bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
-
-        /**
-         * Normalizes a character for comparison (e.g., case folding).
-         * @param c The character to normalize.
-         *
-         * @return The normalized character.
-         */
         static char normalizeChar(char c);
 
     public:
-        /** Resets the matcher state for a new search. */
         void clearResults();
         [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
 
-        /**
-         * Initializes the underlying detector and recognizer.
-         * @param detectionModelPath Path to the detection model folder.
-         * @param recognitionModelPath Path to the recognition model directory.
-         *
-         * @return true if both components initialized successfully.
-         */
         bool init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
-
         bool isInitialized() const;
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
 
-        /**
-         * Performs text detection and recognition on a specific area of the screen.
-         * Results are stored internally and can be retrieved with getMatchingResults().
-         *
-         * @param screenImage The source screen capture.
-         * @param conditionText The text to look for.
-         * @param recognitionModelId The identifier of the recognition model provided with [init].
-         * @param detectionArea The region of the screen to search in.
-         * @param threshold Confidence threshold for the detection/recognition.
-         */
+        void setRuntimeConfig(const OcrRuntimeConfig& config);
+        [[nodiscard]] const OcrRuntimeConfig& getRuntimeConfig() const noexcept { return runtimeConfig; }
+        void resetRuntimeStats() noexcept { runtimeStats.reset(); }
+        [[nodiscard]] const OcrRuntimeStats& getRuntimeStats() const noexcept { return runtimeStats; }
+
+        void setExperimentalOptions(bool enableDbnetAtlas, bool enableSvtrPack, bool enableAdaptiveHudFastPath) {
+            OcrRuntimeConfig cfg = runtimeConfig;
+            cfg.dbnetAtlas = enableDbnetAtlas;
+            cfg.svtrPack = enableSvtrPack;
+            cfg.adaptiveHudGlyphBank = enableAdaptiveHudFastPath;
+            setRuntimeConfig(cfg);
+        }
+
+        void clearCaches();
+
+        void setPooledAllocatorsEnabled(bool enabled) noexcept {
+            if (textLocator) textLocator->setPooledAllocatorsEnabled(enabled);
+        }
+
+        void trimAllocatorPools(bool clearRoiCaches = false) noexcept {
+            if (textLocator) textLocator->trimAllocatorPools();
+            if (clearRoiCaches) {
+                sharedRoiCache.clear();
+                ocrRoiCache.clear();
+                if (textRecognizer) textRecognizer->clearCropCache();
+            }
+        }
+
         TextMatchingResult* matchText(
                 const ScreenImage& screenImage,
                 const std::string& conditionText,
@@ -143,19 +154,21 @@ namespace smartautoclicker {
                 const cv::Rect& detectionArea,
                 int threshold);
 
-        /**
-         * Performs text detection and recognition on a specific area of the screen to find a number.
-         * Results are stored internally and can be retrieved with getMatchingResults().
-         *
-         * @param screenImage The source screen capture.
-         * @param detectionArea The region of the screen to search in.
-         * @param threshold Confidence threshold for the detection/recognition.
-         */
         TextMatchingResult* matchNumber(
                 const ScreenImage& screenImage,
                 const cv::Rect& detectionArea,
                 int threshold,
                 NumberFormat numberFormat = NumberFormat::AUTO);
+
+        /**
+         * Production batched OCR entry point.
+         * Deduplicates identical-pixel ROIs within the batch, executes adaptive HUD glyph bank
+         * (with real SVTR teacher bootstrapping), DBNet-Atlas multi-ROI detection (with isolated
+         * fallback), and cross-ROI SVTR recognition (dynamic-width or packed).
+         */
+        std::vector<OcrBatchResult> matchBatch(
+                const ScreenImage& screenImage,
+                const std::vector<OcrBatchQuery>& queries);
     };
 }
 

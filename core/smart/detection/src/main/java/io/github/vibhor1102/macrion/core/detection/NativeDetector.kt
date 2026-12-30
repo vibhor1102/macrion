@@ -83,6 +83,26 @@ class NativeDetector private constructor() : ImageDetector {
         setScreenImage(screenBitmap, metadata)
     }
 
+    override fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {
+        if (isClosed) return
+        setScreenTileGridNative(frameGen, epoch, width, height, gridW, gridH, frameMaxVersion, rowMaxVersion, tileVersion)
+    }
+
+    override fun clearScreenTileGrid() {
+        if (isClosed) return
+        clearScreenTileGridNative()
+    }
+
     override fun supportsPreparedTemplateCache(): Boolean = true
 
     override fun setTemplateCacheMaxBytes(maxBytes: Long) {
@@ -93,6 +113,21 @@ class NativeDetector private constructor() : ImageDetector {
     override fun clearPreparedTemplates() {
         if (isClosed) return
         clearPreparedTemplatesNative()
+    }
+
+    override fun setSharedTexturedMode(mode: Int) {
+        if (isClosed) return
+        setSharedTexturedModeNative(mode)
+    }
+
+    override fun getSharedTexturedMode(): Int {
+        if (isClosed) return 0
+        return getSharedTexturedModeNative()
+    }
+
+    override fun getLastSharedTexturedPathUsed(): Int {
+        if (isClosed) return 0
+        return getLastSharedTexturedPathUsedNative()
     }
 
     override fun detectPreparedImage(
@@ -272,6 +307,147 @@ class NativeDetector private constructor() : ImageDetector {
         releaseScreenImage(screenBitmap)
     }
 
+    override fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean {
+        if (isClosed || !buffer.isDirect) return false
+        val bound = setScreenBufferNative(buffer, offset, width, height, rowStride, pixelStride, metadata)
+        if (bound) {
+            screenDimensions.set(width, height)
+        }
+        return bound
+    }
+
+    override fun clearScreenImage() {
+        if (isClosed) return
+        clearScreenImageNative()
+    }
+
+    override fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int {
+        if (isClosed) return -1
+        return registerTemplateKeyNative(cacheKey, expectedWidth, expectedHeight)
+    }
+
+    override fun clearTemplateKeys() {
+        if (isClosed) return
+        clearTemplateKeysNative()
+    }
+
+    override fun registerTextQuery(conditionText: String, recognitionModelId: String): Int {
+        if (isClosed) return -1
+        return registerTextQueryNative(conditionText, recognitionModelId)
+    }
+
+    override fun clearTextQueries() {
+        if (isClosed) return
+        clearTextQueryHandlesNative()
+    }
+
+    override fun evaluateConditionsBatch(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int {
+        if (isClosed || count <= 0) return 0
+        return evaluateConditionsBatchNative(op, descriptors, count, outResults)
+    }
+
+    private external fun setScreenBufferNative(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metricsTag: String,
+    ): Boolean
+
+    private external fun clearScreenImageNative()
+
+    private external fun registerTemplateKeyNative(
+        cacheKey: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+    ): Int
+
+    private external fun clearTemplateKeysNative()
+
+    private external fun registerTextQueryNative(
+        conditionText: String,
+        recognitionModelId: String,
+    ): Int
+
+    private external fun clearTextQueryHandlesNative()
+
+    private external fun evaluateConditionsBatchNative(
+        op: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int
+
+    override fun setOcrRuntimeFlags(flags: Int) {
+        if (isClosed) return
+        setOcrRuntimeFlagsNative(flags)
+    }
+
+    override fun resetOcrRuntimeStats() {
+        if (isClosed) return
+        resetOcrRuntimeStatsNative()
+    }
+
+    override fun getOcrRuntimeStats(): LongArray {
+        if (isClosed) return LongArray(OcrRuntimeStats.SLOT_COUNT)
+        return getOcrRuntimeStatsNative() ?: LongArray(OcrRuntimeStats.SLOT_COUNT)
+    }
+
+    override fun clearOcrCaches() {
+        if (isClosed) return
+        clearOcrCachesNative()
+    }
+
+    override fun detectTextBatch(queries: List<OcrBatchQuery>): List<DetectionResult> {
+        if (isClosed || queries.isEmpty()) return emptyList()
+        val n = queries.size
+        val isNum = IntArray(n) { if (queries[it].isNumber) 1 else 0 }
+        val texts = Array(n) { queries[it].text }
+        val models = Array(n) { queries[it].recognitionModelId }
+        val rects = IntArray(n * 4)
+        val thresholds = IntArray(n)
+        val formats = IntArray(n)
+        for (i in 0 until n) {
+            val r = queries[i].detectionArea
+            rects[i * 4 + 0] = r.left
+            rects[i * 4 + 1] = r.top
+            rects[i * 4 + 2] = r.width()
+            rects[i * 4 + 3] = r.height()
+            thresholds[i] = queries[i].threshold
+            formats[i] = queries[i].numberFormatType.ordinal
+        }
+        val metrics = DoubleArray(n * 5)
+        val recognized = detectTextBatchNative(isNum, texts, models, rects, thresholds, formats, metrics)
+            ?: return emptyList()
+        return List(n) { i ->
+            val b = i * 5
+            val detected = metrics[b + 0] != 0.0
+            val numVal = metrics[b + 4]
+            DetectionResult(
+                isDetected = detected,
+                position = Point(metrics[b + 2].toInt(), metrics[b + 3].toInt()),
+                confidenceRate = metrics[b + 1],
+                recognizedText = recognized[i],
+                numberDetected = if (numVal == -Double.MAX_VALUE) null else numVal,
+            )
+        }
+    }
+
     /**
      * Creates the detector. Must be called before any other methods.
      * Call [close] to release resources once the detection process is finished.
@@ -392,9 +568,29 @@ class NativeDetector private constructor() : ImageDetector {
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
 
+    private external fun setScreenTileGridNative(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    )
+
+    private external fun clearScreenTileGridNative()
+
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setSharedTexturedModeNative(mode: Int)
+
+    private external fun getSharedTexturedModeNative(): Int
+
+    private external fun getLastSharedTexturedPathUsedNative(): Int
 
     private external fun detectPreparedImageNative(
         cacheKey: String,
@@ -418,4 +614,50 @@ class NativeDetector private constructor() : ImageDetector {
         height: Int,
         threshold: Int,
     ): DoubleArray?
+
+    private external fun setOcrRuntimeFlagsNative(flags: Int)
+
+    private external fun resetOcrRuntimeStatsNative()
+
+    private external fun getOcrRuntimeStatsNative(): LongArray?
+
+    private external fun clearOcrCachesNative()
+
+    override fun setSustainedModeEnabled(enabled: Boolean) {
+        if (isClosed) return
+        setSustainedModeEnabledNative(enabled)
+    }
+
+    override fun applySustainedThreadBudget(openCvThreads: Int, ncnnOmpThreads: Int) {
+        if (isClosed) return
+        applySustainedThreadBudgetNative(openCvThreads, ncnnOmpThreads)
+    }
+
+    override fun trimSustainedNativePools(targetBytes: Long, clearCaches: Boolean) {
+        if (isClosed) return
+        trimSustainedNativePoolsNative(targetBytes, clearCaches)
+    }
+
+    override fun getSustainedNativeStats(): LongArray {
+        if (isClosed) return LongArray(10)
+        return getSustainedNativeStatsNative() ?: LongArray(10)
+    }
+
+    private external fun setSustainedModeEnabledNative(enabled: Boolean)
+
+    private external fun applySustainedThreadBudgetNative(openCvThreads: Int, ncnnOmpThreads: Int)
+
+    private external fun trimSustainedNativePoolsNative(targetBytes: Long, clearCaches: Boolean)
+
+    private external fun getSustainedNativeStatsNative(): LongArray?
+
+    private external fun detectTextBatchNative(
+        isNumber: IntArray,
+        texts: Array<String>,
+        modelIds: Array<String>,
+        rects: IntArray,
+        thresholds: IntArray,
+        numberFormats: IntArray,
+        outMetrics: DoubleArray,
+    ): Array<String?>?
 }

@@ -177,6 +177,38 @@ namespace smartautoclicker {
         const size_t colBufLen = colCount * 3u;
         if (colBufLen / 3u != colCount) return {};
 
+        // Use a circular ring buffer of (templateHeight + 1) rows (capped at 256 rows) so every
+        // interior row is converted from RGBA -> RGB -> HSV at most once instead of twice.
+        constexpr int kMaxRingRows = 256;
+        if (templateHeight + 1 <= kMaxRingRows) {
+            const size_t ringRows = static_cast<size_t>(templateHeight) + 1u;
+            const size_t totalRingBytes = ringRows * colBufLen;
+            std::vector<uint8_t> ring(totalRingBytes, 0u);
+            HsvWindowSearchResult result = findBestColorValidCandidateByRow(
+                    [&](int y, bool isOldRow) -> const uint8_t* {
+                        uint8_t* slot = ring.data() + (static_cast<size_t>(y) % ringRows) * colBufLen;
+                        if (!isOldRow) {
+                            fillHsvRow(y, slot);
+                        }
+                        return slot;
+                    },
+                    hsvWidth,
+                    hsvHeight,
+                    templateWidth,
+                    templateHeight,
+                    ranksData,
+                    ranksRowStepFloats,
+                    rankRows,
+                    rankCols,
+                    conditionHsvMean,
+                    threshold,
+                    flatTemplate,
+                    minimumConfidence
+            );
+            result.bufferBytes += ring.capacity() * sizeof(uint8_t);
+            return result;
+        }
+
         std::vector<uint8_t> oldRowBuf(colBufLen, 0u);
         std::vector<uint8_t> newRowBuf(colBufLen, 0u);
         HsvWindowSearchResult result = findBestColorValidCandidateByRow(
@@ -200,6 +232,103 @@ namespace smartautoclicker {
         );
         result.bufferBytes += (oldRowBuf.capacity() + newRowBuf.capacity()) * sizeof(uint8_t);
         return result;
+    }
+
+    /**
+     * Exact sliding-window HSV pre-pass (Hunter 1 Scheme B).
+     *
+     * Returns false ONLY when provably zero candidate windows inside [hsvWidth x hsvHeight]
+     * satisfy computeHsvColorDiff(mean(W), conditionHsvMean) <= effectiveThreshold + eps.
+     * Uses a ring buffer so every row is converted RGBA -> RGB -> HSV at most once, with
+     * zero retained full-screen HSV buffer.
+     */
+    template <typename RowFiller>
+    inline bool hasAnyColorValidCandidateWithRowFiller(
+            RowFiller&& fillHsvRow,
+            int hsvWidth,
+            int hsvHeight,
+            int templateWidth,
+            int templateHeight,
+            const std::array<double, 3>& conditionHsvMean,
+            int threshold,
+            double eps = 1e-6
+    ) {
+        if (hsvWidth <= 0 || hsvHeight <= 0 || templateWidth <= 0 || templateHeight <= 0) return false;
+        if (templateWidth > hsvWidth || templateHeight > hsvHeight) return false;
+
+        const size_t colCount = static_cast<size_t>(hsvWidth);
+        const size_t colBufLen = colCount * 3u;
+        const size_t prefixBufLen = (colCount + 1u) * 3u;
+        if (colBufLen / 3u != colCount || prefixBufLen / 3u != colCount + 1u) return true;
+
+        const int outRows = hsvHeight - templateHeight + 1;
+        const int outCols = hsvWidth - templateWidth + 1;
+        const double area = static_cast<double>(templateWidth) * static_cast<double>(templateHeight);
+        const double maxDiff = static_cast<double>(threshold) + eps;
+        const auto tw = static_cast<size_t>(templateWidth);
+
+        std::vector<uint64_t> colSums(colBufLen, 0u);
+        std::vector<uint64_t> rowPrefix(prefixBufLen, 0u);
+
+        constexpr int kMaxRingRows = 256;
+        const bool useRing = (templateHeight + 1 <= kMaxRingRows);
+        const size_t ringRows = useRing ? static_cast<size_t>(templateHeight) + 1u : 2u;
+        std::vector<uint8_t> rowBuf(ringRows * colBufLen, 0u);
+
+        // Initialize column sums for rows [0, templateHeight).
+        for (int y = 0; y < templateHeight; ++y) {
+            uint8_t* slot = rowBuf.data() + (static_cast<size_t>(y) % ringRows) * colBufLen;
+            fillHsvRow(y, slot);
+            for (size_t i = 0; i < colBufLen; ++i) {
+                colSums[i] += slot[i];
+            }
+        }
+
+        for (int y = 0; y < outRows; ++y) {
+            if (y > 0) {
+                const uint8_t* oldRow;
+                uint8_t* newRow;
+                if (useRing) {
+                    oldRow = rowBuf.data() + (static_cast<size_t>(y - 1) % ringRows) * colBufLen;
+                    newRow = rowBuf.data() + (static_cast<size_t>(y + templateHeight - 1) % ringRows) * colBufLen;
+                    fillHsvRow(y + templateHeight - 1, newRow);
+                } else {
+                    uint8_t* oldSlot = rowBuf.data();
+                    newRow = rowBuf.data() + colBufLen;
+                    fillHsvRow(y - 1, oldSlot);
+                    fillHsvRow(y + templateHeight - 1, newRow);
+                    oldRow = oldSlot;
+                }
+                for (size_t i = 0; i < colBufLen; ++i) {
+                    colSums[i] = colSums[i] + newRow[i] - oldRow[i];
+                }
+            }
+
+            rowPrefix[0] = 0u;
+            rowPrefix[1] = 0u;
+            rowPrefix[2] = 0u;
+            for (size_t x = 0; x < colCount; ++x) {
+                const size_t src = x * 3u;
+                const size_t dst = (x + 1u) * 3u;
+                rowPrefix[dst] = rowPrefix[src] + colSums[src];
+                rowPrefix[dst + 1u] = rowPrefix[src + 1u] + colSums[src + 1u];
+                rowPrefix[dst + 2u] = rowPrefix[src + 2u] + colSums[src + 2u];
+            }
+
+            for (int x = 0; x < outCols; ++x) {
+                const size_t left = static_cast<size_t>(x) * 3u;
+                const size_t right = (static_cast<size_t>(x) + tw) * 3u;
+                const std::array<double, 3> mean = {
+                    static_cast<double>(rowPrefix[right] - rowPrefix[left]) / area,
+                    static_cast<double>(rowPrefix[right + 1u] - rowPrefix[left + 1u]) / area,
+                    static_cast<double>(rowPrefix[right + 2u] - rowPrefix[left + 2u]) / area,
+                };
+                if (computeHsvColorDiff(mean, conditionHsvMean) <= maxDiff) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
