@@ -277,9 +277,31 @@ void runCorrectnessTests() {
         matcher.matchTemplate(screen, condCompact, cv::Rect(0, 0, kScreenW, kScreenH), 5);
         const bool cMiss = matcher.getMatchingResults()->isDetected();
         assert(bMiss == cMiss);
+
+        // Alpha-mismatch check: same RGB with different alpha (128 vs 255).
+        cv::Mat alphaScreen = makeScreenWithEmbed(cv::Mat(), 0, 0, 9);
+        cv::Mat diffAlpha = tpl.clone();
+        for (int y = 0; y < diffAlpha.rows; ++y) {
+            auto* row = diffAlpha.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < diffAlpha.cols; ++x) row[x][3] = 128;
+        }
+        diffAlpha.copyTo(alphaScreen(cv::Rect(40, 40, diffAlpha.cols, diffAlpha.rows)));
+        screen.processNewData(std::make_unique<cv::Mat>(alphaScreen), "test");
+        condBase.loadPrepared(pBase);
+        matcher.reset();
+        matcher.matchTemplate(screen, condBase, cv::Rect(0, 0, kScreenW, kScreenH), 1);
+        const bool bAlpha = matcher.getMatchingResults()->isDetected();
+        const cv::Rect bAlphaArea = matcher.getMatchingResults()->getResultArea();
+        condCompact.loadPrepared(pCompact);
+        matcher.reset();
+        matcher.matchTemplate(screen, condCompact, cv::Rect(0, 0, kScreenW, kScreenH), 1);
+        const bool cAlpha = matcher.getMatchingResults()->isDetected();
+        const cv::Rect cAlphaArea = matcher.getMatchingResults()->getResultArea();
+        assert(bAlpha == cAlpha);
+        assert(bAlphaArea == cAlphaArea);
     }
 
-    // 4. Adversarial: same-luma non-uniform RGBA must NOT be collapsed to uniformRgba.
+    // 4. Adversarial: same-luma non-uniform RGBA must NOT be collapsed to uniformRgba and must match OpenCV.
     {
         cv::Mat adv = makeSameLumaNonUniformRgba(64, 64);
         cv::Mat advGray;
@@ -294,6 +316,25 @@ void runCorrectnessTests() {
         assert(!pCompact.uniformRgba);
         assert(!pCompact.colorMat.empty());
         assertHsvMeanClose(pBase.hsvMean, pCompact.hsvMean, "same_luma_nonuniform");
+
+        cv::Mat advScreen = makeScreenWithEmbed(adv, 120, 160, 7);
+        screen.processNewData(std::make_unique<cv::Mat>(advScreen), "test");
+        condBase.loadPrepared(pBase);
+        matcher.reset();
+        matcher.matchTemplate(screen, condBase, cv::Rect(0, 0, kScreenW, kScreenH), 10);
+        const bool bAdvDet = matcher.getMatchingResults()->isDetected();
+        const cv::Rect bAdvArea = matcher.getMatchingResults()->getResultArea();
+        const double bAdvConf = matcher.getMatchingResults()->getResultConfidence();
+
+        condCompact.loadPrepared(pCompact);
+        matcher.reset();
+        matcher.matchTemplate(screen, condCompact, cv::Rect(0, 0, kScreenW, kScreenH), 10);
+        const bool cAdvDet = matcher.getMatchingResults()->isDetected();
+        const cv::Rect cAdvArea = matcher.getMatchingResults()->getResultArea();
+        const double cAdvConf = matcher.getMatchingResults()->getResultConfidence();
+        assert(bAdvDet && cAdvDet);
+        assert(bAdvArea == cAdvArea);
+        assert(std::abs(bAdvConf - cAdvConf) < 1e-6);
     }
 
     // 5. Cache semantics: miss, LRU eviction, MRU promotion, oversized reject, replace, remove, clear, failure/retry.

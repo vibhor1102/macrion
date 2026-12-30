@@ -27,15 +27,13 @@ namespace {
 bool isUniformRgbaMat(const cv::Mat& rgba, cv::Vec4b& outPixel) {
     if (rgba.empty() || rgba.type() != CV_8UC4) return false;
     const cv::Vec4b first = rgba.at<cv::Vec4b>(0, 0);
-    uint32_t firstWord = 0;
-    std::memcpy(&firstWord, first.val, sizeof(firstWord));
 
     const int rows = rgba.rows;
     const int cols = rgba.cols;
     for (int y = 0; y < rows; ++y) {
-        const auto* row = rgba.ptr<uint32_t>(y);
+        const auto* row = rgba.ptr<uint8_t>(y);
         for (int x = 0; x < cols; ++x) {
-            if (row[x] != firstWord) return false;
+            if (std::memcmp(row + static_cast<size_t>(x) * 4u, first.val, 4u) != 0) return false;
         }
     }
     outPixel = first;

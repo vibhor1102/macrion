@@ -78,7 +78,12 @@ namespace smartautoclicker {
             if (currentBytes_ + byteSize > maxBytes_) return false;
 
             entries_.push_front(Entry{key, std::move(value), byteSize});
-            index_[entries_.front().key] = entries_.begin();
+            try {
+                index_.emplace(entries_.front().key, entries_.begin());
+            } catch (...) {
+                entries_.pop_front();
+                throw;
+            }
             currentBytes_ += byteSize;
             return true;
         }

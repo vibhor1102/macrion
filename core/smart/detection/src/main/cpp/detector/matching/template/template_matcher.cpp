@@ -46,7 +46,8 @@ void matchUniformRgbaSqdiff(
 ) {
     const int rankRows = screenColor.rows - templateHeight + 1;
     const int rankCols = screenColor.cols - templateWidth + 1;
-    if (rankRows <= 0 || rankCols <= 0 || templateWidth <= 0 || templateHeight <= 0) {
+    if (screenColor.empty() || screenColor.type() != CV_8UC4 ||
+        rankRows <= 0 || rankCols <= 0 || templateWidth <= 0 || templateHeight <= 0) {
         outNormalizedRanks.release();
         return;
     }
