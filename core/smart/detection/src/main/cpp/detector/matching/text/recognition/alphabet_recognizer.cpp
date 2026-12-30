@@ -16,6 +16,7 @@
  */
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_dictionary.hpp"
+#include "../ocr_memory_policy.hpp"
 #include "../../../../logs/log.h"
 
 #include <fstream>
@@ -23,13 +24,40 @@
 using namespace smartautoclicker;
 
 bool AlphabetRecognizer::loadModel(const std::string& modelId, const std::string& modelPath) {
-    ncnnRecognizer->opt.num_threads = 1;
-    ncnnRecognizer->opt.use_packing_layout = true;
-    ncnnRecognizer->opt.lightmode = true;
-    modelIdentifier = modelId;
+    OcrMemoryConfig baselineConfig;
+    return loadModel(modelId, modelPath, baselineConfig);
+}
 
-    if (!loadModelParams(modelPath) || !loadDictionary(modelPath + "/dict.txt")) {
+bool AlphabetRecognizer::loadModel(
+        const std::string& modelId,
+        const std::string& modelPath,
+        const OcrMemoryConfig& config) {
+    auto candidateNet = std::make_unique<ncnn::Net>();
+    candidateNet->opt.use_packing_layout = true;
+    candidateNet->opt.lightmode = true;
+
+    if (config.isLowMemoryEnabled()) {
+        candidateNet->opt.num_threads = config.clampedRecognizerThreads();
+        candidateNet->opt.use_local_pool_allocator = false;
+        candidateNet->opt.openmp_blocktime = 0;
+        if (config.disableWinogradAndSgemm()) {
+            candidateNet->opt.use_winograd_convolution = false;
+            candidateNet->opt.use_sgemm_convolution = false;
+        }
+    } else {
+        candidateNet->opt.num_threads = 1;
+    }
+
+    ncnnRecognizer = std::move(candidateNet);
+    modelIdentifier = modelId;
+    dictionary.clear();
+
+    if (!loadModelParams(modelPath) || !loadDictionary(modelPath + "/dict.txt") ||
+            dictionary.empty() || !dictionary.front().empty()) {
         LOGE("AlphabetRecognizer", "Initialization failed for %s", modelPath.c_str());
+        ncnnRecognizer = std::make_unique<ncnn::Net>();
+        modelIdentifier.clear();
+        dictionary.clear();
         return false;
     }
 
@@ -42,10 +70,14 @@ bool AlphabetRecognizer::loadModelParams(const std::string& modelPath) {
     std::string binPath = modelPath + "/rec.ncnn.bin";
 
     int paramResult = ncnnRecognizer->load_param(paramPath.c_str());
+    if (paramResult != 0) {
+        LOGE("AlphabetRecognizer", "Failed to load recognition param from %s", modelPath.c_str());
+        return false;
+    }
     int binResult = ncnnRecognizer->load_model(binPath.c_str());
 
-    if (paramResult != 0 || binResult != 0) {
-        LOGE("AlphabetRecognizer", "Failed to load recognition model from %s", modelPath.c_str());
+    if (binResult != 0) {
+        LOGE("AlphabetRecognizer", "Failed to load recognition weights from %s", modelPath.c_str());
         return false;
     }
 
@@ -66,6 +98,20 @@ bool AlphabetRecognizer::loadDictionary(const std::string& dictionaryPath) {
 
 ncnn::Extractor AlphabetRecognizer::create_extractor() const {
     return ncnnRecognizer->create_extractor();
+}
+
+ncnn::Extractor AlphabetRecognizer::create_extractor(
+        ncnn::Allocator* blobAllocator,
+        ncnn::Allocator* workspaceAllocator) const {
+    ncnn::Extractor extractor = ncnnRecognizer->create_extractor();
+    extractor.set_light_mode(true);
+    if (blobAllocator) {
+        extractor.set_blob_allocator(blobAllocator);
+    }
+    if (workspaceAllocator) {
+        extractor.set_workspace_allocator(workspaceAllocator);
+    }
+    return extractor;
 }
 
 const std::vector<std::string>& AlphabetRecognizer::getDictionary() const {

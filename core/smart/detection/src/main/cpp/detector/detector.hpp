@@ -92,6 +92,13 @@ namespace smartautoclicker {
         TextMatchingResult* detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat);
 
         [[nodiscard]] const TextMatchingResult* getLastTextMatchingResult() const;
+
+        /** Opt-in OCR memory lifecycle controls (defaults to BASELINE = off). */
+        void setOcrMemoryConfig(const OcrMemoryConfig& config);
+        void trimOcrMemory(uint64_t nowNs, bool forceTrimAll = false);
+        void unloadOcrModels();
+        void onOcrMemoryPressure(int level);
+        [[nodiscard]] OcrMemoryStats getOcrMemoryStats(uint64_t nowNs = 0) const;
     };
 }
 
