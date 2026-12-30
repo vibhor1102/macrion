@@ -95,7 +95,7 @@ class Migration4to5Tests {
         Assert.assertEquals("Invalid conditions list size", 1, conditionsCursor.count)
         conditionsCursor.apply {
             moveToFirst()
-            Assert.assertEquals("Invalid condition name", 1, getInt(getColumnIndex("detection_type")))
+            Assert.assertEquals("Invalid condition detection_type", 1, getInt(getColumnIndex("detection_type")))
         }
 
         conditionsCursor.close()
@@ -121,7 +121,7 @@ class Migration4to5Tests {
         conditionsCursor.apply {
             moveToFirst()
             Assert.assertEquals(
-                "Invalid condition name",
+                "Invalid condition threshold",
                 thresholdValue + Migration4to5.THRESHOLD_INCREASE,
                 getInt(getColumnIndex("threshold"))
             )
@@ -150,7 +150,7 @@ class Migration4to5Tests {
         conditionsCursor.apply {
             moveToFirst()
             Assert.assertEquals(
-                "Invalid condition name",
+                "Invalid condition threshold",
                 thresholdValue,
                 getInt(getColumnIndex("threshold"))
             )

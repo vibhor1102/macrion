@@ -68,7 +68,7 @@ class DebugReportTimelineRowsTests {
         assertEquals(1, state.activeFilterCount)
         assertEquals("+10.0", first.detectingDurationValue)
         assertEquals("+25.0", second.actionsDurationValue)
-        assertEquals(listOf(R.drawable.ic_wait), first.actions.map { it.iconRes })
+        assertEquals(listOf(io.github.vibhor1102.macrion.core.ui.R.drawable.ic_wait), first.actions.map { it.iconRes })
         assertSame(first.actions, second.actions)
     }
 

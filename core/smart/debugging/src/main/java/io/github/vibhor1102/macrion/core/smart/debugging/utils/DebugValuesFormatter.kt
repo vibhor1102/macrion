@@ -30,10 +30,11 @@ fun Double.formatDebugConfidenceRate(): String =
 
 /**
  * Format this image event occurrence conditions results as a displayable text.
- * If only one condition have been fulfilled, use its name. If more are fulfilled, use 'fulfilled/conditionsCount'.
+ * If the event has a single condition and its result is available, use its name.
+ * Otherwise, use 'fulfilled/conditionsCount'.
  */
 fun DebugLiveEventOccurrence.formatConditionResultsDisplayText(): String =
-    if (event.conditions.size == 1) {
+    if (event.conditions.size == 1 && conditionsResults.isNotEmpty()) {
         conditionsResults.first().condition.name
     } else {
         val fulfilled = conditionsResults.fold(0) { acc, result ->

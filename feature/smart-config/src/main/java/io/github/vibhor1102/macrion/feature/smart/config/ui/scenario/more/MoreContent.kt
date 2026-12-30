@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.config.CountersConfigDialog
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.DebugReportDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class MoreContent(appContext: Context) : NavBarDialogContent(appContext) {
     private val viewModel: MoreViewModel by viewModels(
@@ -103,7 +104,7 @@ class MoreContent(appContext: Context) : NavBarDialogContent(appContext) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, color = color)
                 Text(description, style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f))
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), null, tint = color)
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null, tint = color)
         }
     }
 

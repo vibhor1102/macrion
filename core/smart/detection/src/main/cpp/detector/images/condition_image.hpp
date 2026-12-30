@@ -19,17 +19,49 @@
 #ifndef MACRION_CONDITION_IMAGE_HPP
 #define MACRION_CONDITION_IMAGE_HPP
 
+#include <cstddef>
 #include "detection_image.hpp"
 
 namespace smartautoclicker {
+
+    /**
+     * Deep-owned preprocessed condition template data matching [TemplateMatcher]'s exact OpenCV ops.
+     *
+     * Non-flat templates keep only the 1-channel gray Mat plus scalar HSV mean (no 4-channel RGBA copy).
+     * Flat templates additionally retain the 4-channel color Mat required by TM_SQDIFF.
+     */
+    struct PreparedConditionData {
+        cv::Mat grayMat;
+        cv::Mat colorMat;
+        cv::Scalar hsvMean;
+        bool flatTemplate = false;
+        int width = 0;
+        int height = 0;
+        size_t byteSize = 0;
+    };
 
     class ConditionImage : public DetectionImage {
 
     public:
         void processNewData(std::unique_ptr<cv::Mat> newData, int targetWidth, int targetHeight);
 
+        [[nodiscard]] static PreparedConditionData prepareFromMat(
+                const cv::Mat& input,
+                int targetWidth,
+                int targetHeight);
+
+        void loadPrepared(const PreparedConditionData& prepared);
+
+        [[nodiscard]] bool hasPreparedMetadata() const { return preparedMetadataValid; }
+        [[nodiscard]] bool isPreparedFlat() const { return preparedFlatTemplate; }
+        [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
+        [[nodiscard]] cv::Rect getEffectiveRoi() const;
+
     private:
         cv::Mat resizedColorMat;
+        bool preparedMetadataValid = false;
+        bool preparedFlatTemplate = false;
+        cv::Scalar preparedHsvMean;
     };
 }
 

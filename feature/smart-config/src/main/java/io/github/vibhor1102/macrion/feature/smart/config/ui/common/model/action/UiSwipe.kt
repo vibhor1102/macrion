@@ -21,14 +21,15 @@ import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
 internal fun getSwipeIconRes(): Int =
-    R.drawable.ic_swipe
+    UiR.drawable.ic_swipe
 
 internal fun Swipe.getDescription(context: Context, inError: Boolean): String = when {
-    inError -> context.getString(R.string.item_error_action_invalid_generic)
+    inError -> context.getString(UiR.string.item_error_action_invalid_generic)
 
     fromCounters != null || toCounters != null -> context.getString(R.string.coordinate_counters_title) +
         " (${(fromCounters?.names().orEmpty() + toCounters?.names().orEmpty()).joinToString()})"

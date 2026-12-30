@@ -1,10 +1,37 @@
 // Only used when the deployment helper receives explicit focused tests.
+import java.security.MessageDigest
+
+final File macrionFilterDir = new File(initscript.sourceFile.parentFile.parentFile, ".gradle/deploy-debug-filters")
+
 gradle.projectsEvaluated {
     allprojects {
-        tasks.withType(Test).configureEach {
+        tasks.withType(Test).configureEach { Test testTask ->
             maxParallelForks = 1
             failOnNoDiscoveredTests = true
             filter.failOnNoMatchingTests = true
+
+            // Included builds (e.g. build-logic) report testTask.path without their root name.
+            final String taskPath = gradle.parent != null ? ":${gradle.rootProject.name}${testTask.path}" : testTask.path
+            final byte[] digest = MessageDigest.getInstance("SHA-256").digest(taskPath.getBytes("UTF-8"))
+            final String taskHash = digest.collect { String.format("%02x", it) }.join("")
+            final File taskFilterFile = new File(macrionFilterDir, "${taskHash}.filters")
+
+            // Keep configuration cache reusable across filter changes while ensuring
+            // requested focused tests always execute with the latest filter file.
+            // Unfiltered/manual tasks (no .filters file) retain normal up-to-date and cache behavior.
+            testTask.outputs.upToDateWhen { !taskFilterFile.isFile() }
+            testTask.outputs.cacheIf { !taskFilterFile.isFile() }
+
+            testTask.doFirst {
+                if (taskFilterFile.isFile()) {
+                    def patterns = taskFilterFile.readLines("UTF-8").findAll { !it.isEmpty() }
+                    if (patterns.isEmpty()) {
+                        throw new GradleException("Macrion test filter file is empty: ${taskFilterFile}")
+                    }
+                    // Note: replaces any build-script filter { includeTestsMatching } rules; none exist today.
+                    testTask.filter.setIncludePatterns(patterns as String[])
+                }
+            }
         }
     }
 }

@@ -46,6 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -78,12 +81,14 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import kotlinx.coroutines.launch
 import kotlin.getValue
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 class ColorCaptureMenu (
     private val initialPosition: PointF? = null,
     private val onColorSelected: (position: PointF, colorInt: Int) -> Unit,
-) : OverlayMenu(theme = R.style.AppTheme, recreateOverlayViewOnRotation = true) {
+) : OverlayMenu(theme = UiR.style.AppTheme, recreateOverlayViewOnRotation = true) {
 
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.COLOR_CAPTURE_MENU.name
 
@@ -165,7 +170,7 @@ class ColorCaptureMenu (
 
         confirmButton.setImageResource(uiState.topButtonIcon)
         setMenuItemViewEnabled(confirmButton, uiState.topButtonEnabled)
-        setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), uiState.showHideButtonEnabled)
+        setMenuItemViewEnabled(menuView.findOverlayView(OverlaysR.id.btn_hide_overlay), uiState.showHideButtonEnabled)
     }
 
     @Composable
@@ -228,7 +233,8 @@ class ColorCaptureMenu (
     private fun PixelSelector(uiState: PixelSelectionUiState?, modifier: Modifier) {
         val screenshot = uiState?.screenshot
         val screenshotSize = screenshot?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
-        val selectorColor = colorResource(R.color.overlayViewPrimary)
+        val imageBitmap = remember(screenshot) { screenshot?.asImageBitmap() }
+        val selectorColor = colorResource(UiR.color.overlayViewPrimary)
         val selectorThickness = dimensionResource(R.dimen.overlay_pixel_selector_thickness)
         Canvas(
             modifier.pointerInput(screenshotSize) {
@@ -242,9 +248,9 @@ class ColorCaptureMenu (
                 }
             },
         ) {
-            screenshot?.let { bitmap ->
+            imageBitmap?.let { bitmap ->
                 drawImage(
-                    image = bitmap.asImageBitmap(),
+                    image = bitmap,
                     dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                     filterQuality = FilterQuality.None,
                 )
@@ -264,31 +270,48 @@ class ColorCaptureMenu (
         modifier: Modifier,
     ) {
         val center = selectedPosition ?: return
-        val bitmap = screenshot.asImageBitmap()
+        val bitmap = remember(screenshot) { screenshot.asImageBitmap() }
+        val currentCenter by rememberUpdatedState(center)
+        val currentOnPixelSelected by rememberUpdatedState(onPixelSelected)
         Canvas(
-            modifier.pointerInput(screenshot, center.x, center.y) {
+            modifier.pointerInput(screenshot) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    if (size.width == 0 || size.height == 0) return@awaitEachGesture
+                    val selected = currentCenter
                     drag(down.id) { change -> change.consume() }
                     val scale = size.width * 0.1f
-                    onPixelSelected(PointF(
-                        ((down.position.x - (size.width - scale) / 2f) / scale + center.x).toInt().coerceIn(0, screenshot.width - 1).toFloat(),
-                        ((down.position.y - (size.height - scale) / 2f) / scale + center.y).toInt().coerceIn(0, screenshot.height - 1).toFloat(),
+                    currentOnPixelSelected(PointF(
+                        ((down.position.x - (size.width - scale) / 2f) / scale + selected.x).toInt().coerceIn(0, screenshot.width - 1).toFloat(),
+                        ((down.position.y - (size.height - scale) / 2f) / scale + selected.y).toInt().coerceIn(0, screenshot.height - 1).toFloat(),
                     ))
                 }
             },
         ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             val scale = size.width * 0.1f
             val topLeft = androidx.compose.ui.geometry.Offset(
                 (size.width - scale) / 2f - (center.x * scale),
                 (size.height - scale) / 2f - (center.y * scale),
             )
-            drawImage(
-                image = bitmap,
-                dstOffset = androidx.compose.ui.unit.IntOffset(topLeft.x.toInt(), topLeft.y.toInt()),
-                dstSize = androidx.compose.ui.unit.IntSize((screenshot.width * scale).toInt(), (screenshot.height * scale).toInt()),
-                filterQuality = FilterQuality.None,
-            )
+            val srcLeft = kotlin.math.floor(-topLeft.x / scale).toInt().coerceIn(0, screenshot.width)
+            val srcTop = kotlin.math.floor(-topLeft.y / scale).toInt().coerceIn(0, screenshot.height)
+            val srcRight = kotlin.math.ceil((size.width - topLeft.x) / scale).toInt().coerceIn(srcLeft, screenshot.width)
+            val srcBottom = kotlin.math.ceil((size.height - topLeft.y) / scale).toInt().coerceIn(srcTop, screenshot.height)
+            if (srcRight > srcLeft && srcBottom > srcTop) {
+                val dstLeft = kotlin.math.round(topLeft.x + srcLeft * scale).toInt()
+                val dstTop = kotlin.math.round(topLeft.y + srcTop * scale).toInt()
+                val dstRight = kotlin.math.round(topLeft.x + srcRight * scale).toInt()
+                val dstBottom = kotlin.math.round(topLeft.y + srcBottom * scale).toInt()
+                drawImage(
+                    image = bitmap,
+                    srcOffset = IntOffset(srcLeft, srcTop),
+                    srcSize = IntSize(srcRight - srcLeft, srcBottom - srcTop),
+                    dstOffset = IntOffset(dstLeft, dstTop),
+                    dstSize = IntSize(dstRight - dstLeft, dstBottom - dstTop),
+                    filterQuality = FilterQuality.None,
+                )
+            }
             val cellLeft = (size.width - scale) / 2f
             val cellTop = (size.height - scale) / 2f
             clipRect(topLeft.x, topLeft.y, topLeft.x + screenshot.width * scale, topLeft.y + screenshot.height * scale) {

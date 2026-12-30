@@ -52,6 +52,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.scale.OverlayScaleProvi
 
 import dagger.hilt.EntryPoints
 import java.io.PrintWriter
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * Controller for a menu displayed as an overlay shown from a service.
@@ -217,7 +218,7 @@ abstract class OverlayMenu(
     @SuppressLint("ResourceType")
     override fun onCreate() {
         windowManager = context.getSystemService(WindowManager::class.java)!!
-        disabledItemAlpha = context.resources.getFraction(R.dimen.alpha_menu_item_disabled, 1, 1)
+        disabledItemAlpha = context.resources.getFraction(UiR.dimen.alpha_menu_item_disabled, 1, 1)
 
         // First, call implementation methods to check what we should display
         menuLayout = onCreateMenu()
@@ -662,7 +663,7 @@ abstract class OverlayMenu(
 
         windows.previewRequestedVisible = isOverlayVisible
         hideOverlayButton?.setImageResource(
-            if (isOverlayVisible) R.drawable.ic_visible_on else R.drawable.ic_visible_off
+            if (isOverlayVisible) UiR.drawable.ic_visible_on else UiR.drawable.ic_visible_off
         )
 
         onScreenOverlayVisibilityChanged(isOverlayVisible)

@@ -67,7 +67,7 @@ class DumbSplitActionDialog(
     private val onConfigureSubAction: ((parent: DumbAction.DumbSplitAction, subIndex: Int) -> Unit)? = null,
     private val combinationOptions: DumbCombinationOptions? = null,
     private val closeSourceEditorOnSave: Boolean = false,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private var showDiscardConfirmation by mutableStateOf(false)
     private var page by mutableStateOf(MultiTouchEditorPage.Workspace)
 
@@ -175,8 +175,8 @@ class DumbSplitActionDialog(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             MacrionTextField(ui.name, viewModel::setName,
-                stringResource(R.string.input_field_label_name), isError = ui.nameError,
-                maxLength = context.resources.getInteger(R.integer.name_max_length))
+                stringResource(UiR.string.input_field_label_name), isError = ui.nameError,
+                maxLength = context.resources.getInteger(UiR.integer.name_max_length))
             Row(verticalAlignment = Alignment.Top) {
                 NumericField(count, stringResource(R.string.input_field_label_repeat_count),
                     ui.repeatCountError, { count = it; viewModel.setRepeatCount(it.toIntOrNull() ?: 0) },
@@ -249,14 +249,14 @@ class DumbSplitActionDialog(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PositionGestureFields(
                 name = name, duration = duration,
-                positionTitle = stringResource(if (click != null) R.string.field_click_position_title
-                    else R.string.field_swipe_positions_title),
+                positionTitle = stringResource(if (click != null) UiR.string.field_click_position_title
+                    else UiR.string.field_swipe_positions_title),
                 positionDescription = positionDescription,
-                nameLabel = stringResource(R.string.input_field_label_name),
-                durationLabel = stringResource(if (click != null) R.string.input_field_label_click_press_duration
-                    else R.string.input_field_label_swipe_duration),
+                nameLabel = stringResource(UiR.string.input_field_label_name),
+                durationLabel = stringResource(if (click != null) UiR.string.input_field_label_click_press_duration
+                    else UiR.string.input_field_label_swipe_duration),
                 nameError = name.isBlank(), durationError = initialDuration <= 0,
-                maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+                maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
                 waitBefore = before, waitAfter = after, positionError = positionError,
                 maxWaitBeforeMs = (MAX_TOUCH_DURATION_MS - initialDuration).coerceAtLeast(0L),
                 onNameChanged = { input -> viewModel.updateSubAction(parentId, action.id) { child -> when (child) {

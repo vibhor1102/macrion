@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.DebugReportTimelineEventOccurrenceItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun ReportTimelineItem(item: DebugReportTimelineEventOccurrenceItem, onClick: () -> Unit) {
@@ -92,7 +93,7 @@ internal fun ReportTimelineItem(item: DebugReportTimelineEventOccurrenceItem, on
                 }
                 Spacer(Modifier.weight(1f))
                 Image(
-                    painter = painterResource(R.drawable.ic_chevron_right),
+                    painter = painterResource(UiR.drawable.ic_chevron_right),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
                     colorFilter = ColorFilter.tint(primary),

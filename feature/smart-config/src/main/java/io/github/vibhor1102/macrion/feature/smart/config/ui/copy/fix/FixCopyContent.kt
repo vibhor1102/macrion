@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun FixCopyContent(
@@ -48,9 +49,9 @@ internal fun FixCopyContent(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                IconButton(onClick = onDismiss) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                 Text(title, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-                FilledIconButton(onClick = onSave, enabled = saveEnabled) { Icon(painterResource(R.drawable.ic_confirm), null) }
+                FilledIconButton(onClick = onSave, enabled = saveEnabled) { Icon(painterResource(UiR.drawable.ic_confirm), null) }
             }
             if (loading) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 16.dp), content = content)

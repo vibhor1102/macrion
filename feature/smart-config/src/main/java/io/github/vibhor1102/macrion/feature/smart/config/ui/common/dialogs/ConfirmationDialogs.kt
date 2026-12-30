@@ -22,33 +22,34 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverl
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
 
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 
 internal fun BaseOverlay.showCloseWithoutSavingDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
-        title = R.string.dialog_overlay_title_warning,
+        title = UiR.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_close_without_saving,
         onOkPressed = onOkPressed,
     )
 
 internal fun BaseOverlay.showDeleteEventWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
-        title = R.string.dialog_overlay_title_warning,
+        title = UiR.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_event_delete_associated_action,
         onOkPressed = onOkPressed,
     )
 
 internal fun BaseOverlay.showDeleteConditionsWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
-        title = R.string.dialog_overlay_title_warning,
+        title = UiR.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_condition_delete_associated_action,
         onOkPressed = onOkPressed,
     )
 
 internal fun BaseOverlay.showDeleteConfirmationDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
-        title = R.string.dialog_overlay_title_warning,
+        title = UiR.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_delete,
         onOkPressed = onOkPressed,
     )
@@ -64,7 +65,7 @@ private fun BaseOverlay.showConfirmationDialog(@StringRes title: Int, @StringRes
 
 internal fun BaseOverlay.showCopyImageUnavailable() {
     context.createMacrionMessageDialog(
-        title = R.string.dialog_overlay_title_warning,
+        title = UiR.string.dialog_overlay_title_warning,
         message = R.string.message_copy_image_unavailable,
         onConfirm = {},
     ).showAsOwnedOverlay(lifecycle)

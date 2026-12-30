@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import android.widget.Toast
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * [OverlayMenu] implementation for displaying the main menu overlay.
@@ -410,7 +411,7 @@ class MainMenu(
         lifecycleScope.launch {
             overlayManager.awaitCurrentOverlay(this@MainMenu)
             val errorDialog = context.createMacrionMessageDialog(
-                title = R.string.dialog_overlay_title_warning,
+                title = UiR.string.dialog_overlay_title_warning,
                 message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
                 confirmLabel = R.string.generic_modify,
                 cancelLabel = android.R.string.cancel,
@@ -445,7 +446,7 @@ class MainMenu(
 
         showWarningOnce(message) {
             context.createMacrionMessageDialog(
-                title = R.string.dialog_overlay_title_warning,
+                title = UiR.string.dialog_overlay_title_warning,
                 message = message,
                 onConfirm = {
                     if (message in warningDialogs && overlayManager.isCurrentOverlay(this)) onStopClicked()

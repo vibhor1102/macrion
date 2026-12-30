@@ -18,12 +18,13 @@ import android.content.Context
 import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @DrawableRes
-internal fun getCaptureScreenshotIconRes(): Int = R.drawable.ic_action_screenshot
+internal fun getCaptureScreenshotIconRes(): Int = UiR.drawable.ic_action_screenshot
 
 internal fun CaptureScreenshot.getDescription(context: Context, inError: Boolean): String {
-    if (inError) return context.getString(R.string.item_error_action_invalid_generic)
+    if (inError) return context.getString(UiR.string.item_error_action_invalid_generic)
     val folder = screenshotFolderName
     return if (!folder.isNullOrBlank()) {
         context.getString(R.string.item_capture_screenshot_details_custom, folder)

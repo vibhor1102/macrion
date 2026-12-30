@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimiterCard
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class)
 class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContext) {
@@ -64,8 +65,8 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
         val state by viewModel.uiState.collectAsStateWithLifecycle()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
             state?.let {
-                val antiDetectionEnabledDescription = stringResource(R.string.dropdown_helper_text_anti_detection_enabled)
-                val antiDetectionDisabledDescription = stringResource(R.string.dropdown_helper_text_anti_detection_disabled)
+                val antiDetectionEnabledDescription = stringResource(UiR.string.dropdown_helper_text_anti_detection_enabled)
+                val antiDetectionDisabledDescription = stringResource(UiR.string.dropdown_helper_text_anti_detection_disabled)
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -73,7 +74,7 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
                 ) {
                     ScenarioName(it.name)
                     SwitchCard(
-                        stringResource(R.string.input_field_label_anti_detection),
+                        stringResource(UiR.string.input_field_label_anti_detection),
                         if (it.randomizeChecked) antiDetectionEnabledDescription else antiDetectionDisabledDescription,
                         it.randomizeChecked,
                         viewModel::toggleRandomization,
@@ -106,12 +107,12 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
         var name by rememberSaveable { mutableStateOf(repositoryName) }
         var focused by remember { mutableStateOf(false) }
         LaunchedEffect(repositoryName, focused) { if (!focused) name = repositoryName }
-        val maxLength = context.resources.getInteger(R.integer.name_max_length)
+        val maxLength = context.resources.getInteger(UiR.integer.name_max_length)
         MacrionTextField(
             value = name,
             onValueChange = { value -> name = value; viewModel.setScenarioName(value) },
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-            label = stringResource(R.string.input_field_label_scenario_name),
+            label = stringResource(UiR.string.input_field_label_scenario_name),
             maxLength = maxLength,
         )
     }
@@ -153,14 +154,14 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilledTonalIconButton(viewModel::decreaseDetectionQuality, Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.rotate(180f))
+                        Icon(painterResource(UiR.drawable.ic_chevron_right), null, Modifier.rotate(180f))
                     }
                     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
                         Text(state.displayText, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge)
                     }
                     FilledTonalIconButton(viewModel::increaseDetectionQuality, Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.ic_chevron_right), null)
+                        Icon(painterResource(UiR.drawable.ic_chevron_right), null)
                     }
                 }
                 Slider(

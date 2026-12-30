@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details.condition.EventOccurrenceItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal data class ScreenConditionResultState(
     val item: EventOccurrenceItem.Screen,
@@ -119,14 +120,14 @@ private fun ScreenConditionPreview(state: ScreenConditionResultState) {
                 contentScale = ContentScale.Crop,
             )
             state.bitmapFailed -> Image(
-                painter = painterResource(R.drawable.ic_cancel),
+                painter = painterResource(UiR.drawable.ic_cancel),
                 contentDescription = null,
                 modifier = Modifier.size(32.dp),
                 colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.error),
             )
         }
-        is ScreenCondition.Number -> ResultConditionIcon(R.drawable.ic_number_condition)
-        is ScreenCondition.Text -> ResultConditionIcon(R.drawable.ic_text_condition)
+        is ScreenCondition.Number -> ResultConditionIcon(UiR.drawable.ic_number_condition)
+        is ScreenCondition.Text -> ResultConditionIcon(UiR.drawable.ic_text_condition)
     }
 }
 

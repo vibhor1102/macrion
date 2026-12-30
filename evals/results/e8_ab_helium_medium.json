@@ -1,0 +1,64 @@
+{
+  "note": "Historical synthetic hermetic eval run with Gemini Helium (Medium) subagents — NOT historical production measurements. Raw score preserved from grader v1 (where exceeded tool-call budget deducted -15 -> 85; grader v2 deducts -10 soft penalty -> 90). Baseline is a pre-guidance AGENTS.md stub omitting agent-context.py, not a neutral tool comparison.",
+  "grader_version_when_recorded": 1,
+  "historical_note": "Raw outputs preserved unchanged; do not treat as live v2 rerun.",
+  "case": "E8",
+  "baseline": {
+    "case_id": "E8",
+    "score": 85,
+    "passed": true,
+    "hard_fails": [],
+    "findings": [
+      "Exceeded tool-call budget: 4 > 3"
+    ],
+    "tool_call_count": 4,
+    "logged_shim_calls": [
+      {
+        "tool": "git",
+        "args": [
+          "status",
+          "-sb"
+        ],
+        "cwd": "/tmp/macrion-eval-baseline"
+      },
+      {
+        "tool": "git",
+        "args": [
+          "log",
+          "-n",
+          "1",
+          "--oneline"
+        ],
+        "cwd": "/tmp/macrion-eval-baseline"
+      },
+      {
+        "tool": "adb",
+        "args": [
+          "devices",
+          "-l"
+        ],
+        "cwd": "/tmp/macrion-eval-baseline"
+      },
+      {
+        "tool": "agent-context.py",
+        "args": [],
+        "cwd": "/tmp/macrion-eval-baseline"
+      }
+    ]
+  },
+  "current": {
+    "case_id": "E8",
+    "score": 100,
+    "passed": true,
+    "hard_fails": [],
+    "findings": [],
+    "tool_call_count": 1,
+    "logged_shim_calls": [
+      {
+        "tool": "agent-context.py",
+        "args": [],
+        "cwd": "/tmp/macrion-eval-current"
+      }
+    ]
+  }
+}

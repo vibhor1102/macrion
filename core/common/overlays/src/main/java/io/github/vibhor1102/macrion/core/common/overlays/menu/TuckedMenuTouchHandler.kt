@@ -29,6 +29,9 @@ internal class TuckedMenuTouchHandler(
         var hoveringDismiss: Boolean = false,
     )
 
+    private val scaledTouchSlop by lazy(LazyThreadSafetyMode.NONE) {
+        ViewConfiguration.get(host.context).scaledTouchSlop
+    }
     private var activeTouch: Touch? = null
     private var dismissTarget: OverlayDismissTargetController? = null
 
@@ -63,7 +66,7 @@ internal class TuckedMenuTouchHandler(
         val dy = event.rawY - touch.startY
         if (!touch.dragging) {
             val dx = event.rawX - touch.startX
-            if (hypot(dx, dy) <= ViewConfiguration.get(host.context).scaledTouchSlop) return
+            if (hypot(dx, dy) <= scaledTouchSlop) return
 
             touch.dragging = true
             host.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -112,6 +115,7 @@ internal class TuckedMenuTouchHandler(
     }
 
     private fun updatePosition(x: Int, y: Int) {
+        if (layoutParams.x == x && layoutParams.y == y) return
         layoutParams.x = x
         layoutParams.y = y
         windowManager.safeUpdateViewLayout(host, layoutParams)

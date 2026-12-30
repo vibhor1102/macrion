@@ -139,6 +139,7 @@
     <string name="content_desc_stop_clicker">Stop Macrion</string>
     <string name="content_desc_confirm">Confirm</string>
     <string name="content_desc_go_back">Back to dialog</string>
+    <string name="content_desc_toggle_overlay_visibility">Hide or show overlay</string>
 
     <string name="content_desc_tuck_toolbar">Tuck toolbar to screen edge</string>
     <string name="content_desc_expand_toolbar">Expand toolbar</string>

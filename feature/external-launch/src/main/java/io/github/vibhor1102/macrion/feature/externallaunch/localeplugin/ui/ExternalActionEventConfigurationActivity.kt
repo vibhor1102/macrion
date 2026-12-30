@@ -42,6 +42,10 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
             return
         }
 
+        if (savedInstanceState != null) {
+            hasAppliedRestore = savedInstanceState.getBoolean(STATE_HAS_APPLIED_RESTORE, false)
+            selectedName = savedInstanceState.getString(STATE_SELECTED_NAME)
+        }
         restoredName = viewModel
             .decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
             ?.externalActionName
@@ -77,7 +81,7 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
             selectedName = restoredName ?: knownNames.firstOrNull()
         } else if (selectedName == null) {
             selectedName = knownNames.firstOrNull()
-        } else if (selectedName != restoredName && selectedName !in knownNames) {
+        } else if (selectedName != restoredName && selectedName !in knownNames && knownNames.isNotEmpty()) {
             selectedName = knownNames.firstOrNull()
         }
 
@@ -99,5 +103,16 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
             ),
         )
         finish()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_HAS_APPLIED_RESTORE, hasAppliedRestore)
+        selectedName?.let { outState.putString(STATE_SELECTED_NAME, it) }
+    }
+
+    private companion object {
+        const val STATE_HAS_APPLIED_RESTORE = "has_applied_restore"
+        const val STATE_SELECTED_NAME = "selected_name"
     }
 }

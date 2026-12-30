@@ -62,18 +62,20 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.debugging.LiveDebuggingUiState
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal class MainMenuViews(
     val root: ComposeOverlayMenuHost,
     val errorBadge: OverlayMenuContentAnchor,
 ) {
-    val menuItems: ViewGroup = root.findOverlayView(R.id.menu_items)
+    val menuItems: ViewGroup = root.findOverlayView(OverlaysR.id.menu_items)
     val btnPlay: View = root.findOverlayView(R.id.btn_play)
     val btnStop: View = root.findOverlayView(R.id.btn_stop)
     val btnClickList: View = root.findOverlayView(R.id.btn_click_list)
     val btnSwitchScenario: View = root.findOverlayView(R.id.btn_switch_scenario)
     val btnOpenHome: View = root.findOverlayView(R.id.btn_open_home)
-    val btnMove: View = root.findOverlayView(R.id.btn_move)
+    val btnMove: View = root.findOverlayView(OverlaysR.id.btn_move)
     val layoutDebug: View = root.findOverlayView(R.id.layout_debug)
 }
 
@@ -89,12 +91,12 @@ internal fun createMainOverlayMenu(
     val root = createOverlayMenuLayout(
         context = context,
         buttons = listOf(
-            OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),
-            OverlayMenuButton(R.id.btn_stop, R.drawable.ic_stop, R.string.content_desc_stop_clicker),
-            OverlayMenuButton(R.id.btn_click_list, R.drawable.ic_settings_filled, R.string.content_desc_open_event_list),
-            OverlayMenuButton(R.id.btn_switch_scenario, R.drawable.ic_swap_horiz, R.string.content_desc_switch_scenario),
+            OverlayMenuButton(R.id.btn_play, UiR.drawable.ic_play_arrow, UiR.string.content_desc_play_pause_scenario),
+            OverlayMenuButton(R.id.btn_stop, UiR.drawable.ic_stop, UiR.string.content_desc_stop_clicker),
+            OverlayMenuButton(R.id.btn_click_list, UiR.drawable.ic_settings_filled, R.string.content_desc_open_event_list),
+            OverlayMenuButton(R.id.btn_switch_scenario, UiR.drawable.ic_swap_horiz, R.string.content_desc_switch_scenario),
             OverlayMenuButton(R.id.btn_open_home, R.drawable.ic_home, R.string.content_desc_open_home),
-            OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
+            OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, UiR.string.content_desc_move_menu),
         ),
         content = { MacrionTheme { debugContent() } },
         contentWidthDp = 200,
@@ -146,8 +148,8 @@ internal fun createMainOverlayMenu(
 
 @Composable
 internal fun MainLiveDebugPanel(state: LiveDebuggingUiState?) {
-    val primary = colorResource(R.color.overlayViewPrimary)
-    val iconColor = colorResource(R.color.overlayMenuButtons)
+    val primary = colorResource(UiR.color.overlayViewPrimary)
+    val iconColor = colorResource(UiR.color.overlayMenuButtons)
     val divider = primary.copy(alpha = 19f / 255f)
     val normal = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -176,9 +178,9 @@ internal fun MainLiveDebugPanel(state: LiveDebuggingUiState?) {
             }
             HorizontalDivider(thickness = 2.dp, color = divider)
             Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                DebugMetric(R.drawable.ic_confirm, state?.eventFulfilledCount, small, Modifier.weight(1f), iconColor, primary)
+                DebugMetric(UiR.drawable.ic_confirm, state?.eventFulfilledCount, small, Modifier.weight(1f), iconColor, primary)
                 Spacer(Modifier.width(2.dp).fillMaxHeight().background(divider))
-                DebugMetric(R.drawable.ic_duration, state?.eventDuration, small, Modifier.weight(1f), iconColor, primary)
+                DebugMetric(UiR.drawable.ic_duration, state?.eventDuration, small, Modifier.weight(1f), iconColor, primary)
             }
             HorizontalDivider(thickness = 2.dp, color = divider)
             Row(

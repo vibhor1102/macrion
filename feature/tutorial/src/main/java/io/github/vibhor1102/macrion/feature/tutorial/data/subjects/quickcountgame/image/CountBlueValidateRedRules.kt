@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.image
 
 import android.graphics.PointF
+import kotlin.math.abs
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.subject.quickclickgame.QuickClickGameRules
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.subject.quickclickgame.QuickClickGameTargetState
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.subject.quickclickgame.QuickClickGameTargetType
@@ -47,7 +48,7 @@ internal class CountBlueValidateRedRules : QuickClickGameRules {
                 bluePressCount++
 
             QuickClickGameTargetType.IMAGE_RED -> {
-                score += (REQUIRED_BLUE_PRESSES - (REQUIRED_BLUE_PRESSES - bluePressCount))
+                score += (REQUIRED_BLUE_PRESSES - abs(REQUIRED_BLUE_PRESSES - bluePressCount))
                     .coerceAtLeast(-REQUIRED_BLUE_PRESSES)
                 bluePressCount = 0
             }

@@ -37,8 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -115,12 +113,13 @@ internal fun SelectorOverlay(controller: SelectorController, modifier: Modifier 
     }) {
         // Keep the captured frame and selector in distinct RenderNodes. A selector must remain a
         // foreground layer even while the image is moved or transformed beneath it.
+        val screenshotBitmap = remember(controller.screenshot) { controller.screenshot?.asImageBitmap() }
         Canvas(Modifier.fillMaxSize()) {
             if (controller.visible && controller.hasCapture) drawRect(Color.Black)
-            controller.screenshot?.let { image ->
+            screenshotBitmap?.let { image ->
                 val area = controller.captureDrawBounds()
                 drawImage(
-                    image = image.asImageBitmap(),
+                    image = image,
                     srcOffset = IntOffset.Zero,
                     srcSize = IntSize(image.width, image.height),
                     dstOffset = IntOffset(area.left, area.top),
@@ -131,7 +130,6 @@ internal fun SelectorOverlay(controller: SelectorController, modifier: Modifier 
         }
         Canvas(
             Modifier.fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .pointerInput(controller, controller.visible) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

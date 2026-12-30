@@ -20,6 +20,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 data class UiTriggerEvent(
     override val event: TriggerEvent,
@@ -36,10 +37,10 @@ fun TriggerEvent.toUiTriggerEvent(inError: Boolean): UiTriggerEvent {
     @DrawableRes val enabledOnStartIconRes: Int
     if (enabledOnStart) {
         enabledOnStartTextRes = R.string.item_event_desc_enabled_children
-        enabledOnStartIconRes = R.drawable.ic_confirm
+        enabledOnStartIconRes = UiR.drawable.ic_confirm
     } else {
         enabledOnStartTextRes = R.string.item_event_desc_disabled_children
-        enabledOnStartIconRes = R.drawable.ic_cancel
+        enabledOnStartIconRes = UiR.drawable.ic_cancel
     }
 
     return UiTriggerEvent(

@@ -36,7 +36,11 @@ class LocalePluginConfigurationViewModelTest {
     fun `saving a Locale launch setup requests notification fallback permission`() {
         val permissions = slot<List<Permission>>()
 
-        viewModel.requestFallbackNotificationPermission(mockk<ComponentActivity>(), onGranted = {})
+        viewModel.requestFallbackNotificationPermission(
+            activity = mockk<ComponentActivity>(),
+            onGranted = {},
+            resumeExisting = true,
+        )
 
         verify {
             permissionsController.startPermissionsUiFlow(
@@ -44,9 +48,16 @@ class LocalePluginConfigurationViewModelTest {
                 permissions = capture(permissions),
                 onAllGranted = any(),
                 onMandatoryDenied = null,
+                resumeExisting = true,
             )
         }
         val permission = permissions.captured.single() as PermissionPostNotification
         assertEquals(PermissionPostNotification.Purpose.EXTERNAL_LAUNCH_FALLBACK, permission.purpose)
+    }
+
+    @Test
+    fun `clearing pending permission flow delegates to PermissionsController`() {
+        viewModel.clearPendingPermissionFlow()
+        verify { permissionsController.clearPendingFlow() }
     }
 }

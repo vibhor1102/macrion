@@ -32,6 +32,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfi
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.newWebBrowserStarterOverlay
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ExternalActionDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -75,7 +76,7 @@ class ExternalActionDialog(
                     MacrionTextField(
                         value = ui.name.orEmpty(), onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name), isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -84,7 +85,7 @@ class ExternalActionDialog(
                                 onValueChange = viewModel::setExternalActionName,
                                 label = context.getString(R.string.field_external_action_name_label),
                                 isError = ui.externalActionNameError,
-                                maxLength = context.resources.getInteger(R.integer.name_max_length),
+                                maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                             )
                             OutlinedButton(onClick = ::showExternalActionSelectionDialog,
                                 modifier = Modifier.fillMaxWidth()) {
@@ -101,7 +102,7 @@ class ExternalActionDialog(
                                 modifier = Modifier.align(Alignment.Start),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_help),
+                                    painter = painterResource(UiR.drawable.ic_help),
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -123,15 +124,15 @@ class ExternalActionDialog(
     private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_external_action),
                 Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }

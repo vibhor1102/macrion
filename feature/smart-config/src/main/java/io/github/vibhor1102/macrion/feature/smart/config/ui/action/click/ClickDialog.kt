@@ -63,6 +63,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selection.ScreenConditionSelectionDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ClickDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -115,7 +116,7 @@ class ClickDialog(
                         ClickFields(
                             name = name, duration = duration, nameError = state.nameError,
                             durationError = state.pressDurationError, positionState = state.positionState,
-                            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+                            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
                             waitBefore = state.waitBeforeMs.orEmpty(), waitAfter = state.waitAfterMs.orEmpty(),
                             onNameChanged = { name = it; viewModel.setName(it) },
                             onDurationChanged = { input ->
@@ -151,7 +152,7 @@ class ClickDialog(
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_click), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
             combinationOptions?.let { options ->
@@ -164,7 +165,7 @@ class ClickDialog(
                     onExisting = { showingExistingPicker = true },
                 )
             }
-            FilledTonalIconButton(onClick = ::delete, enabled = canDelete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete, enabled = canDelete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -174,7 +175,7 @@ class ClickDialog(
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 

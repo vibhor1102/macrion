@@ -24,6 +24,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 import java.io.File
+import java.util.Locale
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -78,10 +80,18 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         getBackupAdditionalFilesPaths(scenario, format).forEach { additionalFile ->
             context.ensureActive()
             Log.d(TAG, "Add backup additional file to archive ${additionalFile.archivePath}")
-            zipStream.putNextEntry(ZipEntry("$entryPrefix${additionalFile.archivePath}"))
-            File(appDataDir, additionalFile.sourcePath).inputStream().use { input ->
+            val sourceFile = File(appDataDir, additionalFile.sourcePath)
+            val entryName = "$entryPrefix${additionalFile.archivePath}"
+            val entry = if (entryName.isAlreadyCompressedImage()) {
+                createStoredZipEntry(entryName, sourceFile, context)
+            } else {
+                ZipEntry(entryName)
+            }
+            zipStream.putNextEntry(entry)
+            sourceFile.inputStream().use { input ->
                 input.copyTo(entryOutput)
             }
+            zipStream.closeEntry()
         }
     }
 
@@ -113,3 +123,35 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
 }
 
 private const val TAG = "ScenarioBackupEngine"
+
+private val ALREADY_COMPRESSED_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+private fun String.isAlreadyCompressedImage(): Boolean {
+    val extension = substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+    return extension in ALREADY_COMPRESSED_EXTENSIONS
+}
+
+private suspend fun createStoredZipEntry(
+    entryName: String,
+    sourceFile: File,
+    context: kotlin.coroutines.CoroutineContext,
+): ZipEntry {
+    val crc = CRC32()
+    val buffer = ByteArray(64 * 1024)
+    var totalBytes = 0L
+    sourceFile.inputStream().use { input ->
+        while (true) {
+            context.ensureActive()
+            val read = input.read(buffer)
+            if (read == -1) break
+            crc.update(buffer, 0, read)
+            totalBytes += read
+        }
+    }
+    return ZipEntry(entryName).apply {
+        method = ZipEntry.STORED
+        size = totalBytes
+        compressedSize = totalBytes
+        this.crc = crc.value
+    }
+}

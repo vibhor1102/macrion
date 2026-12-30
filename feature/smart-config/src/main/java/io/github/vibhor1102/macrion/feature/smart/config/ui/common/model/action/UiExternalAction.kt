@@ -18,10 +18,11 @@ import android.content.Context
 import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @DrawableRes
 internal fun getExternalActionIconRes(): Int =
-    R.drawable.ic_external_action
+    UiR.drawable.ic_external_action
 
 internal fun ExternalAction.getDescription(context: Context, inError: Boolean): String =
     if (inError) context.getString(R.string.item_external_action_details_error)

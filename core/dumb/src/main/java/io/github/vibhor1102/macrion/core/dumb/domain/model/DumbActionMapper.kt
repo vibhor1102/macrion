@@ -59,7 +59,7 @@ internal fun DumbSplitActionItemEntity.toDomain(asDomain: Boolean, scenarioDbId:
             waitBeforeMs = startOffset.takeIf { it > 0 },
             waitAfterMs = waitAfterMs,
         )
-        else -> DumbAction.DumbSwipe(
+        DumbActionType.SWIPE -> DumbAction.DumbSwipe(
             id = Identifier(id = id, asTemporary = asDomain),
             scenarioId = Identifier(id = scenarioDbId, asTemporary = asDomain),
             name = name ?: "Swipe",
@@ -74,6 +74,7 @@ internal fun DumbSplitActionItemEntity.toDomain(asDomain: Boolean, scenarioDbId:
             waitBeforeMs = startOffset.takeIf { it > 0 },
             waitAfterMs = waitAfterMs,
         )
+        else -> throw IllegalArgumentException("Unsupported split item action type: $type")
     }
 
 internal fun DumbAction.toEntity(scenarioDbId: Long = DATABASE_ID_INSERTION): DumbActionEntity = when (this) {
@@ -112,12 +113,7 @@ internal fun DumbAction.toSplitItemEntity(actionDbId: Long, priority: Int): Dumb
             startOffset = waitBeforeMs ?: 0L,
             waitAfterMs = waitAfterMs,
         )
-        else -> DumbSplitActionItemEntity(
-            id = id.databaseId,
-            actionId = actionDbId,
-            priority = priority,
-            type = DumbActionType.SWIPE,
-        )
+        else -> throw IllegalArgumentException("Unsupported split item action: ${this::class.simpleName}")
     }
 
 private fun DumbAction.DumbSplitAction.toSplitEntity(scenarioDbId: Long): DumbActionEntity {

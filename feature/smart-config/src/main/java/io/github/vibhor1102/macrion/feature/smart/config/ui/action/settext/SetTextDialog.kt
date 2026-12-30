@@ -56,6 +56,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfi
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class SetTextDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -118,13 +119,13 @@ class SetTextDialog(
                         onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name),
                         isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                     OutlinedTextField(
                         value = textFieldValue,
                         onValueChange = { value ->
                             val limited = value.copy(text = value.text.take(
-                                context.resources.getInteger(R.integer.set_text_action_max_length)))
+                                context.resources.getInteger(UiR.integer.set_text_action_max_length)))
                             textFieldValue = limited
                             viewModel.setTextToWrite(limited.text)
                         },
@@ -134,7 +135,7 @@ class SetTextDialog(
                             IconButton(onClick = {
                                 showCounterSelectionDialog(textFieldValue.selection.end)
                             }) {
-                                Icon(painterResource(R.drawable.ic_append_counter), contentDescription = null)
+                                Icon(painterResource(UiR.drawable.ic_append_counter), contentDescription = null)
                             }
                         },
                         singleLine = true,
@@ -176,18 +177,18 @@ class SetTextDialog(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(
                 context.getString(R.string.dialog_title_set_text_action),
                 Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }

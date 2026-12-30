@@ -16,8 +16,6 @@
  */
 package io.github.vibhor1102.macrion.core.base
 
-import android.os.Build
-
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.interfaces.EntityWithId
@@ -29,14 +27,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 /** Tests for the [DatabaseListUpdate]. */
 @ExperimentalCoroutinesApi
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.Q])
 class DatabaseListUpdateTests {
 
     private data class Item(

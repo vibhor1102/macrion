@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uista
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.view.DebugOverlayView
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
 
 class TryImageConditionOverlayMenu(
     private val scenario: Scenario,
@@ -161,7 +163,7 @@ class TryImageConditionOverlayMenu(
 
     override fun onMenuItemClicked(viewId: Int) {
         when (viewId) {
-            R.id.btn_back -> { viewModel.stopTry(); back() }
+            OverlaysR.id.btn_back -> { viewModel.stopTry(); back() }
             R.id.btn_ocr_boxes -> viewModel.toggleShowOcrBoxes()
         }
     }
@@ -172,8 +174,8 @@ class TryImageConditionOverlayMenu(
     }
 
     @Composable private fun ResultPanel() {
-        val textColor = colorResource(R.color.textTitle)
-        val controlColor = colorResource(R.color.overlayMenuButtons)
+        val textColor = colorResource(UiR.color.textTitle)
+        val controlColor = colorResource(UiR.color.overlayMenuButtons)
         val dividerColor = MaterialTheme.colorScheme.outlineVariant
         val panelHeight = if (isOcrCondition) 200.dp else 152.dp
         Column(Modifier.width(287.dp).height(panelHeight).padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 4.dp)) {
@@ -234,8 +236,9 @@ class TryImageConditionOverlayMenu(
             Box(Modifier.fillMaxWidth().height(52.dp).padding(top = 4.dp)) {
                 val minThreshold = if (imageCondition is ScreenCondition.Image)
                     ScreenCondition.Image.MIN_TOLERANCE.toFloat() else MIN_THRESHOLD
+                val selectedThreshold by viewModel.selectedThreshold.collectAsState()
                 Slider(
-                    value = viewModel.getSelectedThreshold().toFloat().coerceIn(minThreshold, maxThreshold),
+                    value = selectedThreshold.toFloat().coerceIn(minThreshold, maxThreshold),
                     onValueChange = { viewModel.setThreshold(it.toInt()) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     valueRange = minThreshold..maxThreshold,
@@ -311,7 +314,7 @@ class TryImageConditionOverlayMenu(
     }
 
     @Composable private fun ResultValue(title: String, value: String, modifier: Modifier) {
-        val color = colorResource(R.color.textTitle)
+        val color = colorResource(UiR.color.textTitle)
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 title,

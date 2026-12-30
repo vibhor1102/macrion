@@ -39,13 +39,13 @@ function prepareReleaseNotes(inputFile, outputFile) {
 
   // 1. Strip changelog-only blocks
   content = content.replace(/<!--\s*changelog-only\s*-->[\s\S]*?<!--\s*\/changelog-only\s*-->/gi, '');
-  content = content.replace(/<!--\s*changelog:start\s*-->[\s\S]*?<!--\s*\/changelog:end\s*-->/gi, '');
+  content = content.replace(/<!--\s*changelog:start\s*-->[\s\S]*?<!--\s*changelog:end\s*-->/gi, '');
 
   // 2. Unwrap release-only tags (keep the content inside)
   content = content.replace(/<!--\s*release-only\s*-->/gi, '');
   content = content.replace(/<!--\s*\/release-only\s*-->/gi, '');
   content = content.replace(/<!--\s*release:start\s*-->/gi, '');
-  content = content.replace(/<!--\s*\/release:end\s*-->/gi, '');
+  content = content.replace(/<!--\s*release:end\s*-->/gi, '');
 
   content = content.trim();
 

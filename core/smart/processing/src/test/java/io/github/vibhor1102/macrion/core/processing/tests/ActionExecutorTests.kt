@@ -574,24 +574,24 @@ class ActionExecutorTests {
 
     @Test
     fun execute_click_delay() = runTest {
-        val executionDurationMs = 10L
+        val gestureFinished = CompletableDeferred<Unit>()
         var isCompleted = false
-        mockWhen(mockAndroidExecutor.dispatchGesture(anyNotNull())).doAnswer {
-            runBlocking {
-                // The execution is set to 10ms, but we simulate an input lag for a worst case scenario
-                delay(executionDurationMs * 10)
-                isCompleted = true
-            }
+        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull())).doSuspendableAnswer {
+            gestureFinished.await()
+            isCompleted = true
         }
 
-        launch(Dispatchers.IO) {
+        val pending = async {
             actionExecutor.executeActions(
-                event = getNewDefaultEvent(actions = listOf(getNewDefaultClickUserPos(1, executionDurationMs))),
+                event = getNewDefaultEvent(actions = listOf(getNewDefaultClickUserPos(1, 10L))),
                 results = ConditionsResults(),
             )
-
-            assertTrue("Action execution have not completed yet", isCompleted)
-        }.join()
+        }
+        runCurrent()
+        assertFalse(pending.isCompleted)
+        gestureFinished.complete(Unit)
+        assertTrue(pending.await())
+        assertTrue("Action execution has not completed yet", isCompleted)
     }
 
     @Test

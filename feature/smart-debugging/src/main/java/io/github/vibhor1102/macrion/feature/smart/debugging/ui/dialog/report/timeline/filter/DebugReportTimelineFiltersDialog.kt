@@ -53,12 +53,13 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportDialogTopBar
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.events.FilteredEventsSelectorDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DebugReportTimelineFiltersDialog(
     private val reportDurationMs: Long,
     private val currentFilters: List<DebugReportTimelineFilter>,
     private val onFiltersApplied: (List<DebugReportTimelineFilter>) -> Unit,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private val viewModel: DebugReportTimelineFiltersViewModel by viewModels(
         entryPoint = DebuggingViewModelsEntryPoint::class.java,
         creator = { debugReportTimelineFiltersViewModel() },

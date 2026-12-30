@@ -42,6 +42,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.LocalMonitoredViewsManager
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.creation.CounterCreationDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CounterSelectionDialog(private val onCounterSelected: (String) -> Unit) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -67,7 +68,7 @@ class CounterSelectionDialog(private val onCounterSelected: (String) -> Unit) :
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     topBar = {
                         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                             Text(context.getString(R.string.generic_counters), Modifier.weight(1f).padding(8.dp),
                                 style = MaterialTheme.typography.titleLarge)
                         }
@@ -80,7 +81,7 @@ class CounterSelectionDialog(private val onCounterSelected: (String) -> Unit) :
                                 onClick = ::showCounterCreationDialog,
                             ),
                         ) {
-                            Icon(painterResource(R.drawable.ic_add), null)
+                            Icon(painterResource(UiR.drawable.ic_add), null)
                         }
                     },
                 ) { padding ->
@@ -106,7 +107,7 @@ class CounterSelectionDialog(private val onCounterSelected: (String) -> Unit) :
                                         Text(counter.counterStartingValueDesc, style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(24.dp))
+                                    Icon(painterResource(UiR.drawable.ic_chevron_right), null, Modifier.size(24.dp))
                                 }
                                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             }

@@ -21,14 +21,15 @@ import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
 internal fun getPauseIconRes(): Int =
-    R.drawable.ic_wait
+    UiR.drawable.ic_wait
 
 internal fun Pause.getDescription(context: Context, inError: Boolean): String = when {
-    inError -> context.getString(R.string.item_error_action_invalid_generic)
+    inError -> context.getString(UiR.string.item_error_action_invalid_generic)
 
     else -> context.getString(
         R.string.item_pause_details,

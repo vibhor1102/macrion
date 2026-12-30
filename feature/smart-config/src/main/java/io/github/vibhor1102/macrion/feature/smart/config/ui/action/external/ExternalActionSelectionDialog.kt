@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ExternalActionSelectionDialog(private val onExternalActionSelected: (String) -> Unit) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -38,7 +39,7 @@ class ExternalActionSelectionDialog(private val onExternalActionSelected: (Strin
             modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                    IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                     Text(context.getString(R.string.dialog_title_external_action_selection), Modifier.weight(1f).padding(8.dp),
                         style = MaterialTheme.typography.titleLarge)
                 }

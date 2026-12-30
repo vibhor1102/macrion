@@ -29,13 +29,14 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionPauseEditor
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbPauseDialog(
     private val dumbPause: DumbAction.DumbPause,
     private val onConfirmClicked: (DumbAction.DumbPause) -> Unit,
     private val onDeleteClicked: (DumbAction.DumbPause) -> Unit,
     private val onDismissClicked: () -> Unit,
-) : OverlayDialog(R.style.AppTheme) {
+) : OverlayDialog(UiR.style.AppTheme) {
     private val viewModel: DumbPauseViewModel by viewModels(
         entryPoint = DumbConfigViewModelsEntryPoint::class.java,
         creator = { dumbPauseViewModel() },
@@ -58,13 +59,13 @@ class DumbPauseDialog(
             name = state.action.name,
             duration = state.duration.text,
             selectedUnit = state.duration.unit,
-            nameLabel = context.getString(R.string.input_field_label_name),
-            durationLabel = context.getString(R.string.input_field_label_pause_duration),
-            unitLabel = context.getString(R.string.dropdown_label_time_unit),
-            nameError = state.action.name.isEmpty(),
+            nameLabel = context.getString(UiR.string.input_field_label_name),
+            durationLabel = context.getString(UiR.string.input_field_label_pause_duration),
+            unitLabel = context.getString(UiR.string.dropdown_label_time_unit),
+            nameError = state.action.name.isBlank(),
             durationError = state.action.pauseDurationMs <= 0,
             saveEnabled = state.action.isValid(),
-            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
             onNameChanged = viewModel::setName,
             onDurationChanged = viewModel::setDuration,
             onUnitChanged = viewModel::setTimeUnit,

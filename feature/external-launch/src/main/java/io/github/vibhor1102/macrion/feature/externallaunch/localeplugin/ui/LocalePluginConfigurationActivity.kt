@@ -31,9 +31,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
 
     private val viewModel: LocalePluginConfigurationViewModel by viewModels()
     private var scenarios by mutableStateOf(emptyList<LocalePluginScenarioItem>())
-    private var selectedScenario by mutableStateOf<LocalePluginScenarioItem?>(null)
+    private var selectedScenario: LocalePluginScenarioItem? by mutableStateOf(null)
     private var restoredConfiguration: LocalePluginConfiguration? = null
     private var hasAppliedRestore = false
+    private var savedSelectedScenarioId: Long? = null
+    private var savedSelectedScenarioIsSmart: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,7 +44,22 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             return
         }
 
+        if (savedInstanceState != null) {
+            hasAppliedRestore = savedInstanceState.getBoolean(STATE_HAS_APPLIED_RESTORE, false)
+            if (savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_ID) &&
+                savedInstanceState.containsKey(STATE_SELECTED_SCENARIO_IS_SMART)
+            ) {
+                savedSelectedScenarioId = savedInstanceState.getLong(STATE_SELECTED_SCENARIO_ID)
+                savedSelectedScenarioIsSmart = savedInstanceState.getBoolean(STATE_SELECTED_SCENARIO_IS_SMART)
+            }
+        }
         restoredConfiguration = viewModel.decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
+        if (savedInstanceState != null &&
+            viewModel.permissionController.uiState.value is io.github.vibhor1102.macrion.core.common.permissions.PermissionUiState.Request
+        ) {
+            // Rebind any in-flight permission request callbacks to the recreated Activity.
+            viewModel.requestFallbackNotificationPermission(this, ::saveConfiguration, resumeExisting = true)
+        }
         setContent {
             MacrionTheme {
                 LocalePluginConfigurationScreen(
@@ -81,10 +98,36 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             }
             if (restoredConfiguration == null) selectedScenario = scenarios.firstOrNull()
         } else {
-            selectedScenario = selectedScenario?.let { selected ->
-                scenarios.find { it.id == selected.id && it.isSmart == selected.isSmart }
+            val savedId = savedSelectedScenarioId
+            val savedIsSmart = savedSelectedScenarioIsSmart
+            if (savedId != null && savedIsSmart != null) {
+                if (scenarios.isNotEmpty()) {
+                    selectedScenario = scenarios.find { it.id == savedId && it.isSmart == savedIsSmart }
+                    savedSelectedScenarioId = null
+                    savedSelectedScenarioIsSmart = null
+                }
+            } else {
+                selectedScenario = selectedScenario?.let { selected ->
+                    scenarios.find { it.id == selected.id && it.isSmart == selected.isSmart }
+                }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_HAS_APPLIED_RESTORE, hasAppliedRestore)
+        val id = selectedScenario?.id ?: savedSelectedScenarioId
+        val isSmart = selectedScenario?.isSmart ?: savedSelectedScenarioIsSmart
+        if (id != null && isSmart != null) {
+            outState.putLong(STATE_SELECTED_SCENARIO_ID, id)
+            outState.putBoolean(STATE_SELECTED_SCENARIO_IS_SMART, isSmart)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) viewModel.clearPendingPermissionFlow()
+        super.onDestroy()
     }
 
     private fun saveConfiguration() {
@@ -110,5 +153,11 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
             LocalePluginProtocol.createResult(viewModel.encodeConfiguration(configuration), blurb),
         )
         finish()
+    }
+
+    private companion object {
+        const val STATE_HAS_APPLIED_RESTORE = "has_applied_restore"
+        const val STATE_SELECTED_SCENARIO_ID = "selected_scenario_id"
+        const val STATE_SELECTED_SCENARIO_IS_SMART = "selected_scenario_is_smart"
     }
 }

@@ -124,7 +124,8 @@ internal class DetectionIntentCoordinator(
                 start()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                android.util.Log.e("DetectionIntentCoordinator", "Failed to start detection", error)
                 false
             }
             if (accepted) {

@@ -73,7 +73,7 @@ internal fun ComputeRateLimiterCard(
     modifier: Modifier = Modifier,
     dropdownDiagnosticComponent: String? = null,
 ) {
-    var value by rememberSaveable(state.value) {
+    var value by rememberSaveable {
         mutableStateOf(state.value.toNaturalDisplayString())
     }
     var focused by remember { mutableStateOf(false) }

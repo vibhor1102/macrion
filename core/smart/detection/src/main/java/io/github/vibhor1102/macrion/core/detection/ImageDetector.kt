@@ -120,6 +120,43 @@ interface ImageDetector : AutoCloseable {
 
     /** Release the resources of the screen image set with [setScreenBitmap]. */
     fun releaseScreenBitmap(screenBitmap: Bitmap)
+
+    /** True if this detector supports caching preprocessed condition templates natively. */
+    fun supportsPreparedTemplateCache(): Boolean = false
+
+    /** Set the maximum byte budget for the native prepared-template cache. */
+    fun setTemplateCacheMaxBytes(maxBytes: Long) {}
+
+    /** Opt-in toggle for the adaptive sparse/dead-gap exact HSV verifier (default off). */
+    fun setAdaptiveHsvVerifierEnabled(enabled: Boolean) {}
+
+    /** Evict all entries from the native prepared-template cache. */
+    fun clearPreparedTemplates() {}
+
+    /**
+     * Try detecting a previously prepared template by [cacheKey].
+     * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
+     */
+    fun detectPreparedImage(
+        cacheKey: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult? = null
+
+    /**
+     * Preprocess [conditionBitmap] using the exact native pipeline, cache it under [cacheKey] if it fits the
+     * configured budget, and run template matching against the current screen image.
+     */
+    fun prepareAndDetectImage(
+        cacheKey: String,
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult = detectImage(conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold)
 }
 
 /** The minimum detection quality for the algorithm. */

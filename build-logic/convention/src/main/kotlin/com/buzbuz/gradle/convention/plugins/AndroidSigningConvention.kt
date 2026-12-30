@@ -42,5 +42,8 @@ class AndroidSigningConvention : Plugin<Project> {
     }
 
     private fun ApkSigningConfig.isSigningReady(): Boolean =
-        storeFile != null && storePassword != null && keyAlias != null && keyPassword != null
+        storeFile != null &&
+            !storePassword.isNullOrBlank() &&
+            !keyAlias.isNullOrBlank() &&
+            !keyPassword.isNullOrBlank()
 }

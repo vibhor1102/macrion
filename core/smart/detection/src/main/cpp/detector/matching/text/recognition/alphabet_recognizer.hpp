@@ -31,7 +31,7 @@ namespace smartautoclicker {
 
         [[nodiscard]] ncnn::Extractor create_extractor() const;
 
-        [[nodiscard]] std::vector<std::string> getDictionary() const;
+        [[nodiscard]] const std::vector<std::string>& getDictionary() const;
 
         [[nodiscard]] bool isRtlAlphabet() const;
 

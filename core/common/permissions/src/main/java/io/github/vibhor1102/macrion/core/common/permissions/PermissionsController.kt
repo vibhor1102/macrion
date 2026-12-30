@@ -107,6 +107,11 @@ class PermissionsController @Inject constructor() {
         flow.onMandatoryDenied?.invoke()
     }
 
+    /** Release any in-flight Activity reference and callbacks when the hosting flow exits early. */
+    fun clearPendingFlow() {
+        clear()
+    }
+
     private fun clear() {
         pendingFlow = null
         _uiState.value = PermissionUiState.Idle

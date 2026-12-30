@@ -26,15 +26,16 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.feature.smart.config.R
 
 import kotlin.reflect.KClass
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 @DrawableRes
 internal fun getIntentIconRes(): Int =
-    R.drawable.ic_intent
+    UiR.drawable.ic_intent
 
 internal fun Intent.getDescription(context: Context, inError: Boolean): String {
     if (inError) {
-        return context.getString(R.string.item_error_action_invalid_generic)
+        return context.getString(UiR.string.item_error_action_invalid_generic)
     }
 
     val compName = componentName

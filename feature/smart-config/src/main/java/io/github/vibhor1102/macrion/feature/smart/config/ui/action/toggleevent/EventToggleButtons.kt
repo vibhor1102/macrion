@@ -34,12 +34,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun EventToggleButtons(checkedIndex: Int?, onCheckedChanged: (Int?) -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(Modifier.height(32.dp).clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)) {
-        listOf(R.drawable.ic_confirm, R.drawable.ic_invert, R.drawable.ic_cancel).forEachIndexed { index, icon ->
+        listOf(UiR.drawable.ic_confirm, UiR.drawable.ic_invert, UiR.drawable.ic_cancel).forEachIndexed { index, icon ->
             if (index > 0) {
                 Box(Modifier.width(1.dp).height(32.dp).background(MaterialTheme.colorScheme.outline))
             }

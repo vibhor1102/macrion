@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
 import io.github.vibhor1102.macrion.core.ui.views.gesturerecord.RecordedGesture
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * [OverlayMenu] implementation for displaying the click area selection menu and its overlay view.
@@ -69,13 +70,13 @@ class PositionSelectorMenu(
         return createOverlayMenuLayout(
             context,
             buildList {
-                add(OverlayMenuButton(R.id.btn_confirm, R.drawable.ic_confirm, R.string.content_desc_confirm))
+                add(OverlayMenuButton(R.id.btn_confirm, UiR.drawable.ic_confirm, UiR.string.content_desc_confirm))
                 if (itemBriefDescription is SwipeDescription) {
-                    add(OverlayMenuButton(R.id.btn_record_swipe, R.drawable.ic_gesture_record, R.string.swipe_position_record))
+                    add(OverlayMenuButton(R.id.btn_record_swipe, UiR.drawable.ic_gesture_record, R.string.swipe_position_record))
                 }
-                add(OverlayMenuButton(R.id.btn_cancel, R.drawable.ic_cancel, R.string.content_desc_go_back))
-                add(OverlayMenuButton(R.id.btn_hide_overlay, R.drawable.ic_visible_on, R.string.content_desc_go_back))
-                add(OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu))
+                add(OverlayMenuButton(R.id.btn_cancel, UiR.drawable.ic_cancel, UiR.string.content_desc_go_back))
+                add(OverlayMenuButton(R.id.btn_hide_overlay, UiR.drawable.ic_visible_on, UiR.string.content_desc_toggle_overlay_visibility))
+                add(OverlayMenuButton(R.id.btn_move, UiR.drawable.ic_move, UiR.string.content_desc_move_menu))
             },
         ).also { menu ->
             confirmButton = menu.findOverlayView(R.id.btn_confirm)
@@ -141,7 +142,7 @@ class PositionSelectorMenu(
 
     private fun setClickDescription(description: ClickDescription) {
         currentDescription = description
-        selectorViews.setInstruction(R.string.toast_configure_single_click)
+        selectorViews.setInstruction(UiR.string.toast_configure_single_click)
         selectorViews.setDescription(description)
         selectorViews.onTouchListener = { position ->
             setClickDescription(description.copy(position = position))

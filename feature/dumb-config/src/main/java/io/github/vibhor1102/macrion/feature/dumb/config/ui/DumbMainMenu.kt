@@ -62,12 +62,14 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSe
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbMainMenu(
     private val dumbScenarioId: Identifier,
     private val shouldConfirmStop: suspend () -> Boolean,
     private val onStopClicked: () -> Unit,
-) : OverlayMenu(theme = R.style.AppTheme) {
+) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     override val isDragToDismissEnabled: Boolean = true
 
@@ -123,11 +125,11 @@ class DumbMainMenu(
     override fun onCreateMenu(): ComposeOverlayMenuHost {
         isPlaying = viewModel.isPlaying.value
         val buttons = listOf(
-            OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),
-            OverlayMenuButton(R.id.btn_stop, R.drawable.ic_stop, R.string.content_desc_stop_clicker),
+            OverlayMenuButton(R.id.btn_play, UiR.drawable.ic_play_arrow, UiR.string.content_desc_play_pause_scenario),
+            OverlayMenuButton(R.id.btn_stop, UiR.drawable.ic_stop, UiR.string.content_desc_stop_clicker),
             OverlayMenuButton(R.id.btn_show_actions, R.drawable.ic_show_path, R.string.content_desc_show_actions),
-            OverlayMenuButton(R.id.btn_action_list, R.drawable.ic_settings_filled, R.string.content_desc_open_action_list),
-            OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
+            OverlayMenuButton(R.id.btn_action_list, UiR.drawable.ic_settings_filled, R.string.content_desc_open_action_list),
+            OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, UiR.string.content_desc_move_menu),
         )
         menuView = createOverlayMenuLayout(context, buttons, buttonContent = { button ->
             MacrionTheme {

@@ -55,6 +55,17 @@ namespace smartautoclicker {
 
         std::string defaultRecognitionModelId;
 
+        struct OcrRoiCacheEntry {
+            cv::Rect detectionArea;
+            std::string recognitionModelId;
+            std::vector<TextRecognizerResult> results;
+        };
+
+        /** Bounded cache of raw OCR results for repeated checks on the same frame and ROI. */
+        uint64_t cachedFrameId = 0;
+        std::vector<OcrRoiCacheEntry> ocrRoiCache;
+        static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
         /**
          * Runs the text detection and recognition on a specific area of the screen.
          * @param screenImage The source screen capture.

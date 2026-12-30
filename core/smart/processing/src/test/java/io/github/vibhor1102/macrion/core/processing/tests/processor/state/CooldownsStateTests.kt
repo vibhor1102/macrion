@@ -89,16 +89,20 @@ class CooldownsStateTests {
 
     @Test
     fun startCooldownIfNeeded_calledTwice_cooldownRestarts() {
-        val event = newScreenEvent(id = 1L, cooldownMs = 1L)
+        val event = newScreenEvent(id = 1L, cooldownMs = 100L)
 
         cooldownsState.startCooldownIfNeeded(event)
-        nowMs += 10L // Let the first cooldown expire.
+        // Restart while the first cooldown is still active (deadline was t=100ms; new deadline is t=160ms).
+        nowMs += 60L
+        cooldownsState.startCooldownIfNeeded(event)
 
-        // Restart before checking — should be running again
-        val eventWithLongCooldown = newScreenEvent(id = 1L, cooldownMs = 10_000L)
-        cooldownsState.startCooldownIfNeeded(eventWithLongCooldown)
+        // Past the original deadline (t=100ms) the restarted cooldown must still be running.
+        nowMs += 50L
+        assertTrue(cooldownsState.isCooldownRunning(event))
 
-        assertTrue(cooldownsState.isCooldownRunning(eventWithLongCooldown))
+        // At the restarted deadline (t=160ms) it must expire.
+        nowMs += 50L
+        assertFalse(cooldownsState.isCooldownRunning(event))
     }
 
     // ---- isCooldownRunning ----
@@ -108,14 +112,6 @@ class CooldownsStateTests {
         val event = newScreenEvent(id = 1L)
 
         assertFalse(cooldownsState.isCooldownRunning(event))
-    }
-
-    @Test
-    fun isCooldownRunning_cooldownRunning_true() {
-        val event = newScreenEvent(id = 1L, cooldownMs = 10_000L)
-        cooldownsState.startCooldownIfNeeded(event)
-
-        assertTrue(cooldownsState.isCooldownRunning(event))
     }
 
     @Test

@@ -74,7 +74,7 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
     fun reset() {
         sessionDurationRecorder.reset()
         frameProcessingDurationRecorder.reset()
-        scenarioId = 0
+        scenarioId = -1
         frameCount = 0
         totalFrameProcessingDurationMs = 0
         imageEventFulfilledCount = 0

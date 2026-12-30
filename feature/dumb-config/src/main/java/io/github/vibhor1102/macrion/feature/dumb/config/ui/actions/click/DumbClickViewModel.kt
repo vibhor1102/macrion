@@ -54,7 +54,7 @@ class DumbClickViewModel @Inject constructor(
         .take(1)
     /** Tells if the action name is valid or not. */
     val nameError: Flow<Boolean> = editedDumbClick
-        .map { it.name.isEmpty() }
+        .map { it.name.isBlank() }
 
     /** The duration between the press and release of the click in milliseconds. */
     val pressDuration: Flow<String> = editedDumbClick

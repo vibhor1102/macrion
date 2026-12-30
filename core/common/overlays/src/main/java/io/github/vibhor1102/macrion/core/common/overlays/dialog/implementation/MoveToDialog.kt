@@ -144,7 +144,7 @@ class MoveToDialog(
         content.setViewTreeSavedStateRegistryOwner(this)
         content.setViewTreeViewModelStoreOwner(this)
 
-        dialog = ComponentDialog(context.getDynamicColorsContext(R.style.AppTheme)).apply compDialog@ {
+        dialog = ComponentDialog(context.getDynamicColorsContext(UiR.style.AppTheme)).apply compDialog@ {
             content.setViewTreeOnBackPressedDispatcherOwner(this)
             onBackPressedDispatcher.addCallback(this@MoveToDialog) {
                 this@MoveToDialog.back()

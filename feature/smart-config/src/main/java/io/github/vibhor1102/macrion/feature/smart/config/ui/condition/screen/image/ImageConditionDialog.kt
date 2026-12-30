@@ -69,6 +69,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditio
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.areaselector.ConditionAreaSelectorMenu
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ImageConditionDialog(private val listener: OnConditionConfigCompleteListener) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.IMAGE_CONDITION.name
@@ -99,7 +100,7 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(name, { name = it; viewModel.setName(it) }, context.getString(R.string.generic_name),
-                        isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     PreviewCard(ui.bitmap, ui.shouldBeDetected)
                     DetectionCard(ui.detectionType)
                     ThresholdCard(ui.threshold)
@@ -117,10 +118,10 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_condition_config), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -130,7 +131,7 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -139,7 +140,7 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                 if (bitmap != null) Image(bitmap.asImageBitmap(), context.getString(R.string.content_desc_image_condition),
                     Modifier.widthIn(min = 50.dp, max = 400.dp).heightIn(min = 100.dp, max = 600.dp), contentScale = ContentScale.Fit)
-                else Icon(painterResource(R.drawable.ic_cancel), null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.error)
+                else Icon(painterResource(UiR.drawable.ic_cancel), null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.error)
             }
             HorizontalDivider()
             VisibilityField(visible)
@@ -196,8 +197,8 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
     @Composable private fun DetectionTypeButtons(selected: Int) {
         val shape = RoundedCornerShape(20.dp)
         Row(Modifier.height(32.dp).clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)) {
-            listOf(EXACT to R.drawable.ic_detect_exact, WHOLE_SCREEN to R.drawable.ic_detect_whole_screen,
-                IN_AREA to R.drawable.ic_detect_in_area).forEachIndexed { index, item ->
+            listOf(EXACT to UiR.drawable.ic_detect_exact, WHOLE_SCREEN to UiR.drawable.ic_detect_whole_screen,
+                IN_AREA to UiR.drawable.ic_detect_in_area).forEachIndexed { index, item ->
                 if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
                 Box(Modifier.width(40.dp).fillMaxHeight().background(if (selected == item.first)
                     MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
@@ -240,7 +241,7 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
                 Text(context.getString(R.string.field_select_detection_area_title), style = MaterialTheme.typography.titleSmall, color = color)
                 Text(state.areaText, style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f))
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), null, tint = color)
+            Icon(painterResource(UiR.drawable.ic_chevron_right), null, tint = color)
         }
     }
 

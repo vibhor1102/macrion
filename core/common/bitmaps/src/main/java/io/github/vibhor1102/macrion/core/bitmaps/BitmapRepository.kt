@@ -84,6 +84,13 @@ interface BitmapRepository : Dumpable {
      */
     fun resizeCacheForDetection(requiredBytes: Long)
 
+    /**
+     * Resize the cache for detection while enforcing an explicit upper bound [maxCacheBytes]
+     * (used when sharing the total memory ceiling with the native prepared-template cache).
+     */
+    fun resizeCacheForDetection(requiredBytes: Long, maxCacheBytes: Long) =
+        resizeCacheForDetection(requiredBytes.coerceAtMost(maxCacheBytes))
+
     /** Restore the default cache size, used when no detection is running. */
     fun resetCacheSize()
 }
@@ -95,3 +102,47 @@ data class MigratedConditionBitmap(val path: String, val wasCreated: Boolean)
 const val CONDITION_FILE_PREFIX = "Condition_"
 /** File extension for all image conditions */
 const val CONDITION_FILE_EXTENSION = FILE_EXTENSION_PNG
+
+/**
+ * Computes the largest power-of-two subsampling factor that keeps both decoded dimensions
+ * at or above the requested target dimensions (matching [android.graphics.BitmapFactory.Options.inSampleSize]).
+ */
+fun calculateBitmapInSampleSize(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetWidth: Int,
+    targetHeight: Int,
+): Int {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) return 1
+
+    var inSampleSize = 1
+    if (sourceHeight > targetHeight || sourceWidth > targetWidth) {
+        val halfHeight = sourceHeight / 2
+        val halfWidth = sourceWidth / 2
+        while (halfHeight / inSampleSize >= targetHeight && halfWidth / inSampleSize >= targetWidth) {
+            inSampleSize *= 2
+        }
+    }
+
+    return inSampleSize
+}
+
+/**
+ * Estimates the ARGB_8888 byte size of the bitmap produced by decoding a PNG of
+ * [sourceWidth]x[sourceHeight] for the requested [targetWidth]x[targetHeight] target.
+ *
+ * Uses ceil division by `inSampleSize` so the cache budget never underestimates the
+ * decoded bitmap size when a scale factor sits between powers of two.
+ */
+fun estimateDecodedConditionBitmapBytes(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetWidth: Int,
+    targetHeight: Int,
+): Long {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return 0L
+    val sampleSize = calculateBitmapInSampleSize(sourceWidth, sourceHeight, targetWidth, targetHeight)
+    val decodedWidth = (sourceWidth + sampleSize - 1) / sampleSize
+    val decodedHeight = (sourceHeight + sampleSize - 1) / sampleSize
+    return decodedWidth.toLong() * decodedHeight * 4L
+}

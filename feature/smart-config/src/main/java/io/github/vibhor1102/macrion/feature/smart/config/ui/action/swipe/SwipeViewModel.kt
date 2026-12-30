@@ -42,10 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -56,11 +54,6 @@ class SwipeViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val editionRepository: EditionRepository,
 ) : ViewModel() {
-
-    /** The action being configured by the user. */
-    private val configuredSwipe = editionRepository.editionState.editedActionState
-        .mapNotNull { action -> action.value }
-        .filterIsInstance<Swipe>()
 
     private val editedActionHasChanged: StateFlow<Boolean> =
         editionRepository.editionState.editedActionState
@@ -75,16 +68,16 @@ class SwipeViewModel @Inject constructor(
         .distinctUntilChanged()
         .debounce(1000.milliseconds)
 
-    val uiState: StateFlow<SwipeUiState?> = combine(
-        configuredSwipe,
-        editionRepository.editionState.editedActionState,
-    ) { swipe, actionState ->
-        swipe.toDialogUiState(
-            context = context,
-            hasUnsavedModifications = actionState.hasChanged,
-            canBeSaved = actionState.canBeSaved,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val uiState: StateFlow<SwipeUiState?> = editionRepository.editionState.editedActionState
+        .mapNotNull { actionState ->
+            val swipe = actionState.value as? Swipe ?: return@mapNotNull null
+            swipe.toDialogUiState(
+                context = context,
+                hasUnsavedModifications = actionState.hasChanged,
+                canBeSaved = actionState.canBeSaved,
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val counterNames get() = editionRepository.editionState.getAllEditedCounters().map { it.counterName }
 

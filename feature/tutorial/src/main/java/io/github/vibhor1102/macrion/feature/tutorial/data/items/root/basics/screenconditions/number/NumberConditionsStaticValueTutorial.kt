@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.number.OneStillChangingNumberClickWhenOverRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 object NumberConditionsStaticValueTutorial : TutorialItem {
 
@@ -111,7 +112,7 @@ object NumberConditionsStaticValueTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_number_conditions_static_value_step_6,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_counter_reached,
+                        imageResId = UiR.drawable.ic_counter_reached,
                         imageDescResId = R.string.message_tutorial_number_conditions_static_value_step_secondary_6,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(
@@ -228,7 +229,7 @@ object NumberConditionsStaticValueTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_number_conditions_static_value_step_18,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_visible_on,
+                        imageResId = UiR.drawable.ic_visible_on,
                         imageDescResId = R.string.message_tutorial_screen_condition_still_target_step_secondary_17,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(

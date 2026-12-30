@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.text.OneStillChangingTextRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 object TextConditionsStillTextTutorial : TutorialItem {
@@ -109,7 +110,7 @@ object TextConditionsStillTextTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_text_conditions_still_text_step_6,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_text_condition,
+                        imageResId = UiR.drawable.ic_text_condition,
                         imageDescResId = R.string.message_tutorial_text_conditions_still_text_step_secondary_6,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(
@@ -204,7 +205,7 @@ object TextConditionsStillTextTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_text_conditions_still_text_step_15,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_visible_on,
+                        imageResId = UiR.drawable.ic_visible_on,
                         imageDescResId = R.string.message_tutorial_text_conditions_still_text_step_secondary_15,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(

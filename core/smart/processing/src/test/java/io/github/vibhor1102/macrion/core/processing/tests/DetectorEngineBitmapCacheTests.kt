@@ -118,6 +118,7 @@ class DetectorEngineBitmapCacheTests {
         every { mockSettingsRepository.isInputBlockWorkaroundEnabled() } returns false
         every { mockAppComponentsProvider.originalAppId } returns "test.app"
         coEvery { mockDisplayRecorder.acquireLatestBitmap() } returns null
+        coEvery { mockDisplayRecorder.acquireLatestFrame() } returns null
     }
 
     @After
@@ -125,19 +126,24 @@ class DetectorEngineBitmapCacheTests {
         clearAllMocks()
     }
 
+    private fun Int.roundUpToKiBBytes(): Long = ((this.toLong() + 1023L) / 1024L) * 1024L
+    private fun Long.roundUpToKiBBytes(): Long = ((this + 1023L) / 1024L) * 1024L
+
     @Test
     fun `cache is sized for the screen capture only when there is no image conditions`() = runTest {
         val engine = startDetection(screenEvents = emptyList())
 
         verify(exactly = 1) {
-            mockBitmapRepository.resizeCacheForDetection(2 * TEST_SCALED_DISPLAY_SIZE.toBytes())
+            mockBitmapRepository.resizeCacheForDetection(2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes())
         }
 
         stopDetection(engine)
     }
 
     @Test
-    fun `cache is sized for all image conditions at their scaled size`() = runTest {
+    fun `cache is sized for all image conditions at their decoded sample size`() = runTest {
+        // condition1: 100x80 -> 50x40 uses inSampleSize=2 (50x40 decoded).
+        // condition2: 100x80 -> 100x20 uses inSampleSize=1 (100x80 decoded).
         val condition1 = newImageCondition(id = 1, path = "a.png").withScaledArea(width = 50, height = 40)
         val condition2 = newImageCondition(id = 2, path = "b.png").withScaledArea(width = 100, height = 20)
         val engine = startDetection(
@@ -146,8 +152,108 @@ class DetectorEngineBitmapCacheTests {
 
         verify(exactly = 1) {
             mockBitmapRepository.resizeCacheForDetection(
-                (50 * 40 + 100 * 20) * BYTES_PER_PIXEL + 2 * TEST_SCALED_DISPLAY_SIZE.toBytes()
+                (50 * 40 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    (100 * 80 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes()
             )
+        }
+
+        stopDetection(engine)
+    }
+
+    @Test
+    fun `cache accounts for full decode size when scale ratio sits above half`() = runTest {
+        val condition = ScreenCondition.Image(
+            id = Identifier(databaseId = 10L),
+            eventId = Identifier(databaseId = 1L),
+            name = "Large Condition",
+            threshold = 10,
+            shouldBeDetected = true,
+            priority = 0,
+            path = "large.png",
+            area = Rect(0, 0, 400, 400),
+            detectionType = EXACT,
+        ).withScaledArea(width = 233, height = 233)
+        val engine = startDetection(screenEvents = listOf(newEvent(id = 1, condition)))
+
+        verify(exactly = 1) {
+            mockBitmapRepository.resizeCacheForDetection(
+                (400 * 400 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes()
+            )
+        }
+
+        stopDetection(engine)
+    }
+
+    @Test
+    fun `zero-sized imageArea contributes zero bytes`() = runTest {
+        val condition = newImageCondition(id = 1, path = "empty.png").withScaledArea(width = 0, height = 0)
+        val engine = startDetection(screenEvents = listOf(newEvent(id = 1, condition)))
+
+        verify(exactly = 1) {
+            mockBitmapRepository.resizeCacheForDetection(2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes())
+        }
+
+        stopDetection(engine)
+    }
+
+    @Test
+    fun `shared path and imageArea uses largest source estimate and different imageArea counts separately`() = runTest {
+        val smallerSource = newImageCondition(id = 1, path = "shared.png").withScaledArea(width = 50, height = 40)
+        val largerSource = ScreenCondition.Image(
+            id = Identifier(databaseId = 2L),
+            eventId = Identifier(databaseId = 1L),
+            name = "Shared Larger",
+            threshold = 10,
+            shouldBeDetected = true,
+            priority = 0,
+            path = "shared.png",
+            area = Rect(0, 0, 120, 80),
+            detectionType = EXACT,
+        ).withScaledArea(width = 50, height = 40)
+        val differentTarget = newImageCondition(id = 3, path = "shared.png").withScaledArea(width = 100, height = 80)
+
+        val engine = startDetection(
+            screenEvents = listOf(newEvent(id = 1, smallerSource, largerSource, differentTarget)),
+        )
+
+        // shared.png @ 50x40: largerSource (120x80 -> inSampleSize=2 -> 60x40) > smallerSource (50x40)
+        // shared.png @ 100x80: 100x80 -> inSampleSize=1 -> 100x80 (separate key)
+        verify(exactly = 1) {
+            mockBitmapRepository.resizeCacheForDetection(
+                (60 * 40 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    (100 * 80 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes()
+            )
+        }
+
+        stopDetection(engine)
+    }
+
+    @Test
+    fun `cache is rebudgeted when display geometry changes to a larger size`() = runTest {
+        val enlargedDisplay = Point(2160, 1920)
+        val enlargedScaled = Point(1080, 960)
+        val enlargedConfig = DisplayConfig(
+            sizePx = enlargedDisplay,
+            orientation = Configuration.ORIENTATION_LANDSCAPE,
+            safeInsetTopPx = 0,
+            roundedCorners = emptyMap(),
+        )
+        var capturedListener: ((Context) -> Unit)? = null
+        every { mockDisplayConfigManager.addDisplayGeometryListener(any()) } answers {
+            capturedListener = firstArg()
+        }
+        val engine = startDetection(screenEvents = emptyList())
+
+        every { mockDisplayConfigManager.displayConfig } returns enlargedConfig
+        every { mockScalingManager.refreshScaling(enlargedDisplay) } returns enlargedScaled
+        capturedListener!!.invoke(mockContext)
+        advanceTimeBy(150)
+
+        verify(exactly = 1) {
+            mockBitmapRepository.resizeCacheForDetection(2 * enlargedScaled.toBytes().roundUpToKiBBytes())
         }
 
         stopDetection(engine)
@@ -163,7 +269,8 @@ class DetectorEngineBitmapCacheTests {
 
         verify(exactly = 1) {
             mockBitmapRepository.resizeCacheForDetection(
-                50 * 40 * BYTES_PER_PIXEL + 2 * TEST_SCALED_DISPLAY_SIZE.toBytes()
+                (50 * 40 * BYTES_PER_PIXEL).roundUpToKiBBytes() +
+                    2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes()
             )
         }
 
@@ -176,7 +283,7 @@ class DetectorEngineBitmapCacheTests {
         val engine = startDetection(screenEvents = listOf(newEvent(id = 1, condition)))
 
         verify(exactly = 1) {
-            mockBitmapRepository.resizeCacheForDetection(2 * TEST_SCALED_DISPLAY_SIZE.toBytes())
+            mockBitmapRepository.resizeCacheForDetection(2 * TEST_SCALED_DISPLAY_SIZE.toBytes().roundUpToKiBBytes())
         }
 
         stopDetection(engine)

@@ -16,7 +16,6 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.extras
 
-import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.util.Log
@@ -50,7 +49,9 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDropdownField
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ExtraConfigDialog(
     private val onConfigComplete: () -> Unit,
@@ -147,7 +148,7 @@ class ExtraConfigDialog(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = ::onDismissButtonClicked) {
-                Icon(painterResource(R.drawable.ic_cancel), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_cancel), contentDescription = null)
             }
             Text(
                 text = context.getString(R.string.dialog_intent_extra_title),
@@ -155,11 +156,11 @@ class ExtraConfigDialog(
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_delete), contentDescription = null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), contentDescription = null)
             }
         }
     }
@@ -181,7 +182,6 @@ class ExtraConfigDialog(
         )
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun DropdownField(
         label: String,
@@ -189,29 +189,13 @@ class ExtraConfigDialog(
         items: List<DropdownItem>,
         onSelected: (DropdownItem) -> Unit,
     ) {
-        var expanded by remember { mutableStateOf(false) }
-        RecordDropdownVisibility(
-            expanded = expanded,
-            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.extras.ExtraConfigDialog",
+        IntentDropdownField(
+            label = label,
+            selected = selected,
+            items = items,
+            diagnosticComponent = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.extras.ExtraConfigDialog",
+            onSelected = onSelected,
         )
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = stringResource(selected.title),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(label) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                items.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(item.title)) },
-                        onClick = { onSelected(item); expanded = false },
-                    )
-                }
-            }
-        }
     }
 
     private fun onDismissButtonClicked() { onDismissClicked(); back() }

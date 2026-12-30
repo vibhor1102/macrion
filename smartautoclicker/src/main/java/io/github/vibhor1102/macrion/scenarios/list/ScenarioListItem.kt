@@ -73,6 +73,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.to
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.scenarios.list.model.getTimeSinceString
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 private typealias ScenarioItem = ScenarioListUiState.Item.ScenarioItem
 private typealias ValidScenario = ScenarioListUiState.Item.ScenarioItem.Valid
@@ -131,7 +132,7 @@ private fun ValidScenarioCard(
                     VerticalDivider(Modifier.height(32.dp).padding(start = 16.dp, end = 8.dp))
                     IconButton(onClick = onExpand) {
                         Icon(
-                            painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
+                            painterResource(if (item.expanded) UiR.drawable.ic_chevron_up else UiR.drawable.ic_chevron_down),
                             null,
                         )
                     }
@@ -185,9 +186,9 @@ private fun SmartDetails(
             Stat(R.drawable.ic_sort_recent, context.getTimeSinceString(item.lastStartTimestamp), Modifier.weight(1f, fill = false))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Stat(R.drawable.ic_detection_quality, item.detectionQuality.toString(), Modifier.width(72.dp))
+            Stat(UiR.drawable.ic_detection_quality, item.detectionQuality.toString(), Modifier.width(72.dp))
             Spacer(Modifier.width(8.dp))
-            Stat(R.drawable.ic_trigger_event, item.triggerEventCount.toString())
+            Stat(UiR.drawable.ic_trigger_event, item.triggerEventCount.toString())
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (item.eventsItems.isEmpty()) {
@@ -211,8 +212,8 @@ private fun SmartDetails(
 @Composable
 private fun ActionButtons(onCopy: () -> Unit, onDelete: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalIconButton(onClick = onCopy) { Icon(painterResource(R.drawable.ic_copy), null) }
-        FilledTonalIconButton(onClick = onDelete) { Icon(painterResource(R.drawable.ic_delete), null) }
+        FilledTonalIconButton(onClick = onCopy) { Icon(painterResource(UiR.drawable.ic_copy), null) }
+        FilledTonalIconButton(onClick = onDelete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
     }
 }
 
@@ -243,7 +244,7 @@ private fun EventCard(
         )
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             EventStat(R.drawable.ic_click_small, item.actionsCount.toString())
-            EventStat(R.drawable.ic_condition, item.conditionsCount.toString())
+            EventStat(UiR.drawable.ic_condition, item.conditionsCount.toString())
         }
     }
 }
@@ -301,7 +302,7 @@ private fun ConditionColorPreview(color: Int) {
 }
 
 @Composable private fun ErrorPreview() {
-    Icon(painterResource(R.drawable.ic_cancel), null, Modifier.size(32.dp), tint = Color.Red)
+    Icon(painterResource(UiR.drawable.ic_cancel), null, Modifier.size(32.dp), tint = Color.Red)
 }
 
 /**
@@ -332,11 +333,11 @@ internal fun ScenarioListItem(
                 Spacer(Modifier.width(8.dp))
                 ScenarioTitle(item.displayName, Modifier.weight(1f))
                 IconButton(onClick = { onDelete(item) }) {
-                    Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(20.dp))
+                    Icon(painterResource(UiR.drawable.ic_delete), null, Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(16.dp))
                 FilledIconButton(onClick = { onLaunch(item) }) {
-                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(20.dp))
+                    Icon(painterResource(UiR.drawable.ic_play_arrow), null, Modifier.size(20.dp))
                 }
             }
         }

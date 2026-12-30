@@ -14,12 +14,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  unit-tests:
-    name: Run unit tests
+  unit-test-shards:
+    name: Unit tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: smart-config-and-tutorial
+            tasks: >-
+              :feature:smart-config:testFDroidDebugUnitTest
+              :feature:tutorial:testFDroidDebugUnitTest
+              :core:smart:database:testFDroidDebugUnitTest
+              :core:smart:detection-models:testFDroidDebugUnitTest
+          - shard: smart-core-app-and-backup
+            tasks: >-
+              :core:smart:processing:testFDroidDebugUnitTest
+              :feature:backup:testFDroidDebugUnitTest
+              :smartautoclicker:testFDroidDebugUnitTest
+              :core:smart:domain:testFDroidDebugUnitTest
+              :core:smart:debugging:testFDroidDebugUnitTest
+              :feature:smart-debugging:testFDroidDebugUnitTest
+          - shard: common-dumb-and-integrations
+            tasks: >-
+              :core:common:overlays:testFDroidDebugUnitTest
+              :core:common:base:testFDroidDebugUnitTest
+              :feature:external-launch:testFDroidDebugUnitTest
+              :core:common:display:testFDroidDebugUnitTest
+              :core:common:actions:testFDroidDebugUnitTest
+              :core:dumb:testFDroidDebugUnitTest
+              :feature:dumb-config:testFDroidDebugUnitTest
+              :core:common:bitmaps:testFDroidDebugUnitTest
+              :core:common:settings:testFDroidDebugUnitTest
+              :core:common:ui:testFDroidDebugUnitTest
+              :core:common:permissions:testFDroidDebugUnitTest
+              :core:common:quality:testFDroidDebugUnitTest
+              :feature:notifications:testFDroidDebugUnitTest
 
     steps:
     - name: Checkout repository
@@ -37,14 +70,47 @@ jobs:
           gradle/libs.versions.toml
           gradle/wrapper/gradle-wrapper.properties
 
-    - name: Run unit tests
+    - name: Run unit tests (${{ matrix.shard }})
       id: gradle_unit_tests
       shell: bash
       run: |
-        ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
-          testFDroidDebugUnitTest
+        read -ra task_args <<< "$TASKS"
+        ./gradlew --no-daemon --max-workers=4 --parallel --build-cache --continue \
+          "${task_args[@]}"
       env:
+        TASKS: ${{ matrix.tasks }}
         JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
+
+    - name: Generate unit-test job summary
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        python3 scripts/ci/format_unit_test_summary.py
+      env:
+        MACRION_VERIFICATION_OUTCOME: ${{ steps.gradle_unit_tests.outcome }}
+
+    - name: Upload unit-test results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: unit-test-results-${{ matrix.shard }}
+        retention-days: 14
+        path: '**/build/test-results/testFDroidDebugUnitTest/TEST-*.xml'
+        if-no-files-found: warn
+
+  native-ocr-tests:
+    name: Test native OCR helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Verify unit-test shard coverage
+      run: python3 scripts/ci/check_verify_shards.py
 
     - name: Test native OCR helpers
       run: |
@@ -73,23 +139,39 @@ jobs:
           core/smart/detection/src/test/cpp/paddle_ctc_input_tests.cpp \
           -o "$RUNNER_TEMP/paddle_ctc_input_tests"
         "$RUNNER_TEMP/paddle_ctc_input_tests"
+        c++ -std=c++17 -Wall -Wextra -Werror \
+          -I core/smart/detection/src/main/cpp/detector/images \
+          core/smart/detection/src/test/cpp/prepared_template_cache_tests.cpp \
+          -o "$RUNNER_TEMP/prepared_template_cache_tests"
+        "$RUNNER_TEMP/prepared_template_cache_tests"
+        c++ -std=c++17 -Wall -Wextra -Werror \
+          -I core/smart/detection/src/main/cpp/detector/matching/template \
+          core/smart/detection/src/test/cpp/hsv_window_search_tests.cpp \
+          -o "$RUNNER_TEMP/hsv_window_search_tests"
+        "$RUNNER_TEMP/hsv_window_search_tests"
 
-    - name: Generate unit-test job summary
-      if: ${{ !cancelled() }}
+  unit-tests:
+    name: Run unit tests
+    needs: [unit-test-shards, native-ocr-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+    - name: Require all unit-test jobs to succeed
       shell: bash
-      run: |
-        python3 scripts/ci/format_unit_test_summary.py
       env:
-        MACRION_VERIFICATION_OUTCOME: ${{ steps.gradle_unit_tests.outcome }}
-
-    - name: Upload unit-test results
-      if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: unit-test-results
-        retention-days: 14
-        path: '**/build/test-results/testFDroidDebugUnitTest/TEST-*.xml'
-        if-no-files-found: warn
+        SHARDS_RESULT: ${{ needs.unit-test-shards.result }}
+        NATIVE_OCR_RESULT: ${{ needs.native-ocr-tests.result }}
+      run: |
+        echo "unit-test-shards: $SHARDS_RESULT"
+        echo "native-ocr-tests: $NATIVE_OCR_RESULT"
+        if [ "$SHARDS_RESULT" != "success" ] || [ "$NATIVE_OCR_RESULT" != "success" ]; then
+          echo "Required unit-test job did not succeed." >&2
+          exit 1
+        fi
 
   lint:
     name: Run Android Lint
@@ -118,7 +200,7 @@ jobs:
       id: gradle_lint
       shell: bash
       run: |
-        ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
+        ./gradlew --no-daemon --max-workers=4 --parallel --build-cache --continue \
           lintFDroidDebug
       env:
         JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true

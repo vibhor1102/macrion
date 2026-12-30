@@ -28,6 +28,7 @@
 #include "matching/text/text_matcher.hpp"
 #include "matching/text/text_matching_result.hpp"
 #include "images/condition_image.hpp"
+#include "images/prepared_template_cache.hpp"
 #include "images/screen_image.hpp"
 
 namespace smartautoclicker {
@@ -37,6 +38,7 @@ namespace smartautoclicker {
     private:
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
+        PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -48,6 +50,28 @@ namespace smartautoclicker {
 
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
+
+        void setTemplateCacheMaxBytes(size_t maxBytes);
+        void setAdaptiveHsvVerifierEnabled(bool enabled);
+        [[nodiscard]] bool isAdaptiveHsvVerifierEnabled() const;
+        void clearPreparedTemplates();
+        [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
+        [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
+
+        TemplateMatchingResult* detectPreparedImage(
+                const std::string& cacheKey,
+                int targetConditionWidth,
+                int targetConditionHeight,
+                const cv::Rect& roi,
+                int threshold);
+
+        TemplateMatchingResult* prepareAndDetectImage(
+                const std::string& cacheKey,
+                std::unique_ptr<cv::Mat> conditionMat,
+                int targetConditionWidth,
+                int targetConditionHeight,
+                const cv::Rect& roi,
+                int threshold);
 
         TemplateMatchingResult* detectImage(
                 std::unique_ptr<cv::Mat> conditionMat,

@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.ui.compose.ColorIndicator
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun ScreenConditionBriefItem(details: UiScreenCondition, orientation: Int, onClick: () -> Unit) {
@@ -125,8 +126,8 @@ private fun SubText(text: String, modifier: Modifier = Modifier, textAlign: Text
 @Composable internal fun ConditionIcon(details: UiScreenCondition, modifier: Modifier = Modifier) = when (val condition = details.condition) {
     is ScreenCondition.Color -> ColorIndicator(condition.color, modifier.size(32.dp))
     is ScreenCondition.Image -> BriefConditionIcon(details.detectionTypeIconRes, modifier)
-    is ScreenCondition.Number -> BriefConditionIcon(R.drawable.ic_number_condition, modifier)
-    is ScreenCondition.Text -> BriefConditionIcon(R.drawable.ic_text_condition, modifier)
+    is ScreenCondition.Number -> BriefConditionIcon(UiR.drawable.ic_number_condition, modifier)
+    is ScreenCondition.Text -> BriefConditionIcon(UiR.drawable.ic_text_condition, modifier)
 }
 
 @Composable private fun BriefConditionIcon(icon: Int, modifier: Modifier) = Icon(

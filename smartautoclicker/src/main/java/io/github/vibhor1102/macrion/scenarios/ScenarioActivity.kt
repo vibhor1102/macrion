@@ -57,6 +57,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * Entry point activity for the application.
@@ -304,13 +305,13 @@ class ScenarioActivity : ComponentActivity() {
                 return
             }
             ScenarioStartResult.ForegroundPermissionDenied -> R.string.toast_denied_foreground_permission
-            ScenarioStartResult.Failed -> R.string.toast_scenario_launch_failed
+            ScenarioStartResult.Failed -> UiR.string.toast_scenario_launch_failed
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun showScreenSharingNotStartedToast() {
-        Toast.makeText(this, R.string.toast_screen_sharing_not_started, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, UiR.string.toast_screen_sharing_not_started, Toast.LENGTH_SHORT).show()
     }
 }
 

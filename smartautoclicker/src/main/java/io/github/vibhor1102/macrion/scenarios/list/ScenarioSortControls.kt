@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** Compose-native scenario sort and filter controls. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,13 +97,13 @@ internal fun ScenarioSortControls(
                 selected = state.smartVisible,
                 onClick = { onSmartChipClicked(!state.smartVisible) },
                 label = { Text(stringResource(R.string.item_title_smart_scenario)) },
-                leadingIcon = { Icon(painterResource(if (state.smartVisible) R.drawable.ic_confirm else R.drawable.ic_smart), null, Modifier.size(18.dp)) },
+                leadingIcon = { Icon(painterResource(if (state.smartVisible) UiR.drawable.ic_confirm else R.drawable.ic_smart), null, Modifier.size(18.dp)) },
             )
             FilterChip(
                 selected = state.dumbVisible,
                 onClick = { onDumbChipClicked(!state.dumbVisible) },
                 label = { Text(stringResource(R.string.item_title_dumb_scenario)) },
-                leadingIcon = { Icon(painterResource(if (state.dumbVisible) R.drawable.ic_confirm else R.drawable.ic_dumb), null, Modifier.size(18.dp)) },
+                leadingIcon = { Icon(painterResource(if (state.dumbVisible) UiR.drawable.ic_confirm else R.drawable.ic_dumb), null, Modifier.size(18.dp)) },
             )
             OutlinedIconToggleButton(
                 checked = state.changeOrderChecked,

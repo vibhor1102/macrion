@@ -58,7 +58,7 @@ internal class TutorialCompletionStateDataSource(
             booleanPreferencesKey(info.id + PREFERENCES_KEY_SUFFIX_TUTORIAL_COMPLETED)
         internal fun Preferences.Key<*>.toTutorialId(): String? =
             if (name.endsWith(PREFERENCES_KEY_SUFFIX_TUTORIAL_COMPLETED))
-                name.replace(PREFERENCES_KEY_SUFFIX_TUTORIAL_COMPLETED, "")
+                name.removeSuffix(PREFERENCES_KEY_SUFFIX_TUTORIAL_COMPLETED)
             else null
     }
 

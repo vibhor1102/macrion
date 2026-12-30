@@ -54,6 +54,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showD
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.creation.CounterCreationDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.reference.CounterReferenceDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.COUNTERS_CONFIG.name
@@ -86,7 +87,7 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = ::back, enabled = canDismiss) {
-                            Icon(painterResource(R.drawable.ic_back), null)
+                            Icon(painterResource(UiR.drawable.ic_back), null)
                         }
                         Text(
                             context.getString(R.string.dialog_title_counters_config),
@@ -99,7 +100,7 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                 FloatingActionButton(
                     onClick = ::showCounterCreationDialog,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                ) { Icon(painterResource(R.drawable.ic_add), null) }
+                ) { Icon(painterResource(UiR.drawable.ic_add), null) }
             }
         }
     }
@@ -165,7 +166,7 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                             )
                         }
                         IconButton(onClick = { onExpandClicked(counter) }) {
-                            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.rotate(chevronRotation))
+                            Icon(painterResource(UiR.drawable.ic_chevron_down), null, Modifier.rotate(chevronRotation))
                         }
                     }
                     if (counter.isExpanded) ExpandedCounterContent(counter)
@@ -200,7 +201,7 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                 enabled = !counter.setByButtonIsEmpty,
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(painterResource(R.drawable.ic_write), null, Modifier.size(18.dp))
+                Icon(painterResource(UiR.drawable.ic_write), null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(counter.setByButtonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -209,13 +210,13 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                 enabled = !counter.readByButtonIsEmpty,
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(painterResource(R.drawable.ic_read), null, Modifier.size(18.dp))
+                Icon(painterResource(UiR.drawable.ic_read), null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(counter.readByButtonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Button(onClick = { onDeleteClicked(counter) }, enabled = counter.deleteButtonEnabled, modifier = Modifier.fillMaxWidth()) {
-            Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(18.dp))
+            Icon(painterResource(UiR.drawable.ic_delete), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(counter.deleteButtonText)
         }

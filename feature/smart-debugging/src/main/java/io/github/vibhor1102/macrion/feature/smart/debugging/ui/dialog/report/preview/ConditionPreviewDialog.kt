@@ -62,6 +62,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal data class ConditionPreviewData(
     val condition: Condition,
@@ -138,7 +139,7 @@ internal fun ConditionPreviewDialog(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_cancel),
+                            painter = painterResource(UiR.drawable.ic_cancel),
                             contentDescription = stringResource(R.string.content_desc_close_condition_preview),
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,7 +186,7 @@ private fun ImageConditionPreview(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_cancel),
+                    painter = painterResource(UiR.drawable.ic_cancel),
                     contentDescription = null,
                     modifier = Modifier.size(56.dp),
                     tint = MaterialTheme.colorScheme.error,
@@ -241,7 +242,7 @@ private fun TextConditionPreview(condition: ScreenCondition.Text) {
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_text_condition),
+            painter = painterResource(UiR.drawable.ic_text_condition),
             contentDescription = null,
             modifier = Modifier.size(40.dp),
             tint = MaterialTheme.colorScheme.primary,
@@ -281,7 +282,7 @@ private fun NumberConditionPreview(condition: ScreenCondition.Number) {
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_number_condition),
+            painter = painterResource(UiR.drawable.ic_number_condition),
             contentDescription = null,
             modifier = Modifier.size(40.dp),
             tint = MaterialTheme.colorScheme.primary,
@@ -314,7 +315,13 @@ private fun TriggerConditionPreview(condition: TriggerCondition) {
 }
 
 @Composable
-private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastReceived) {
+private fun TriggerConditionPreviewShell(
+    iconRes: Int,
+    name: String,
+    chipLabel: String,
+    primaryContent: (@Composable () -> Unit)? = null,
+    footerContent: (@Composable () -> Unit)? = null,
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -327,7 +334,7 @@ private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastRec
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_broadcast_received),
+                    painter = painterResource(iconRes),
                     contentDescription = null,
                     modifier = Modifier.size(32.dp),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -335,7 +342,7 @@ private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastRec
             }
         }
         Text(
-            text = condition.name,
+            text = name,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -344,169 +351,112 @@ private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastRec
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 12.dp),
         )
+        primaryContent?.invoke()
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
         ) {
             Text(
-                text = stringResource(R.string.title_trigger_type_broadcast),
+                text = chipLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(R.string.label_trigger_intent_action),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = condition.intentAction,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
+        footerContent?.invoke()
     }
+}
+
+@Composable
+private fun BroadcastConditionPreview(condition: TriggerCondition.OnBroadcastReceived) {
+    TriggerConditionPreviewShell(
+        iconRes = UiR.drawable.ic_broadcast_received,
+        name = condition.name,
+        chipLabel = stringResource(R.string.title_trigger_type_broadcast),
+        footerContent = {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_trigger_intent_action),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = condition.intentAction,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
 private fun CounterConditionPreview(condition: TriggerCondition.OnCounterCountReached) {
     val symbol = condition.comparisonOperation.toSymbol()
     val operand = condition.counterValue.toNaturalDisplayString()
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(56.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_counter_reached),
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-        }
-        Text(
-            text = condition.name,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Text(
-            text = "${condition.counterName} $symbol $operand",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
+    TriggerConditionPreviewShell(
+        iconRes = UiR.drawable.ic_counter_reached,
+        name = condition.name,
+        chipLabel = stringResource(R.string.title_trigger_type_counter),
+        primaryContent = {
             Text(
-                text = stringResource(R.string.title_trigger_type_counter),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                text = "${condition.counterName} $symbol $operand",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun TimerConditionPreview(condition: TriggerCondition.OnTimerReached) {
     val durationText = formatDuration(condition.durationMs).ifEmpty { "${condition.durationMs} ms" }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(56.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_timer_reached),
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+    TriggerConditionPreviewShell(
+        iconRes = UiR.drawable.ic_timer_reached,
+        name = condition.name,
+        chipLabel = stringResource(
+            if (condition.restartWhenReached) R.string.label_trigger_timer_repeating
+            else R.string.label_trigger_timer_once,
+        ),
+        primaryContent = {
+            Text(
+                text = durationText,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            if (condition.durationMs >= 1000L && condition.durationMs % 1000L != 0L) {
+                Text(
+                    text = "${condition.durationMs} ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
-        }
-        Text(
-            text = condition.name,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Text(
-            text = durationText,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        if (condition.durationMs >= 1000L && condition.durationMs % 1000L != 0L) {
-            Text(
-                text = "${condition.durationMs} ms",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Text(
-                text = stringResource(
-                    if (condition.restartWhenReached) R.string.label_trigger_timer_repeating
-                    else R.string.label_trigger_timer_once,
-                ),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
-    }
+        },
+    )
 }
 
 private fun ComparisonOperation.toSymbol(): String = when (this) {

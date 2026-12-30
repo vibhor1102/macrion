@@ -28,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun AlphabetModelSheet(
@@ -46,7 +47,7 @@ internal fun AlphabetModelSheet(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onDismiss) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                IconButton(onDismiss) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                 Text(
                     stringResource(R.string.dialog_title_condition_selection),
                     Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -55,7 +56,7 @@ internal fun AlphabetModelSheet(
                 )
                 if (showSave) {
                     FilledIconButton(onDismiss, enabled = saveEnabled) {
-                        Icon(painterResource(R.drawable.ic_save_filled), null)
+                        Icon(painterResource(UiR.drawable.ic_save_filled), null)
                     }
                 }
             }
@@ -116,7 +117,7 @@ private fun AlphabetRow(item: AlphabetSelectionItem.Alphabet, onClick: () -> Uni
                 when (val state = item.downloadState) {
                     AlphabetDownloadUiState.Error,
                     AlphabetDownloadUiState.NotDownloaded -> FilledTonalIconButton(onClick) {
-                        Icon(painterResource(R.drawable.ic_download), null)
+                        Icon(painterResource(UiR.drawable.ic_download), null)
                     }
                     is AlphabetDownloadUiState.Downloading -> Text(
                         state.progressText,
@@ -125,7 +126,7 @@ private fun AlphabetRow(item: AlphabetSelectionItem.Alphabet, onClick: () -> Uni
                     AlphabetDownloadUiState.Downloaded -> if (item.selectableWhenInstalled) {
                         RadioButton(item.selected, onClick)
                     } else {
-                        Icon(painterResource(R.drawable.ic_confirm), null)
+                        Icon(painterResource(UiR.drawable.ic_confirm), null)
                     }
                 }
             }

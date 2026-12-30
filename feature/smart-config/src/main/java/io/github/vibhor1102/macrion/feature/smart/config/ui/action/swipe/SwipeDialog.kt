@@ -47,6 +47,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief.SmartAc
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief.toPickerOptions
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class SwipeDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -100,12 +101,12 @@ class SwipeDialog(
             positionTitle = context.getString(R.string.field_swipe_positions_title),
             positionDescription = ui.positionsDescription,
             nameLabel = context.getString(R.string.generic_name),
-            durationLabel = context.getString(R.string.input_field_label_swipe_duration),
+            durationLabel = context.getString(UiR.string.input_field_label_swipe_duration),
             nameError = ui.nameError,
             durationError = ui.swipeDurationError,
             positionError = ui.positionsError,
             saveEnabled = ui.canBeSaved,
-            maxNameLength = context.resources.getInteger(R.integer.name_max_length),
+            maxNameLength = context.resources.getInteger(UiR.integer.name_max_length),
             waitBefore = ui.waitBeforeMs.orEmpty(),
             waitAfter = ui.waitAfterMs.orEmpty(),
             onNameChanged = viewModel::setName,

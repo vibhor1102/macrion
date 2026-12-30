@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.s
 
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.DialogChoice
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 /** Choices for the dumb action type selection dialog. */
@@ -33,17 +34,17 @@ sealed class TriggerConditionTypeChoice(
     data object OnBroadcastReceived : TriggerConditionTypeChoice(
         R.string.item_broadcast_received_title,
         R.string.item_broadcast_received_desc,
-        R.drawable.ic_broadcast_received,
+        UiR.drawable.ic_broadcast_received,
     )
     data object OnCounterReached : TriggerConditionTypeChoice(
         R.string.item_counter_reached_title,
         R.string.item_counter_reached_desc,
-        R.drawable.ic_counter_reached,
+        UiR.drawable.ic_counter_reached,
     )
     data object OnTimerReached : TriggerConditionTypeChoice(
         R.string.item_timer_reached_title,
         R.string.item_timer_reached_desc,
-        R.drawable.ic_timer_reached,
+        UiR.drawable.ic_timer_reached,
     )
 }
 

@@ -78,6 +78,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.ima
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class NumberConditionDialog(private val listener: OnConditionConfigCompleteListener) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.NUMBER_CONDITION.name
@@ -108,7 +109,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(name, { name = it; viewModel.setName(it) }, context.getString(R.string.generic_name),
-                        isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     OperandCard(ui)
                     ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -131,10 +132,10 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_condition_config), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::onDeleteClicked) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -144,7 +145,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -182,7 +183,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                                     },
                                     modifier = if (isGreater) {
                                         Modifier.tutorialAnchor(
-                                            MonitoredViewType.NUMBER_CONDITION_DIALOG_FIELD_OPERATOR_ITEM_GREATER,
+                                            MonitoredViewType.NUMBER_CONDITION_DIALOG_FIELD_OPERATOR_DROPDOWN_ITEM_GREATER,
                                             onClick = {
                                                 viewModel.setComparisonOperator(item)
                                                 expanded = false
@@ -207,7 +208,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
         val selected = if (operand is UiStaticOrCounterSelection.StaticValue) 0 else 1
         val shape = RoundedCornerShape(20.dp)
         Row(Modifier.height(32.dp).clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)) {
-            listOf(UiOperandType.STATIC to R.drawable.ic_numbers, UiOperandType.COUNTER to R.drawable.ic_change_counter)
+            listOf(UiOperandType.STATIC to UiR.drawable.ic_numbers, UiOperandType.COUNTER to UiR.drawable.ic_change_counter)
                 .forEachIndexed { index, (type, icon) ->
                     if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
                     Box(Modifier.width(44.dp).fillMaxHeight()
@@ -248,14 +249,14 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
         ElevatedCard(onClick = { showCounterSelectionDialog { viewModel.setOperationValue(CounterOperationValue.Counter(it)) } },
             modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_change_counter), null, Modifier.size(40.dp))
+                Icon(painterResource(UiR.drawable.ic_change_counter), null, Modifier.size(40.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp, end = 16.dp)) {
                     Text(operand.counter?.counterName ?: context.getString(R.string.field_counter_selection_title_empty), style = MaterialTheme.typography.titleSmall)
                     Text(operand.counter?.let { context.getString(R.string.field_counter_selection_desc,
                         it.defaultValue.toNaturalDisplayString(maxFractionDigits = 2)) } ?: context.getString(R.string.field_counter_selection_desc_empty),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         }
     }
@@ -297,7 +298,7 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                     Text(ui.detectionAreaDescription, style = MaterialTheme.typography.bodySmall,
                         color = if (ui.detectionAreaError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         } }
     }

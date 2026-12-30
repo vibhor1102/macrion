@@ -16,8 +16,6 @@
  */
 package io.github.vibhor1102.macrion.feature.tutorial.domain
 
-import android.os.Build
-
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
@@ -39,16 +37,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.whenever
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 @ExperimentalCoroutinesApi
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.Q])
 class GetTutorialCategoryUseCaseTest {
 
     @Mock private lateinit var mockTutorialRepository: TutorialRepository
@@ -64,6 +57,11 @@ class GetTutorialCategoryUseCaseTest {
         whenever(mockTutorialRepository.tutorialsCompletionState).thenReturn(completionStateFlow)
 
         useCase = GetTutorialCategoryUseCase(mockTutorialRepository)
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        mockCloseable.close()
     }
 
     @Test

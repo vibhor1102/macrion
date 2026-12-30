@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SplitDescr
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getIconRes
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** Builds previews from one event so action positions and condition references agree. */
 internal class SmartActionPreviews(
@@ -167,8 +168,8 @@ internal class SmartActionPreviews(
                 when (condition) {
                     is ScreenCondition.Color -> context.createColorIndicatorDrawable(condition.color)?.toBitmap()
                     is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
-                    is ScreenCondition.Number -> ContextCompat.getDrawable(context, R.drawable.ic_number_condition)?.toBitmap()
-                    is ScreenCondition.Text -> ContextCompat.getDrawable(context, R.drawable.ic_text_condition)?.toBitmap()
+                    is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)?.toBitmap()
+                    is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)?.toBitmap()
                 }
             }
     }

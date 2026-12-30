@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** Local viewer with explicit per-report copy, send, and discard actions. */
 class CrashReportsActivity : ComponentActivity() {
@@ -64,7 +65,7 @@ class CrashReportsActivity : ComponentActivity() {
                         navigationIcon = {
                             IconButton(onClick = ::finish) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_back),
+                                    painter = painterResource(UiR.drawable.ic_back),
                                     contentDescription = stringResource(R.string.content_desc_back),
                                 )
                             }

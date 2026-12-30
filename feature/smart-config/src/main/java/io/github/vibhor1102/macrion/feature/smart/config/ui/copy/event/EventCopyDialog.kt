@@ -46,6 +46,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopySectionHead
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.event.FixEventsCopyDialog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class EventCopyDialog(
     private val requestTriggerEvents: Boolean,
@@ -70,9 +71,9 @@ class EventCopyDialog(
         var query by rememberSaveable { mutableStateOf("") }
         val list = state.orEmpty()
         CopyPickerContent(
-            title = context.getString(R.string.dialog_overlay_title_copy_from),
+            title = context.getString(UiR.string.dialog_overlay_title_copy_from),
             searchHint = context.getString(R.string.search_view_hint_event_copy),
-            emptyMessage = context.getString(R.string.message_empty_copy),
+            emptyMessage = context.getString(UiR.string.message_empty_copy),
             query = query,
             loading = state == null,
             empty = state != null && list.isEmpty(),
@@ -99,11 +100,11 @@ class EventCopyDialog(
     private fun EventRow(item: EventCopyItem.EventItem) {
         val ui = when (item) {
             is EventCopyItem.EventItem.Image -> EventDetails(
-                R.drawable.ic_screen_event, item.uiEvent.enabledOnStartIconRes, item.uiEvent.enabledOnStartTextRes,
+                UiR.drawable.ic_screen_event, item.uiEvent.enabledOnStartIconRes, item.uiEvent.enabledOnStartTextRes,
                 item.uiEvent.actionsCountText, item.uiEvent.conditionsCountText, item.uiEvent.haveError,
             )
             is EventCopyItem.EventItem.Trigger -> EventDetails(
-                R.drawable.ic_trigger_event, item.uiEvent.enabledOnStartIconRes, item.uiEvent.enabledOnStartTextRes,
+                UiR.drawable.ic_trigger_event, item.uiEvent.enabledOnStartIconRes, item.uiEvent.enabledOnStartTextRes,
                 item.uiEvent.actionsCountText, item.uiEvent.conditionsCountText, item.uiEvent.haveError,
             )
         }
@@ -117,8 +118,8 @@ class EventCopyDialog(
                 Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     EventDetail(ui.enabledIcon, context.getString(ui.enabledText))
-                    EventDetail(R.drawable.ic_click, ui.actions, error = ui.error)
-                    EventDetail(if (item is EventCopyItem.EventItem.Image) R.drawable.ic_condition else R.drawable.ic_trigger_condition, ui.conditions)
+                    EventDetail(UiR.drawable.ic_click, ui.actions, error = ui.error)
+                    EventDetail(if (item is EventCopyItem.EventItem.Image) UiR.drawable.ic_condition else R.drawable.ic_trigger_condition, ui.conditions)
                 }
             }
             Checkbox(item.checked, onCheckedChange = { viewModel.toggleCheckedForCopy(item.uiEvent.event.id) })

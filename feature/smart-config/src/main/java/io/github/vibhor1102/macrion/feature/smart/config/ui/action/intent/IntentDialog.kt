@@ -69,6 +69,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.flags.
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.intent.IntentActionsSelectionDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class IntentDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -121,7 +122,7 @@ class IntentDialog(
                         onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name),
                         isError = nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                     if (advanced) AdvancedContent() else SimpleContent()
                     Spacer(Modifier.height(8.dp))
@@ -136,18 +137,18 @@ class IntentDialog(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(
                 text = context.getString(R.string.dialog_title_intent),
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }
@@ -194,7 +195,7 @@ class IntentDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Icon(painterResource(R.drawable.ic_search), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_search), contentDescription = null)
             }
         }
     }
@@ -304,12 +305,11 @@ class IntentDialog(
             keyboardOptions = macrionDoneKeyboardOptions(keyboardType),
             keyboardActions = macrionDoneKeyboardActions(),
             trailingIcon = if (showPicker) ({
-                IconButton(onClick = onPickerClick) { Icon(painterResource(R.drawable.ic_search), null) }
+                IconButton(onClick = onPickerClick) { Icon(painterResource(UiR.drawable.ic_search), null) }
             }) else null,
         )
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun DropdownField(
         label: String,
@@ -317,29 +317,13 @@ class IntentDialog(
         items: List<DropdownItem>,
         onSelected: (DropdownItem) -> Unit,
     ) {
-        var expanded by remember { mutableStateOf(false) }
-        RecordDropdownVisibility(
-            expanded = expanded,
-            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
+        IntentDropdownField(
+            label = label,
+            selected = selected,
+            items = items,
+            diagnosticComponent = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
+            onSelected = onSelected,
         )
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = stringResource(selected.title),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(label) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                items.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(item.title)) },
-                        onClick = { onSelected(item); expanded = false },
-                    )
-                }
-            }
-        }
     }
 
     @Composable
@@ -349,7 +333,7 @@ class IntentDialog(
                 .clickable { showExtraDialog(viewModel.createNewExtra()) },
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_add), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_add), contentDescription = null)
             }
         }
     }
@@ -462,5 +446,39 @@ class IntentDialog(
 }
 
 private const val TAG = "IntentDialog"
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun IntentDropdownField(
+    label: String,
+    selected: DropdownItem,
+    items: List<DropdownItem>,
+    diagnosticComponent: String,
+    onSelected: (DropdownItem) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    RecordDropdownVisibility(
+        expanded = expanded,
+        component = diagnosticComponent,
+    )
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = stringResource(selected.title),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(item.title)) },
+                    onClick = { onSelected(item); expanded = false },
+                )
+            }
+        }
+    }
+}
 
 private fun Long?.orEmpty(): String = this?.toString().orEmpty()

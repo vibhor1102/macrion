@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.conditions.ConditionPerformanceEntry
 
 import androidx.compose.foundation.clickable
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal data class ConditionPerformanceRowState(
     val entry: ConditionPerformanceEntry,
@@ -119,16 +120,16 @@ private fun ConditionPreview(state: ConditionPerformanceRowState) {
                 contentScale = ContentScale.Crop,
             )
             state.bitmapFailed -> Icon(
-                painter = painterResource(R.drawable.ic_cancel),
+                painter = painterResource(UiR.drawable.ic_cancel),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
             )
         }
-        is ScreenCondition.Number -> ConditionIcon(R.drawable.ic_number_condition)
-        is ScreenCondition.Text -> ConditionIcon(R.drawable.ic_text_condition)
-        is TriggerCondition.OnBroadcastReceived -> ConditionIcon(R.drawable.ic_broadcast_received)
-        is TriggerCondition.OnCounterCountReached -> ConditionIcon(R.drawable.ic_counter_reached)
-        is TriggerCondition.OnTimerReached -> ConditionIcon(R.drawable.ic_timer_reached)
+        is ScreenCondition.Number -> ConditionIcon(UiR.drawable.ic_number_condition)
+        is ScreenCondition.Text -> ConditionIcon(UiR.drawable.ic_text_condition)
+        is TriggerCondition.OnBroadcastReceived -> ConditionIcon(UiR.drawable.ic_broadcast_received)
+        is TriggerCondition.OnCounterCountReached -> ConditionIcon(UiR.drawable.ic_counter_reached)
+        is TriggerCondition.OnTimerReached -> ConditionIcon(UiR.drawable.ic_timer_reached)
     }
 }
 

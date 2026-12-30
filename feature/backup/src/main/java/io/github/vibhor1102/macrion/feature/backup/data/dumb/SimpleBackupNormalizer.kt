@@ -75,17 +75,18 @@ internal fun BackupScenarioAudit.normalizeSimpleBackup(
             null
         }
     }
-    val actions: List<DumbActionWithSubActions> = if (usesLegacyReader) {
+    val legacy = if (usesLegacyReader) {
         val flat = JsonArray(converted.map { it.obj("action") })
-        val legacy = DumbScenarioSerializer().deserialize(JsonObject(source.filterKeys { it in setOf("format", "version", "screenWidth", "screenHeight", "dumbScenario") } +
+        DumbScenarioSerializer().deserialize(JsonObject(source.filterKeys { it in setOf("format", "version", "screenWidth", "screenHeight", "dumbScenario") } +
             ("dumbScenario" to JsonObject(body + ("dumbActions" to flat)))).toString().byteInputStream(), format) ?: return null
+    } else null
+    val actions: List<DumbActionWithSubActions> = if (legacy != null) {
         legacy.dumbScenario.dumbActions.map { DumbActionWithSubActions(it) }
     } else converted.map { Json.decodeFromJsonElement<DumbActionWithSubActions>(it) }
     val parsedIds = actions.map { it.action.id }.toSet()
     converted.filter { it.obj("action").long("id") !in parsedIds }.forEach { issue(it.obj("action").text("name"), ImportIssueKind.ACTION, "legacy conversion") }
-    val info = if (usesLegacyReader) {
-        // Legacy readers fill the historical scenario defaults too.
-        DumbScenarioSerializer().deserialize(source.toString().byteInputStream(), format)?.dumbScenario?.scenario ?: return null
+    val info = if (legacy != null) {
+        legacy.dumbScenario.scenario
     } else Json.decodeFromJsonElement<DumbScenarioEntity>(body.obj("scenario"))
     val valid = actions.filter {
         val good = it.action.dumbScenarioId == info.id && it.isUsableInBackup() &&

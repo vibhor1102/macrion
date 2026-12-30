@@ -54,13 +54,13 @@ function filterChangelogContent(rawMarkdown, version) {
   // Matches <!-- release-only --> ... <!-- /release-only -->
   // and <!-- release:start --> ... <!-- release:end -->
   content = content.replace(/<!--\s*release-only\s*-->[\s\S]*?<!--\s*\/release-only\s*-->/gi, '');
-  content = content.replace(/<!--\s*release:start\s*-->[\s\S]*?<!--\s*\/release:end\s*-->/gi, '');
+  content = content.replace(/<!--\s*release:start\s*-->[\s\S]*?<!--\s*release:end\s*-->/gi, '');
 
   // Unwrap changelog-only tags
   content = content.replace(/<!--\s*changelog-only\s*-->/gi, '');
   content = content.replace(/<!--\s*\/changelog-only\s*-->/gi, '');
   content = content.replace(/<!--\s*changelog:start\s*-->/gi, '');
-  content = content.replace(/<!--\s*\/changelog:end\s*-->/gi, '');
+  content = content.replace(/<!--\s*changelog:end\s*-->/gi, '');
 
   const lines = content.split('\n');
   const processedLines = [];

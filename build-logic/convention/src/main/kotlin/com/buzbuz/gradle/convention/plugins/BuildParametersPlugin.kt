@@ -56,7 +56,9 @@ internal fun <T : Any> Project.getPropertyStringValue(parameterName: String, def
         // Check in local properties file
         val localPropertiesFile = rootProject.file(LOCAL_PROPERTIES_FILE)
         if (localPropertiesFile.exists()) {
-            val localProperties = Properties().apply { load(FileInputStream(localPropertiesFile)) }
+            val localProperties = Properties().apply {
+                FileInputStream(localPropertiesFile).use { load(it) }
+            }
             localProperties[parameterName] as? String
         } else null
     }  ?: defaultValue.toStringValue()

@@ -50,6 +50,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ScreenConditionSelectionDialog(
     private val conditionList: List<UiScreenCondition>,
@@ -71,7 +72,7 @@ class ScreenConditionSelectionDialog(
             modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                    IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                     Text(context.getString(R.string.dialog_title_condition_selection), Modifier.weight(1f).padding(8.dp),
                         style = MaterialTheme.typography.titleLarge)
                 }
@@ -139,7 +140,7 @@ class ScreenConditionSelectionDialog(
                 is ScreenCondition.Color -> Box(Modifier.size(40.dp).background(Color(condition.color), CircleShape))
                 is ScreenCondition.Image -> bitmap?.let {
                     Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                } ?: Icon(painterResource(if (item.haveError) R.drawable.ic_cancel else item.iconRes), null, Modifier.size(40.dp))
+                } ?: Icon(painterResource(if (item.haveError) UiR.drawable.ic_cancel else item.iconRes), null, Modifier.size(40.dp))
                 is ScreenCondition.Number -> Text(condition.comparisonOperation.toEffectDescription(context,
                     operand = condition.counterValue.toNaturalDisplayString()), Modifier.padding(6.dp),
                     style = MaterialTheme.typography.bodySmall, maxLines = 2)

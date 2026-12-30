@@ -48,9 +48,9 @@ internal class NightModeReceiver(
         val newIsNightModeEnabled = context.isNightModeEnabled()
         if (isNightModeEnabled == newIsNightModeEnabled) return
 
-        Log.i(TAG, "Ui mode changed, isNightModeEnabled=${isNightModeEnabled}")
-
         isNightModeEnabled = newIsNightModeEnabled
+        Log.i(TAG, "Ui mode changed, isNightModeEnabled=$isNightModeEnabled")
+
         onChanged(context, newIsNightModeEnabled)
     }
 }

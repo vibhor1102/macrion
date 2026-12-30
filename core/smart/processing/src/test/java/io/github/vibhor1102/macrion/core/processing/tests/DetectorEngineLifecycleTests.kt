@@ -137,7 +137,7 @@ class DetectorEngineLifecycleTests {
         // Return null so the processing loop stays in the lightweight null-delay branch.
         // MockK handles suspend functions natively — no runBlocking wrapper per call,
         // so this is safe to call on every iteration of the infinite detection loop.
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } returns null
+        coEvery { mockDisplayRecorder.acquireLatestFrame() } returns null
     }
 
     @After
@@ -158,8 +158,8 @@ class DetectorEngineLifecycleTests {
     @Test
     fun `in-progress frame completes before display is resized on orientation change`() = runTest {
         // Replace the null stub with a channel so we control exactly when each frame is delivered.
-        val frameChannel = Channel<Bitmap?>(capacity = Channel.UNLIMITED)
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers { frameChannel.receive() }
+        val frameChannel = Channel<io.github.vibhor1102.macrion.core.display.recorder.CapturedFrame?>(capacity = Channel.UNLIMITED)
+        coEvery { mockDisplayRecorder.acquireLatestFrame() } coAnswers { frameChannel.receive() }
 
         val (engine, orientationListener) = startDetectionAndCaptureOrientationListener()
         // Loop is now blocked in frameChannel.receive() — simulating a frame in progress.
@@ -306,7 +306,7 @@ class DetectorEngineLifecycleTests {
         advanceTimeBy(1)
 
         verify(exactly = 1) { mockImageDetector.close() }
-        coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestBitmap() }
+        coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestFrame() }
         assertEquals(DetectorState.RECORDING, engine.state.value)
     }
 
@@ -335,7 +335,7 @@ class DetectorEngineLifecycleTests {
     @Test
     fun `pause cancels pending processing before asynchronous cleanup runs`() = runTest {
         var processingContext: kotlin.coroutines.CoroutineContext? = null
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers {
+        coEvery { mockDisplayRecorder.acquireLatestFrame() } coAnswers {
             processingContext = currentCoroutineContext()
             awaitCancellation()
         }
@@ -368,7 +368,7 @@ class DetectorEngineLifecycleTests {
         coVerifyOrder {
             mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE)
             mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE)
-            mockDisplayRecorder.acquireLatestBitmap()
+            mockDisplayRecorder.acquireLatestFrame()
         }
         stopDetection(engine)
     }
@@ -384,7 +384,7 @@ class DetectorEngineLifecycleTests {
                 finishPausedResize.await()
             }
         }
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers { awaitCancellation() }
+        coEvery { mockDisplayRecorder.acquireLatestFrame() } coAnswers { awaitCancellation() }
         val (engine, geometryListener) = startRecordingAndCaptureOrientationListener()
 
         try {
@@ -394,11 +394,11 @@ class DetectorEngineLifecycleTests {
             assertTrue(startDetection(engine))
             advanceTimeBy(1)
             assertEquals(DetectorState.DETECTING, engine.state.value)
-            coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestBitmap() }
+            coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestFrame() }
 
             finishPausedResize.complete(Unit)
             advanceTimeBy(ADVANCE_MS)
-            coVerify(exactly = 1) { mockDisplayRecorder.acquireLatestBitmap() }
+            coVerify(exactly = 1) { mockDisplayRecorder.acquireLatestFrame() }
         } finally {
             finishPausedResize.complete(Unit)
             engine.stopScreenRecord()

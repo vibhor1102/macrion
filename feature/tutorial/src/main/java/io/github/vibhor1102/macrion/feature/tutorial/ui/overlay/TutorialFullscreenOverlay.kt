@@ -68,8 +68,9 @@ import io.github.vibhor1102.macrion.core.common.overlays.other.FullscreenOverlay
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.di.TutorialViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-class TutorialFullscreenOverlay : FullscreenOverlay(theme = R.style.AppTheme) {
+class TutorialFullscreenOverlay : FullscreenOverlay(theme = UiR.style.AppTheme) {
 
     private val viewModel: TutorialOverlayViewModel by viewModels(
         entryPoint = TutorialViewModelsEntryPoint::class.java,
@@ -104,7 +105,7 @@ class TutorialFullscreenOverlay : FullscreenOverlay(theme = R.style.AppTheme) {
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 8.dp).size(48.dp),
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_cancel),
+                    painterResource(UiR.drawable.ic_cancel),
                     contentDescription = null,
                     tint = Color.White,
                 )

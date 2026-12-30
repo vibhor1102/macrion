@@ -68,7 +68,7 @@ ncnn::Extractor AlphabetRecognizer::create_extractor() const {
     return ncnnRecognizer->create_extractor();
 }
 
-std::vector<std::string> AlphabetRecognizer::getDictionary() const {
+const std::vector<std::string>& AlphabetRecognizer::getDictionary() const {
     return dictionary;
 }
 

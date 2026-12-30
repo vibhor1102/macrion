@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ClickOffsetViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -96,8 +97,8 @@ class ClickOffsetViewModel @Inject constructor(
         when (condition) {
             is ScreenCondition.Color -> context.createColorIndicatorDrawable(condition.color)?.toBitmap()
             is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
-            is ScreenCondition.Number -> ContextCompat.getDrawable(context, R.drawable.ic_number_condition)?.toBitmap()
-            is ScreenCondition.Text -> ContextCompat.getDrawable(context, R.drawable.ic_text_condition)?.toBitmap()
+            is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)?.toBitmap()
+            is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)?.toBitmap()
         }
     }
 

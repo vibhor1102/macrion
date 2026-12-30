@@ -83,6 +83,79 @@ class NativeDetector private constructor() : ImageDetector {
         setScreenImage(screenBitmap, metadata)
     }
 
+    override fun supportsPreparedTemplateCache(): Boolean = true
+
+    override fun setTemplateCacheMaxBytes(maxBytes: Long) {
+        if (isClosed) return
+        setTemplateCacheMaxBytesNative(maxBytes.coerceAtLeast(0L))
+    }
+
+    override fun setAdaptiveHsvVerifierEnabled(enabled: Boolean) {
+        if (isClosed) return
+        setAdaptiveHsvVerifierEnabledNative(enabled)
+    }
+
+    override fun clearPreparedTemplates() {
+        if (isClosed) return
+        clearPreparedTemplatesNative()
+    }
+
+    override fun detectPreparedImage(
+        cacheKey: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult? {
+        if (isClosed) return null
+        return try {
+            val raw = detectPreparedImageNative(
+                cacheKey,
+                conditionWidth,
+                conditionHeight,
+                detectionArea.left,
+                detectionArea.top,
+                detectionArea.width(),
+                detectionArea.height(),
+                threshold,
+            ) ?: return null
+            raw.toDetectionResult()
+        } catch (ex: Exception) {
+            ex.throwWithContext(crashContext(DetectionCrashContext.Operation.IMAGE, detectionArea, threshold).copy(
+                scaledWidth = conditionWidth, scaledHeight = conditionHeight,
+            ))
+        }
+    }
+
+    override fun prepareAndDetectImage(
+        cacheKey: String,
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult {
+        if (isClosed) return DetectionResult()
+        return try {
+            prepareAndDetectImageNative(
+                cacheKey,
+                conditionBitmap,
+                conditionWidth,
+                conditionHeight,
+                detectionArea.left,
+                detectionArea.top,
+                detectionArea.width(),
+                detectionArea.height(),
+                threshold,
+            ).toDetectionResult()
+        } catch (ex: Exception) {
+            ex.throwWithContext(crashContext(DetectionCrashContext.Operation.IMAGE, detectionArea, threshold).copy(
+                originalWidth = conditionBitmap.width, originalHeight = conditionBitmap.height,
+                scaledWidth = conditionWidth, scaledHeight = conditionHeight,
+            ))
+        }
+    }
+
     override fun detectImage(
         conditionBitmap: Bitmap,
         conditionWidth: Int,
@@ -323,4 +396,33 @@ class NativeDetector private constructor() : ImageDetector {
 
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
+
+    private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
+
+    private external fun setAdaptiveHsvVerifierEnabledNative(enabled: Boolean)
+
+    private external fun clearPreparedTemplatesNative()
+
+    private external fun detectPreparedImageNative(
+        cacheKey: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        threshold: Int,
+    ): DoubleArray?
+
+    private external fun prepareAndDetectImageNative(
+        cacheKey: String,
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        threshold: Int,
+    ): DoubleArray?
 }

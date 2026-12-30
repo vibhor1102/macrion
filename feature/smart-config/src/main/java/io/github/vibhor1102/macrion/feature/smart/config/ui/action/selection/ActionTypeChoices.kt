@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getExternalActionIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getPlaySoundIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getCaptureScreenshotIconRes
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 /** Choices for the action type selection dialog. */
@@ -40,13 +41,13 @@ sealed class ActionTypeChoice(
     title = title,
     description = description,
     iconId = iconId,
-    disabledIconId = R.drawable.ic_pro_small,
+    disabledIconId = UiR.drawable.ic_pro_small,
 ) {
     /** Copy Action choice. */
     data object Copy : ActionTypeChoice(
         R.string.item_copy_title,
         R.string.item_copy_desc,
-        R.drawable.ic_copy,
+        UiR.drawable.ic_copy,
     )
     /** Click Action choice. */
     data object Click : ActionTypeChoice(

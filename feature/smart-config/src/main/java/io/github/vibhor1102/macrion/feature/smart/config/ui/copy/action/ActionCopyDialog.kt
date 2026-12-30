@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopyListItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopyPickerContent
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopySectionHeader
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ActionCopyDialog(
     private val onActionsCopied: (List<Action>) -> Unit,
@@ -54,9 +55,9 @@ class ActionCopyDialog(
         var query by rememberSaveable { mutableStateOf("") }
         val list = state?.items.orEmpty()
         CopyPickerContent(
-            title = context.getString(R.string.dialog_overlay_title_copy_from),
+            title = context.getString(UiR.string.dialog_overlay_title_copy_from),
             searchHint = context.getString(R.string.search_view_hint_action_copy),
-            emptyMessage = context.getString(R.string.message_empty_copy),
+            emptyMessage = context.getString(UiR.string.message_empty_copy),
             query = query,
             loading = state == null,
             empty = state != null && list.isEmpty(),

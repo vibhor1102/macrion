@@ -45,8 +45,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.res.stringResource
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportActivityRow
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportSectionHeader
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-class EventActivityDialog : OverlayDialog(R.style.AppTheme) {
+class EventActivityDialog : OverlayDialog(UiR.style.AppTheme) {
     private val viewModel: EventActivityViewModel by viewModels(
         entryPoint = DebuggingViewModelsEntryPoint::class.java,
         creator = { eventActivityViewModel() },
@@ -73,7 +74,7 @@ class EventActivityDialog : OverlayDialog(R.style.AppTheme) {
                             context.getString(R.string.desc_event_activity_empty),
                         )
                         is EventActivityUiState.Available -> {
-                            EventActivityList(state.items, viewModel.getSort(), viewModel::setSort)
+                            EventActivityList(state.items, state.sort, viewModel::setSort)
                         }
                         EventActivityUiState.NotAvailable -> Unit
                     }
@@ -114,7 +115,7 @@ private fun EventActivityList(
                             EventActivityType.SCREEN -> R.string.item_event_activity_screen_events
                             EventActivityType.TRIGGER -> R.string.item_event_activity_trigger_events
                         }
-                        val icon = if (item.type == EventActivityType.SCREEN) R.drawable.ic_screen_event else R.drawable.ic_trigger_event
+                        val icon = if (item.type == EventActivityType.SCREEN) UiR.drawable.ic_screen_event else UiR.drawable.ic_trigger_event
                         ReportSectionHeader(stringResource(title), icon)
                     }
                     is EventActivityListItem.Event -> ReportActivityRow(

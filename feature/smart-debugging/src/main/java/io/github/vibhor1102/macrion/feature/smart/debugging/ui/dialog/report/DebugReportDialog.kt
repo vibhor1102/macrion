@@ -34,10 +34,11 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.con
 
 import android.app.Dialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 /** Displays the content of the current debug report. */
-class DebugReportDialog : NavBarDialog(R.style.AppTheme) {
+class DebugReportDialog : NavBarDialog(UiR.style.AppTheme) {
 
     /** View model for this dialog. */
     private val viewModel: DebugReportViewModel by viewModels(

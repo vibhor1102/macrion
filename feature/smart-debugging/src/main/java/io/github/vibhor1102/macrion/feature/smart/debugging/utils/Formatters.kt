@@ -26,6 +26,9 @@ internal fun Long.formatDebugDuration(): String {
     val duration = milliseconds
     var value = ""
 
+    if (duration.inWholeHours > 0) {
+        value += "${duration.inWholeHours}h "
+    }
     if (duration.inWholeMinutes % 60 > 0) {
         value += "${duration.inWholeMinutes % 60}m "
     }

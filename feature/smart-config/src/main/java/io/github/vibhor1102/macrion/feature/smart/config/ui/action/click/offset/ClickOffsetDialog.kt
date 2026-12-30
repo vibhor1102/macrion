@@ -119,7 +119,7 @@ class ClickOffsetDialog(
 
     @Composable private fun TopBar() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(CoreUiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.field_click_offset_title), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
             FilledIconButton(onClick = {
@@ -127,7 +127,7 @@ class ClickOffsetDialog(
                     viewModel.selectedOffset()?.let(onWorkspaceOffsetSelected)
                 } else viewModel.saveChanges()
                 back()
-            }) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            }) { Icon(painterResource(CoreUiR.drawable.ic_save_filled), null) }
         }
     }
 

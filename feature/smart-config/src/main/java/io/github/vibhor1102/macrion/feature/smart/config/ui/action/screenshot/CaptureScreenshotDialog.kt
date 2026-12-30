@@ -52,6 +52,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfi
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.newPickFolderStarterOverlay
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CaptureScreenshotDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -104,7 +105,7 @@ class CaptureScreenshotDialog(
                         onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name),
                         isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
 
                     LocationCard(
@@ -163,7 +164,7 @@ class CaptureScreenshotDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_folder),
+                        painter = painterResource(UiR.drawable.ic_folder),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp),
@@ -223,7 +224,7 @@ class CaptureScreenshotDialog(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_folder),
+                        painter = painterResource(UiR.drawable.ic_folder),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
@@ -245,18 +246,18 @@ class CaptureScreenshotDialog(
                 .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(
                 text = context.getString(R.string.dialog_title_capture_screenshot),
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }

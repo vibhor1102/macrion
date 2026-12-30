@@ -119,13 +119,15 @@ class DumbEngine @Inject constructor(
             var started = false
             try {
                 val scenario = dumbRepository.getDumbScenario(dbId)
-                synchronized(this@DumbEngine) {
+                val completed = synchronized(this@DumbEngine) {
                     if (generation == executionGeneration && scenario != null) {
                         startJob = null
-                        startEngine(scenario, generation)
+                        val listener = startEngineLocked(scenario, generation)
                         started = true
-                    }
+                        listener
+                    } else null
                 }
+                completed?.invoke()
             } finally {
                 if (!started) stopIfCurrent(generation)
             }
@@ -136,24 +138,42 @@ class DumbEngine @Inject constructor(
         loading.start()
     }
 
-    @Synchronized
     fun tryDumbAction(dumbAction: DumbAction, completionListener: () -> Unit): PlaybackPreview? {
-        if (_isRunning.value || processingScope == null) return null
-        if (dumbAction.scenarioId.databaseId != dumbScenarioDbId.value) return null
-        Log.i(TAG, "Trying dumb action: $dumbAction")
-        onTryCompletedListener = completionListener
-        val generation = ++executionGeneration
-        startEngine(dumbAction.toDumbScenarioTry(), generation)
-        return PlaybackPreview { stopIfCurrent(generation) }
+        val (preview, completed) = synchronized(this) {
+            if (_isRunning.value || processingScope == null) return null
+            if (dumbAction.scenarioId.databaseId != dumbScenarioDbId.value) return null
+            Log.i(TAG, "Trying dumb action: $dumbAction")
+            onTryCompletedListener = completionListener
+            val generation = ++executionGeneration
+            val listener = startEngineLocked(dumbAction.toDumbScenarioTry(), generation)
+            PlaybackPreview { stopIfCurrent(generation) } to listener
+        }
+        completed?.invoke()
+        return preview
     }
 
-    @Synchronized
     fun stopDumbScenario() {
+        val completed = synchronized(this) { stopLocked() }
+        completed?.invoke()
+    }
+
+    fun release() {
+        val (scope, completed) = synchronized(this) {
+            val currentScope = processingScope
+            processingScope = null
+            dumbScenarioDbId.value = null
+            currentScope to stopLocked()
+        }
+        scope?.cancel()
+        completed?.invoke()
+    }
+
+    private fun stopLocked(): (() -> Unit)? {
         ++executionGeneration
         val loading = startJob
         val timeout = timeoutJob
         val execution = executionJob
-        val completed = onTryCompletedListener
+        val listener = onTryCompletedListener
         startJob = null
         timeoutJob = null
         executionJob = null
@@ -163,24 +183,14 @@ class DumbEngine @Inject constructor(
         execution?.cancel()
         // An observer can start a new run as soon as the engine becomes idle.
         _isRunning.value = false
-        completed?.invoke()
+        return listener
     }
 
-    @Synchronized
-    fun release() {
-        val scope = processingScope
-        processingScope = null
-        dumbScenarioDbId.value = null
-        stopDumbScenario()
-        scope?.cancel()
-    }
-
-    /** Called under this engine's monitor; no database or gesture work runs inside it. */
-    private fun startEngine(scenario: DumbScenario, generation: Long) {
+    /** Called under this engine's monitor; returns any displaced completion listener to invoke unlocked. */
+    private fun startEngineLocked(scenario: DumbScenario, generation: Long): (() -> Unit)? {
         val scope = processingScope
         if (scope == null || scenario.dumbActions.isEmpty()) {
-            stopDumbScenario()
-            return
+            return stopLocked()
         }
         Log.d(TAG, "startDumbScenario ${scenario.id} with ${scenario.dumbActions.size} actions")
         val timeout = if (scenario.isDurationInfinite) null else scope.launch(start = CoroutineStart.LAZY) {
@@ -204,12 +214,15 @@ class DumbEngine @Inject constructor(
         _isRunning.value = true
         timeout?.start()
         execution.start()
+        return null
     }
 
-    @Synchronized
     private fun stopIfCurrent(generation: Long): Boolean {
-        if (generation != executionGeneration) return false
-        stopDumbScenario()
+        val completed = synchronized(this) {
+            if (generation != executionGeneration) return false
+            stopLocked()
+        }
+        completed?.invoke()
         return true
     }
 

@@ -60,11 +60,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbScenarioBriefMenu(
     private val onConfigSaved: () -> Unit,
 ) : ItemBriefMenu(
-    theme = R.style.AppTheme,
+    theme = UiR.style.AppTheme,
     noItemText = R.string.message_dumb_brief_empty_action_list,
 ) {
 
@@ -80,8 +82,8 @@ class DumbScenarioBriefMenu(
     private val backButton get() = menuView.findOverlayView<View>(R.id.btn_back)
     private val recordButton get() = menuView.findOverlayView<View>(R.id.btn_record)
     private val addButton get() = menuView.findOverlayView<View>(R.id.btn_add)
-    private val hideButton get() = menuView.findOverlayView<View>(R.id.btn_hide_overlay)
-    private val moveButtonView get() = menuView.findOverlayView<View>(R.id.btn_move)
+    private val hideButton get() = menuView.findOverlayView<View>(OverlaysR.id.btn_hide_overlay)
+    private val moveButtonView get() = menuView.findOverlayView<View>(OverlaysR.id.btn_move)
 
     private lateinit var dumbActionCreator: DumbActionCreator
     private lateinit var createCopyActionUiFlowListener: DumbActionUiFlowListener
@@ -183,7 +185,7 @@ class DumbScenarioBriefMenu(
         overlayManager.navigateTo(
             context = context,
             newOverlay = ItemsReorderDialog(
-                theme = R.style.AppTheme,
+                theme = UiR.style.AppTheme,
                 titleRes = R.string.menu_item_title_dumb_actions,
                 itemsFlow = viewModel.dumbActionsBriefList,
                 itemDescriptor = { brief ->
@@ -233,7 +235,7 @@ class DumbScenarioBriefMenu(
         overlayManager.navigateTo(
             context = context,
             newOverlay = MoveToDialog(
-                theme = R.style.AppTheme,
+                theme = UiR.style.AppTheme,
                 defaultValue = index + 1,
                 itemCount = itemCount,
                 titleRes = io.github.vibhor1102.macrion.core.common.overlays.R.string.dialog_jump_to_title,

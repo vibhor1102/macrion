@@ -23,7 +23,7 @@ import java.io.PrintWriter
 
 
 internal fun PrintWriter.append(prefix: CharSequence, displayConfig: DisplayConfig): PrintWriter {
-    append(prefix).append("DisplayConfig:")
+    append(prefix).append("DisplayConfig:").println()
 
     val contentPrefix = "$prefix - "
     append(contentPrefix).append("Size (Px): ").append(displayConfig.sizePx.toString()).println()
@@ -37,7 +37,7 @@ internal fun PrintWriter.append(prefix: CharSequence, displayConfig: DisplayConf
 }
 
 internal fun PrintWriter.append(prefix: CharSequence, display: Display): PrintWriter {
-    append(prefix).append("Android Display:")
+    append(prefix).append("Android Display:").println()
 
     val contentPrefix = "$prefix - "
     append(contentPrefix).append("Display: ${display.name}#${display.displayId}").println()

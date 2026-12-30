@@ -56,8 +56,23 @@ class QualityMetricsMonitor @Inject constructor(
         coroutineScopeIo.launch {
             try {
                 // The diagnostic baseline must describe the previous session, before this process writes.
-                startingMetrics.value = currentQualityMetrics.first()
-                for (update in updates) qualityDataSource.edit { update(it) }
+                startingMetrics.value = try {
+                    currentQualityMetrics.first()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failed to read initial quality metrics", error)
+                    QualityMetrics.EMPTY
+                }
+                for (update in updates) {
+                    try {
+                        qualityDataSource.edit { update(it) }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Failed to persist quality metrics update", error)
+                    }
+                }
             } finally {
                 updates.cancel()
             }

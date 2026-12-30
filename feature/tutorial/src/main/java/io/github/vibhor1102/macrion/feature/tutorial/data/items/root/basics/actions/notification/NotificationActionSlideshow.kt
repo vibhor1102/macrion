@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.act
 
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getNotificationActionSlideshow() =
     TutorialSlideshow(
@@ -27,12 +28,12 @@ internal fun getNotificationActionSlideshow() =
         slideshowItems = listOf(
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_notification_action_step_1_text,
-                tutorialImage = R.drawable.ic_action_notification,
+                tutorialImage = UiR.drawable.ic_action_notification,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
             TutorialSlideshow.SlideshowItem(
                 tutorialTextRes = R.string.tutorial_slideshow_notification_action_step_2_text,
-                tutorialImage = R.drawable.ic_action_notification,
+                tutorialImage = UiR.drawable.ic_action_notification,
                 tutorialImageFormat = TutorialSlideshow.ImageFormat.ICON,
             ),
         ),

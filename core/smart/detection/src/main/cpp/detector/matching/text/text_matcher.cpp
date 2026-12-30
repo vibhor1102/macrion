@@ -42,6 +42,8 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textLocator.swap(locator);
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
+    ocrRoiCache.clear();
+    cachedFrameId = 0;
     return true;
 }
 
@@ -236,8 +238,24 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const cv::Rect& detectionArea,
         const std::string& recognitionModelId
 ) {
+    const uint64_t frameId = screenImage.getFrameId();
+    if (frameId != cachedFrameId) {
+        ocrRoiCache.clear();
+        cachedFrameId = frameId;
+    } else {
+        for (const auto& entry : ocrRoiCache) {
+            if (entry.detectionArea == detectionArea && entry.recognitionModelId == recognitionModelId) {
+                return entry.results;
+            }
+        }
+    }
+
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
+    if (screenCrop.empty()) {
+        LOGE("TextMatcher", "Can't get screen crop");
+        return {};
+    }
     cv::Mat rgbScreenCrop;
     cv::cvtColor(screenCrop, rgbScreenCrop, cv::COLOR_RGBA2RGB);
     if (rgbScreenCrop.empty()) {
@@ -249,7 +267,11 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
     auto detectorResults = textLocator->detectText(rgbScreenCrop);
 
     // Recognize the text in the regions detected
-    return textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
+        ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, results});
+    }
+    return results;
 }
 
 float TextMatcher::bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity) {

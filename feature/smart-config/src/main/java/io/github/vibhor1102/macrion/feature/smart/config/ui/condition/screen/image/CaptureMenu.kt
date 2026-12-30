@@ -41,6 +41,8 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector.SelectorController
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector.SelectorOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * [OverlayMenu] implementation for displaying the area selection menu and the area to be captured in order
@@ -76,7 +78,7 @@ internal class CaptureMenu(
     private val confirmButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_confirm)
     private val cancelButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_cancel)
     private val helpButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_help)
-    private val hideButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_hide_overlay)
+    private val hideButton get() = menuView.findOverlayView<OverlayMenuButtonView>(OverlaysR.id.btn_hide_overlay)
     /** Compose selector state retained across the menu and overlay view lifecycles. */
     private val selectorController = SelectorController(hasCapture = true, ::onSelectorValidityChanged)
 
@@ -86,7 +88,7 @@ internal class CaptureMenu(
             field = value
             when (value) {
                 CaptureStep.TAKE_SCREENSHOT -> {
-                    confirmButton.setImageResource(R.drawable.ic_capture)
+                    confirmButton.setImageResource(UiR.drawable.ic_capture)
                     setMenuVisibility(View.VISIBLE)
                     setMenuItemsVisibility(
                         mapOf(
@@ -105,7 +107,7 @@ internal class CaptureMenu(
                     selectorController.setShown(false)
                 }
                 CaptureStep.ADJUST_SELECTION -> {
-                    confirmButton.setImageResource(R.drawable.ic_confirm)
+                    confirmButton.setImageResource(UiR.drawable.ic_confirm)
                     setMenuVisibility(View.VISIBLE)
                     setMenuItemsVisibility(
                         mapOf(

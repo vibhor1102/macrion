@@ -16,24 +16,17 @@
  */
 package io.github.vibhor1102.macrion.core.common.overlays.manager
 
-import android.os.Build
-
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.Mockito
 import org.mockito.MockitoAnnotations
-import org.robolectric.annotation.Config
 
 /** Test the [LifecycleStatesRegistry] class. */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [Build.VERSION_CODES.Q])
 class LifecycleStatesRegistryTests {
 
     @Mock private lateinit var mockCreatedOverlay: io.github.vibhor1102.macrion.core.common.overlays.base.Overlay

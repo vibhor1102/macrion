@@ -19,6 +19,7 @@
 #ifndef MACRION_SCREEN_IMAGE_HPP
 #define MACRION_SCREEN_IMAGE_HPP
 
+#include <cstdint>
 #include "detection_image.hpp"
 
 namespace smartautoclicker {
@@ -26,11 +27,20 @@ namespace smartautoclicker {
     class ScreenImage : public DetectionImage {
 
     private:
+        uint64_t frameId = 0;
+
         static cv::Mat cropMat(const cv::Mat& mat, const cv::Rect& roi);
 
     public:
+        static bool shouldConvertGrayRoiOnly(
+                int frameWidth,
+                int frameHeight,
+                int validRoiWidth,
+                int validRoiHeight);
+
         void processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
 
+        [[nodiscard]] uint64_t getFrameId() const { return frameId; }
         [[nodiscard]] cv::Mat cropColor(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropGray(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropHsv(const cv::Rect& roi) const;

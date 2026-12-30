@@ -68,6 +68,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.to
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -98,7 +99,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(ui.name.orEmpty(), viewModel::setName, context.getString(R.string.generic_name),
-                        isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     CounterField(ui.counter, ::selectCounterToChange, tutorialMonitored = true)
                     OperandField(ui)
                     ElevatedCard(Modifier.fillMaxWidth()) {
@@ -118,10 +119,10 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_change_counter), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -131,7 +132,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -157,7 +158,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (counter == null) Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.error, CircleShape))
-                else Icon(painterResource(R.drawable.ic_change_counter), null, Modifier.size(40.dp))
+                else Icon(painterResource(UiR.drawable.ic_change_counter), null, Modifier.size(40.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp, end = 16.dp)) {
                     Text(counter?.counterName ?: context.getString(R.string.field_counter_selection_title_empty),
                         style = MaterialTheme.typography.titleSmall)
@@ -166,7 +167,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                         ?: context.getString(R.string.field_counter_selection_desc_empty), style = MaterialTheme.typography.bodySmall,
                         color = if (counter == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         }
     }
@@ -223,7 +224,7 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
                         Text(ui.positionConditionName ?: stringResource(R.string.coordinate_select_condition))
                     }
                     CoordinateChoice(
-                        label = stringResource(R.string.coordinate_source),
+                        label = stringResource(R.string.coordinate_axis_label),
                         selected = stringResource(ui.positionOperand.coordinate.coordinateLabel()),
                         options = ConditionCoordinate.entries.map {
                             it to stringResource(it.coordinateLabel())

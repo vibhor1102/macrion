@@ -113,7 +113,7 @@ internal fun DumbActionListItem(
             ) {
                 androidx.compose.material3.Icon(
                     painter = painterResource(UiR.drawable.ic_drag_indicator),
-                    contentDescription = stringResource(R.string.content_desc_drag_and_drop),
+                    contentDescription = stringResource(UiR.string.content_desc_drag_and_drop),
                     modifier = Modifier.size(24.dp),
                     tint = animatedHandleTint,
                 )
@@ -130,7 +130,7 @@ internal fun DumbActionListItem(
         )
         Icon(
             painter = painterResource(details.icon),
-            contentDescription = stringResource(R.string.content_desc_action_icon),
+            contentDescription = stringResource(UiR.string.content_desc_action_icon),
             modifier = Modifier.size(32.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

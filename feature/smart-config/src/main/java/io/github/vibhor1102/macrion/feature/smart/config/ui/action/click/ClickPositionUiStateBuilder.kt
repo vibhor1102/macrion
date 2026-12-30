@@ -17,6 +17,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.ui.utils.createColorIndicatorDrawable
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** One source of truth for the target choices and explanations in both click editors. */
 internal suspend fun buildClickPositionUiState(
@@ -43,8 +44,8 @@ internal suspend fun buildClickPositionUiState(
             val visualization = when (condition) {
                 is ScreenCondition.Color -> createColorIndicatorDrawable(condition.color)
                 is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
-                is ScreenCondition.Number -> ContextCompat.getDrawable(context, R.drawable.ic_number_condition)
-                is ScreenCondition.Text -> ContextCompat.getDrawable(context, R.drawable.ic_text_condition)
+                is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)
+                is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)
                 null -> null
             }
             ClickPositionUiState(
@@ -70,7 +71,7 @@ private fun Context.userSelectedState(click: Click, forced: Boolean) = ClickPosi
     positionType = Click.PositionType.USER_SELECTED,
     isTypeFieldVisible = !forced,
     isSelectorEnabled = true,
-    selectorTitle = getString(R.string.field_click_position_title),
+    selectorTitle = getString(UiR.string.field_click_position_title),
     selectorDescription = if (click.positionCounters != null) getString(R.string.coordinate_counters_title) else click.position?.let {
         getString(R.string.field_click_position_desc, it.x, it.y)
     } ?: getString(R.string.generic_select_the_position),

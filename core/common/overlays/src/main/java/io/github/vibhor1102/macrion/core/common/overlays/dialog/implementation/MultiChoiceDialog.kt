@@ -55,6 +55,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /** A Compose-native overlay dialog displaying a list of choices. */
 open class MultiChoiceDialog<T : DialogChoice>(
@@ -105,7 +106,7 @@ private fun <T : DialogChoice> MultiChoiceDialogContent(
             ) {
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        painterResource(R.drawable.ic_cancel),
+                        painterResource(UiR.drawable.ic_cancel),
                         stringResource(android.R.string.cancel),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
@@ -155,7 +156,7 @@ private fun ChoiceRow(choice: DialogChoice, onClick: () -> Unit) {
             }
         }
         Icon(
-            painterResource(if (choice.enabled) R.drawable.ic_chevron_right else choice.disabledIconId ?: R.drawable.ic_chevron_right),
+            painterResource(if (choice.enabled) UiR.drawable.ic_chevron_right else choice.disabledIconId ?: UiR.drawable.ic_chevron_right),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurface.copy(alpha),
         )

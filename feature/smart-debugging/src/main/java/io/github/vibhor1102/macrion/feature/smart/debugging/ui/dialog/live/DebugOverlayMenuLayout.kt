@@ -23,6 +23,8 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun createDebugOverlayMenu(
     context: Context,
@@ -34,10 +36,10 @@ internal fun createDebugOverlayMenu(
     return createOverlayMenuLayout(
         context = context,
         buttons = buildList {
-            add(OverlayMenuButton(R.id.btn_back, R.drawable.ic_back, R.string.content_desc_go_back))
-            add(OverlayMenuButton(R.id.btn_hide_overlay, R.drawable.ic_visible_on, R.string.content_desc_go_back))
+            add(OverlayMenuButton(OverlaysR.id.btn_back, UiR.drawable.ic_back, UiR.string.content_desc_go_back))
+            add(OverlayMenuButton(OverlaysR.id.btn_hide_overlay, UiR.drawable.ic_visible_on, UiR.string.content_desc_toggle_overlay_visibility))
             addAll(extraButtons)
-            add(OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu))
+            add(OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, UiR.string.content_desc_move_menu))
         },
         content = { MacrionTheme { content() } },
         contentWidthDp = contentWidthDp,

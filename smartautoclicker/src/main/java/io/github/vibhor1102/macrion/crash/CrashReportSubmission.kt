@@ -14,7 +14,9 @@ internal fun Context.submitCrashReport(
     val store = crashReportStore()
     val report = store.pending().firstOrNull { it.id == reportId } ?: return@runCatching null
     val result = uploader.send(report.body)
-    if (result == Result.SENT || result == Result.ALREADY_SENT) store.delete(reportId)
+    if (result == Result.SENT || result == Result.ALREADY_SENT) {
+        runCatching { store.delete(reportId) }
+    }
     result
 }.getOrNull()
 

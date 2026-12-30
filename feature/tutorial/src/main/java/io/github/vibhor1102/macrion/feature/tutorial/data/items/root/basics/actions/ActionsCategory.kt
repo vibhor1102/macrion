@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.data.items.root.basics.act
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 internal fun getActionsCategory() =
     TutorialCategory(
@@ -26,7 +27,7 @@ internal fun getActionsCategory() =
         nameRes = R.string.tutorial_category_action_name,
         shortDescriptionRes = R.string.tutorial_category_action_desc_short,
         longDescriptionRes = R.string.tutorial_category_action_desc_long,
-        iconRes = R.drawable.ic_click,
+        iconRes = UiR.drawable.ic_click,
         content = listOf(
             TutorialCategory.Content.Divider,
             TutorialCategory.Content.Slideshow(TutorialSlideshow.Type.ACTIONS_LIST),

@@ -49,6 +49,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.co
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.selection.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.timer.TimerReachedConditionDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.condition.ConditionCopyDialog
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class TriggerConditionListDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
     private val viewModel: TriggerConditionListViewModel by viewModels(
@@ -77,7 +78,7 @@ class TriggerConditionListDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                                 MonitoredViewType.TRIGGER_CONDITION_LIST_DIALOG_BUTTON_CLOSE,
                                 onClick = ::back,
                             ),
-                        ) { Icon(painterResource(R.drawable.ic_back), null) }
+                        ) { Icon(painterResource(UiR.drawable.ic_back), null) }
                         Text(context.getString(R.string.dialog_title_trigger_event), Modifier.weight(1f).padding(8.dp),
                             style = MaterialTheme.typography.titleLarge)
                     }
@@ -85,7 +86,7 @@ class TriggerConditionListDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                 floatingActionButton = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (canCopy) FloatingActionButton(onClick = ::showCopyDialog, containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                            Icon(painterResource(R.drawable.ic_copy), null)
+                            Icon(painterResource(UiR.drawable.ic_copy), null)
                         }
                         FloatingActionButton(
                             onClick = ::showTriggerConditionTypeSelectionDialog,
@@ -94,7 +95,7 @@ class TriggerConditionListDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
                                 onClick = ::showTriggerConditionTypeSelectionDialog,
                             ),
                         ) {
-                            Icon(painterResource(R.drawable.ic_add), null)
+                            Icon(painterResource(UiR.drawable.ic_add), null)
                         }
                     }
                 },

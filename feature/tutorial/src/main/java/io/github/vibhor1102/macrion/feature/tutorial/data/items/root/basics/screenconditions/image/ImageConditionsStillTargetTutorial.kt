@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.feature.tutorial.R
 import io.github.vibhor1102.macrion.feature.tutorial.data.subjects.quickcountgame.image.OneStillTargetRules
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 
 object ImageConditionsStillTargetTutorial : TutorialItem {
@@ -122,7 +123,7 @@ object ImageConditionsStillTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_still_target_step_8,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_capture,
+                        imageResId = UiR.drawable.ic_capture,
                         imageDescResId = R.string.message_tutorial_screen_condition_still_target_step_secondary_8,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(
@@ -134,7 +135,7 @@ object ImageConditionsStillTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_still_target_step_9,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_cancel,
+                        imageResId = UiR.drawable.ic_cancel,
                         imageDescResId = R.string.message_tutorial_screen_condition_still_target_step_secondary_9,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredViewClicked(
@@ -216,7 +217,7 @@ object ImageConditionsStillTargetTutorial : TutorialItem {
                 TutorialStep.TutorialOverlay(
                     contentTextResId = R.string.message_tutorial_screen_condition_still_target_step_17,
                     image = TutorialStepImage(
-                        imageResId = R.drawable.ic_visible_on,
+                        imageResId = UiR.drawable.ic_visible_on,
                         imageDescResId = R.string.message_tutorial_screen_condition_still_target_step_secondary_17,
                     ),
                     stepStartCondition = TutorialStepStartCondition.MonitoredOverlayDisplayed(

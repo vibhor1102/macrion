@@ -31,6 +31,15 @@ internal data class QualityMetrics(
     val lastScenarioStartTimeMs: Long,
     val accessibilityLossCount: Int,
     val troubleshootingDisplayCount: Int
-)
+) {
+    companion object {
+        val EMPTY = QualityMetrics(
+            lastServiceStartTimeMs = INVALID_TIME,
+            lastScenarioStartTimeMs = INVALID_TIME,
+            accessibilityLossCount = 0,
+            troubleshootingDisplayCount = 0,
+        )
+    }
+}
 
 internal const val INVALID_TIME = -1L

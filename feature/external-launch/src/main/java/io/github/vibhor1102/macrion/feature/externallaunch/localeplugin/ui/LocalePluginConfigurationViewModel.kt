@@ -45,7 +45,11 @@ internal class LocalePluginConfigurationViewModel @Inject constructor(
 
     fun encodeConfiguration(configuration: LocalePluginConfiguration): String = codec.encode(configuration)
 
-    fun requestFallbackNotificationPermission(activity: Context, onGranted: () -> Unit) {
+    fun requestFallbackNotificationPermission(
+        activity: Context,
+        onGranted: () -> Unit,
+        resumeExisting: Boolean = false,
+    ) {
         permissionController.startPermissionsUiFlow(
             activity = activity,
             permissions = listOf(
@@ -55,7 +59,12 @@ internal class LocalePluginConfigurationViewModel @Inject constructor(
                 ),
             ),
             onAllGranted = onGranted,
+            resumeExisting = resumeExisting,
         )
+    }
+
+    fun clearPendingPermissionFlow() {
+        permissionController.clearPendingFlow()
     }
 
 }

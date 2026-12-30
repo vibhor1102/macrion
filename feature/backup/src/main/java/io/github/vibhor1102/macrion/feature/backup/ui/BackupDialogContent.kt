@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.feature.backup.R
 import kotlinx.coroutines.flow.StateFlow
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @Composable
 internal fun BackupDialogContent(
@@ -70,7 +71,7 @@ internal fun BackupDialogContent(
             val isDark = isSystemInDarkTheme()
             val iconTint = when (currentState.iconStatus) {
                 R.drawable.img_error -> MaterialTheme.colorScheme.error
-                R.drawable.ic_warning -> if (isDark) Color(0xFFFFB74D) else Color(0xFFE65100)
+                UiR.drawable.ic_warning -> if (isDark) Color(0xFFFFB74D) else Color(0xFFE65100)
                 R.drawable.img_success -> if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
                 else -> MaterialTheme.colorScheme.primary
             }

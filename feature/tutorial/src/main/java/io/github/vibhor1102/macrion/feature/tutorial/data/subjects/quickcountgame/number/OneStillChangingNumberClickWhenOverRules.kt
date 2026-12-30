@@ -49,7 +49,7 @@ internal class OneStillChangingNumberClickWhenOverRules(
     ): Map<QuickClickGameTargetType, QuickClickGameTargetState> {
         if (type == QuickClickGameTargetType.NUMBER) {
             val state = current[type]
-            if (state is QuickClickGameTargetState.ChangingContent && state.content >= validWhenClickIsOver) {
+            if (state is QuickClickGameTargetState.ChangingContent && state.content > validWhenClickIsOver) {
                 score++
                 return current
             }

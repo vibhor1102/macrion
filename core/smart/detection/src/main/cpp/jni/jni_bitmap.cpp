@@ -36,8 +36,7 @@ std::unique_ptr<cv::Mat> loadMatFromRGBA8888Bitmap(JNIEnv *env, jobject bitmap) 
         if (pixelsLocked) AndroidBitmap_unlockPixels(env, bitmap);
 
         LOGE("jni_bitmap", "loadMatFromRGBA8888Bitmap caught an exception");
-        jclass je = env->FindClass("java/lang/Exception");
-        env->ThrowNew(je, "Android Bitmap exception in JNI code {loadMatFromRGBA8888Bitmap}");
+        throwRuntimeException(env, "Android Bitmap exception in JNI code {loadMatFromRGBA8888Bitmap}");
 
         return nullptr;
     }

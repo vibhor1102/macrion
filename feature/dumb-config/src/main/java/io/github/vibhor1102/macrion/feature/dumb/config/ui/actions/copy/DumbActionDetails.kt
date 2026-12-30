@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.dumb.config.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 /**
  * Action item.
@@ -60,7 +61,7 @@ private fun DumbAction.DumbSplitAction.toSplitDetails(context: Context, withPosi
         icon = io.github.vibhor1102.macrion.core.ui.R.drawable.ic_simultaneous_touch,
         name = name,
         detailsText = when {
-            inError -> context.getString(R.string.item_error_action_invalid_generic)
+            inError -> context.getString(UiR.string.item_error_action_invalid_generic)
             else -> context.getString(R.string.item_desc_dumb_zoom)
         },
         repeatCountText = getRepeatDisplayText(context),
@@ -71,10 +72,10 @@ private fun DumbAction.DumbSplitAction.toSplitDetails(context: Context, withPosi
 
 private fun DumbAction.DumbClick.toClickDetails(context: Context, withPositions: Boolean, inError: Boolean): DumbActionDetails =
     DumbActionDetails(
-        icon = R.drawable.ic_click,
+        icon = UiR.drawable.ic_click,
         name = name,
         detailsText = when {
-            inError -> context.getString(R.string.item_error_action_invalid_generic)
+            inError -> context.getString(UiR.string.item_error_action_invalid_generic)
             withPositions -> context.getString(
                 R.string.item_desc_dumb_click_details,
                 formatDuration(pressDurationMs), position.x, position.y,
@@ -91,10 +92,10 @@ private fun DumbAction.DumbClick.toClickDetails(context: Context, withPositions:
 
 private fun DumbAction.DumbSwipe.toSwipeDetails(context: Context, withPositions: Boolean, inError: Boolean): DumbActionDetails =
     DumbActionDetails(
-        icon = R.drawable.ic_swipe,
+        icon = UiR.drawable.ic_swipe,
         name = name,
         detailsText = when {
-            inError -> context.getString(R.string.item_error_action_invalid_generic)
+            inError -> context.getString(UiR.string.item_error_action_invalid_generic)
             withPositions -> context.getString(
                 R.string.item_desc_dumb_swipe_details,
                 formatDuration(swipeDurationMs), fromPosition.x, fromPosition.y, toPosition.x, toPosition.y
@@ -111,10 +112,10 @@ private fun DumbAction.DumbSwipe.toSwipeDetails(context: Context, withPositions:
 
 private fun DumbAction.DumbPause.toPauseDetails(context: Context, withPositions: Boolean, inError: Boolean): DumbActionDetails =
     DumbActionDetails(
-        icon = R.drawable.ic_wait,
+        icon = UiR.drawable.ic_wait,
         name = name,
         detailsText = when {
-            inError -> context.getString(R.string.item_error_action_invalid_generic)
+            inError -> context.getString(UiR.string.item_error_action_invalid_generic)
             withPositions -> context.getString(
                 R.string.item_desc_dumb_pause_details,
                 formatDuration(pauseDurationMs)

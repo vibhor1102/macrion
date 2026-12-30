@@ -57,6 +57,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showC
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.newNotificationSettingsStarterOverlay
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class NotificationDialog(
     private val listener: OnActionConfigCompleteListener,
@@ -113,7 +114,7 @@ class NotificationDialog(
                     MacrionTextField(
                         value = ui.name, onValueChange = viewModel::setName,
                         label = context.getString(R.string.generic_name), isError = ui.nameError,
-                        maxLength = context.resources.getInteger(R.integer.name_max_length),
+                        maxLength = context.resources.getInteger(UiR.integer.name_max_length),
                     )
                     Card(Modifier.fillMaxWidth()) {
                         OutlinedTextField(
@@ -127,7 +128,7 @@ class NotificationDialog(
                             label = { Text(context.getString(R.string.field_notification_message_text_label)) },
                             trailingIcon = {
                                 IconButton(onClick = { showCounterSelectionDialog(message.selection.end) }) {
-                                    Icon(painterResource(R.drawable.ic_append_counter), null)
+                                    Icon(painterResource(UiR.drawable.ic_append_counter), null)
                                 }
                             },
                             singleLine = true,
@@ -161,15 +162,15 @@ class NotificationDialog(
     private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_notification),
                 Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
             FilledTonalIconButton(onClick = ::onDeleteButtonClicked) {
-                Icon(painterResource(R.drawable.ic_delete), null)
+                Icon(painterResource(UiR.drawable.ic_delete), null)
             }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = ::onSaveButtonClicked, enabled = saveEnabled) {
-                Icon(painterResource(R.drawable.ic_save_filled), null)
+                Icon(painterResource(UiR.drawable.ic_save_filled), null)
             }
         }
     }

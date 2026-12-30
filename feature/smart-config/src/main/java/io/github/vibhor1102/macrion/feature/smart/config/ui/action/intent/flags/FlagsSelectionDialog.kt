@@ -41,6 +41,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.newWebBrowserStarterOverlay
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class FlagsSelectionDialog(
     private val currentFlags: Int,
@@ -79,7 +80,7 @@ class FlagsSelectionDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = ::finishSelection) {
-                        Icon(painterResource(R.drawable.ic_cancel), contentDescription = null)
+                        Icon(painterResource(UiR.drawable.ic_cancel), contentDescription = null)
                     }
                     Text(
                         text = context.getString(R.string.dialog_title_intent_flags),
@@ -113,7 +114,7 @@ class FlagsSelectionDialog(
                 maxLines = 2,
             )
             IconButton(onClick = { onFlagHelpClicked(item.flag.helpUri) }) {
-                Icon(painterResource(R.drawable.ic_help), contentDescription = null)
+                Icon(painterResource(UiR.drawable.ic_help), contentDescription = null)
             }
             Checkbox(
                 checked = item.isSelected,

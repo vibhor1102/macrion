@@ -19,6 +19,7 @@
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "template_matcher.hpp"
+#include "hsv_window_search.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -75,18 +76,24 @@ void TemplateMatcher::matchTemplate(
     }
 
     // Initialize result mat
+    const cv::Mat& conditionGray = condition.getGrayMat();
     cv::Mat newResultsMat = cv::Mat(
-            std::max(screenCroppedGrayMat.rows - condition.getGrayMat().rows + 1, 0),
-            std::max(screenCroppedGrayMat.cols - condition.getGrayMat().cols + 1, 0),
+            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
+            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
             CV_32F);
 
-    cv::Scalar mean, deviation;
-    cv::meanStdDev(condition.getGrayMat(), mean, deviation);
-    const bool flatTemplate = deviation[0] == 0.0;
+    bool flatTemplate;
+    if (condition.hasPreparedMetadata()) {
+        flatTemplate = condition.isPreparedFlat();
+    } else {
+        cv::Scalar mean, deviation;
+        cv::meanStdDev(conditionGray, mean, deviation);
+        flatTemplate = deviation[0] == 0.0;
+    }
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
-                flatTemplate ? condition.getColorMat() : condition.getGrayMat(),
+                flatTemplate ? condition.getColorMat() : conditionGray,
                 newResultsMat,
                 flatTemplate ? cv::TM_SQDIFF : cv::TM_CCOEFF_NORMED);
         if (flatTemplate) {
@@ -106,7 +113,12 @@ void TemplateMatcher::matchTemplate(
     } // Rethrow the Exceptions to be caught by the JNI wrapper
 
     // Parse result Mat to check for matching
-    parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+    try {
+        parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+    } catch (const std::exception& e) {
+        LOGE("TemplateMatcher", "Exception caught in parseMatchingResult: %s", e.what());
+        throw;
+    }
 }
 
 void TemplateMatcher::parseMatchingResult(
@@ -118,7 +130,7 @@ void TemplateMatcher::parseMatchingResult(
         const cv::Mat& matchingResult
 ) {
     const auto size = condition.getGrayMat().size();
-    const auto color = condition.getHsvMean();
+    const auto color = condition.hasPreparedMetadata() ? condition.getPreparedHsvMean() : condition.getHsvMean();
     const double minimumConfidence = (100.0 - threshold) / 100.0;
     const auto eligible = [&](double rank) {
         // Flat-template scores rank candidates. HSV tolerance determines acceptance.
@@ -130,6 +142,8 @@ void TemplateMatcher::parseMatchingResult(
         currentMatchingResult.markResultAsDetected();
     };
 
+    if (matchingResult.empty()) return;
+
     double highestRank;
     cv::Point highestLocation;
     cv::minMaxLoc(matchingResult, nullptr, &highestRank, nullptr, &highestLocation);
@@ -139,45 +153,69 @@ void TemplateMatcher::parseMatchingResult(
             currentMatchingResult.updateResults(highestArea, highestRank);
             return;
         }
-        const auto mean = cv::mean(screenImage.cropHsv(highestArea));
+        // Convert only the matched candidate ROI instead of materializing a full-screen HSV buffer (~15.6 MB).
+        cv::Mat roiRgb;
+        cv::Mat roiHsv;
+        cv::cvtColor(screenImage.cropColor(highestArea), roiRgb, cv::COLOR_RGBA2RGB);
+        cv::cvtColor(roiRgb, roiHsv, cv::COLOR_RGB2HSV);
+        const auto mean = cv::mean(roiHsv);
         if (getColorDiff({mean[0], mean[1], mean[2]}, color) <= threshold) {
             recordMatch(highestLocation, highestRank);
             return;
         }
     }
 
-    // Use summed HSV areas after a wrong-color hit so overlapping candidates cost one lookup each.
-    cv::Mat colorSums;
-    cv::integral(screenImage.cropHsv(detectionArea), colorSums, CV_64F);
-    const double area = static_cast<double>(size.width) * size.height;
-    double bestRank = -std::numeric_limits<double>::infinity();
-    cv::Point bestLocation;
-    for (int y = 0; y < matchingResult.rows; ++y) {
-        const auto* ranks = matchingResult.ptr<float>(y);
-        const auto* top = colorSums.ptr<cv::Vec3d>(y);
-        const auto* bottom = colorSums.ptr<cv::Vec3d>(y + size.height);
-        for (int x = 0; x < matchingResult.cols; ++x) {
-            const double rank = ranks[x];
-            if (rank <= bestRank || !eligible(rank)) continue;
-            const int right = x + size.width;
-            const cv::Vec3d mean = (bottom[right] - top[right] - bottom[x] + top[x]) / area;
-            if (getColorDiff(mean, color) > threshold) continue;
-            bestRank = rank;
-            bestLocation = {x, y};
-        }
+    // Convert RGBA rows directly into caller-owned distinct dst buffers using OpenCV's exact
+    // COLOR_RGBA2RGB -> COLOR_RGB2HSV ops, keeping peak HSV + sliding-window memory under ~65 KB
+    // on 1080x2400 with zero retained screen HSV Mat and zero buffer aliasing.
+    const cv::Mat colorCrop = screenImage.cropColor(detectionArea);
+    if (colorCrop.empty()) return;
+    const std::array<double, 3> conditionHsv = {color.val[0], color.val[1], color.val[2]};
+    HsvWindowSearchResult search;
+    if (adaptiveHsvVerifierEnabled) {
+        search = findBestColorValidCandidateAdaptive(
+                colorCrop.data,
+                colorCrop.step,
+                colorCrop.cols,
+                colorCrop.rows,
+                size.width,
+                size.height,
+                matchingResult.ptr<float>(0),
+                matchingResult.step / sizeof(float),
+                matchingResult.rows,
+                matchingResult.cols,
+                conditionHsv,
+                threshold,
+                flatTemplate,
+                minimumConfidence,
+                adaptiveHsvWorkspace).match;
+    } else {
+        cv::Mat rowRgb;
+        search = findBestColorValidCandidateWithRowFiller(
+                [&](int y, uint8_t* dst) {
+                    const cv::Mat srcRow = colorCrop.row(y);
+                    cv::cvtColor(srcRow, rowRgb, cv::COLOR_RGBA2RGB);
+                    cv::Mat dstHsv(1, colorCrop.cols, CV_8UC3, dst);
+                    cv::cvtColor(rowRgb, dstHsv, cv::COLOR_RGB2HSV);
+                },
+                colorCrop.cols,
+                colorCrop.rows,
+                size.width,
+                size.height,
+                matchingResult.ptr<float>(0),
+                matchingResult.step / sizeof(float),
+                matchingResult.rows,
+                matchingResult.cols,
+                conditionHsv,
+                threshold,
+                flatTemplate,
+                minimumConfidence);
     }
-    if (std::isfinite(bestRank)) recordMatch(bestLocation, bestRank);
+    if (search.found) recordMatch({search.bestX, search.bestY}, search.bestRank);
 }
 
 double TemplateMatcher::getColorDiff(const cv::Vec3d& imageHsvMean, const cv::Scalar& conditionHsvMean) {
-    // Compute shortest arc distance (H channel is circular [0, 180] in OpenCV)
-    double hDiff = std::abs(imageHsvMean.val[0] - conditionHsvMean.val[0]);
-    if (hDiff > 90.0) hDiff = 180.0 - hDiff;
-
-    // S and V channels are linear [0, 255]
-    double sDiff = std::abs(imageHsvMean.val[1] - conditionHsvMean.val[1]);
-    double vDiff = std::abs(imageHsvMean.val[2] - conditionHsvMean.val[2]);
-
-    // Normalize each channel to [0, 100] then average
-    return ((hDiff / 90.0) + (sDiff / 255.0) + (vDiff / 255.0)) * (100.0 / 3.0);
+    return computeHsvColorDiff(
+            {imageHsvMean.val[0], imageHsvMean.val[1], imageHsvMean.val[2]},
+            {conditionHsvMean.val[0], conditionHsvMean.val[1], conditionHsvMean.val[2]});
 }

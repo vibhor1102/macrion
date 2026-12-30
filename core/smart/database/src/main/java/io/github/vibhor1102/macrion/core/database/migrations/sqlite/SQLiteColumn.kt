@@ -46,7 +46,7 @@ sealed class SQLiteColumn<T : Any> {
         override val name: String,
         override val isNotNull: kotlin.Boolean = true,
         override val defaultValue: String? = null,
-    ) : Default<kotlin.Long>() {
+    ) : Default<kotlin.Double>() {
         override val typeSQLLite: String = "REAL"
     }
 

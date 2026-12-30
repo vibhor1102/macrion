@@ -59,6 +59,7 @@ internal class TutorialStepEndConditionMonitor @Inject constructor(
                 overlayManager.isStackHidden.first { isHidden -> isHidden != expectedVisibility }
                 onConditionReached()
             }
+            stepConditionMonitoringJob?.cancel()
             stepConditionMonitoringJob = monitor
             monitor.start()
             Unit

@@ -51,27 +51,15 @@ fun WindowManager.safeRemoveView(view: View, immediate: Boolean = false) {
     } catch (_: IllegalArgumentException) {}
 }
 
-fun WindowManager.LayoutParams.disableMoveAnimations() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        setCanPlayMoveAnimation(false)
-    } else {
-        val className = "android.view.WindowManager\$LayoutParams"
-        try {
-            val layoutParamsClass = Class.forName(className)
-            val noAnimFlagField: Field = layoutParamsClass.getField("PRIVATE_FLAG_NO_MOVE_ANIMATION")
-            val privateFlagsField = layoutParamsClass.getField("privateFlags")
-            val currentFlags = privateFlagsField.getInt(this)
-            val noAnimFlag = noAnimFlagField.getInt(this)
-            privateFlagsField.setInt(this, currentFlags or noAnimFlag)
-        } catch (e: Exception) {
-            Log.e(TAG, "Can't disable move animations !")
-        }
-    }
-}
+fun WindowManager.LayoutParams.disableMoveAnimations() =
+    setMoveAnimationsEnabled(false)
 
-fun WindowManager.LayoutParams.enableMoveAnimations() {
+fun WindowManager.LayoutParams.enableMoveAnimations() =
+    setMoveAnimationsEnabled(true)
+
+private fun WindowManager.LayoutParams.setMoveAnimationsEnabled(enabled: Boolean) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        setCanPlayMoveAnimation(true)
+        setCanPlayMoveAnimation(enabled)
     } else {
         val className = "android.view.WindowManager\$LayoutParams"
         try {
@@ -80,9 +68,10 @@ fun WindowManager.LayoutParams.enableMoveAnimations() {
             val privateFlagsField = layoutParamsClass.getField("privateFlags")
             val currentFlags = privateFlagsField.getInt(this)
             val noAnimFlag = noAnimFlagField.getInt(this)
-            privateFlagsField.setInt(this, currentFlags and noAnimFlag.inv())
+            val updatedFlags = if (enabled) currentFlags and noAnimFlag.inv() else currentFlags or noAnimFlag
+            privateFlagsField.setInt(this, updatedFlags)
         } catch (e: Exception) {
-            Log.e(TAG, "Can't enable move animations !")
+            Log.e(TAG, "Can't ${if (enabled) "enable" else "disable"} move animations !")
         }
     }
 }

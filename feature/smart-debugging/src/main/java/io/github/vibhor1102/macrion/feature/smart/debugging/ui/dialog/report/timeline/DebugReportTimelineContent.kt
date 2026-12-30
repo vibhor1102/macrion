@@ -47,6 +47,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.Rep
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details.DebugReportEventOccurrenceDetailsDialog
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFiltersDialog
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.adapter.ReportTimelineItem
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DebugReportTimelineContent(appContext: Context) : NavBarDialogContent(appContext) {
     private val viewModel: DebugReportTimelineViewModel by viewModels(
@@ -54,7 +55,7 @@ class DebugReportTimelineContent(appContext: Context) : NavBarDialogContent(appC
         creator = { debugReportTimelineViewModel() },
     )
     override fun floatingActionButtonsAreAvailable() = true
-    override fun primaryFloatingActionButtonIcon() = R.drawable.ic_filter
+    override fun primaryFloatingActionButtonIcon() = UiR.drawable.ic_filter
 
     override fun onCreateView(container: ViewGroup): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)

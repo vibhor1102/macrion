@@ -63,6 +63,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditionConfigCompleteListener
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class CounterReachedConditionDialog(private val listener: OnConditionConfigCompleteListener) :
     OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -93,7 +94,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MacrionTextField(ui.name.orEmpty(), viewModel::setName, context.getString(R.string.generic_name),
-                        isError = ui.nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
+                        isError = ui.nameError, maxLength = context.resources.getInteger(UiR.integer.name_max_length))
                     CounterField(ui.counter, ::selectCheckedCounter, tutorialMonitored = true)
                     OperandField(ui)
                     ElevatedCard(Modifier.fillMaxWidth()) {
@@ -113,10 +114,10 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
 
     @Composable private fun TopBar(saveEnabled: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_cancel), null) }
+            IconButton(onClick = ::back) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
             Text(context.getString(R.string.dialog_title_counter_reached), Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Clip)
-            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(R.drawable.ic_delete), null) }
+            FilledTonalIconButton(onClick = ::delete) { Icon(painterResource(UiR.drawable.ic_delete), null) }
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = ::save,
@@ -126,7 +127,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
                     onClick = ::save,
                     enabled = saveEnabled,
                 ),
-            ) { Icon(painterResource(R.drawable.ic_save_filled), null) }
+            ) { Icon(painterResource(UiR.drawable.ic_save_filled), null) }
         }
     }
 
@@ -152,7 +153,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (counter == null) Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.error, CircleShape))
-                else Icon(painterResource(R.drawable.ic_change_counter), null, Modifier.size(40.dp))
+                else Icon(painterResource(UiR.drawable.ic_change_counter), null, Modifier.size(40.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp, end = 16.dp)) {
                     Text(counter?.counterName ?: context.getString(R.string.field_counter_selection_title_empty),
                         style = MaterialTheme.typography.titleSmall)
@@ -161,7 +162,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
                         ?: context.getString(R.string.field_counter_selection_desc_empty), style = MaterialTheme.typography.bodySmall,
                         color = if (counter == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(painterResource(R.drawable.ic_chevron_right), null)
+                Icon(painterResource(UiR.drawable.ic_chevron_right), null)
             }
         }
     }
@@ -190,7 +191,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
                         }
                     }
                     SingleChoiceSegmentedButtonRow {
-                        listOf(UiOperandType.STATIC to R.drawable.ic_numbers, UiOperandType.COUNTER to R.drawable.ic_change_counter)
+                        listOf(UiOperandType.STATIC to UiR.drawable.ic_numbers, UiOperandType.COUNTER to UiR.drawable.ic_change_counter)
                             .forEachIndexed { index, pair -> SegmentedButton(
                                 selected = (ui.operandValue is UiStaticOrCounterSelection.StaticValue) == (pair.first == UiOperandType.STATIC),
                                 onClick = { viewModel.setOperandType(pair.first) }, shape = SegmentedButtonDefaults.itemShape(index, 2),

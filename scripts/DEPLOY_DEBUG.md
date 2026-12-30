@@ -100,11 +100,11 @@ scripts/deploy-debug.py --test-only \
 These tests use local ZIP fixtures and leave the emulator off.
 
 Tests and assembly share one Gradle invocation unless `--test-only` is passed. Deployment requires the whole
-invocation to succeed. A test task uses one worker JVM; empty test discovery or
-unmatched filters fail. Different selected modules can still run in parallel
-within the Gradle worker limit. Do not substitute broad suites for selecting
-relevant tests. Cosmetic changes normally need the build and a focused UI
-check. Backend tests remain separate because that backend uses Node.js.
+invocation to succeed. Focused filters are applied via `.gradle/deploy-debug-filters/` at execution time so Gradle
+reuses its configuration cache across different filter patterns while still executing the requested tests. A test task
+uses one worker JVM; empty test discovery or unmatched filters fail. Different selected modules can still run in
+parallel within the Gradle worker limit. Do not substitute broad suites for selecting relevant tests. Cosmetic changes
+normally need the build and a focused UI check. Backend tests remain separate because that backend uses Node.js.
 
 ## Daemons and performance
 

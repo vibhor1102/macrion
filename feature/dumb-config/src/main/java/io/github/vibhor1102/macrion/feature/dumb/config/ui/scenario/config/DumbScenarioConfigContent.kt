@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 class DumbScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContext) {
 
@@ -78,8 +79,8 @@ class DumbScenarioConfigContent(appContext: Context) : NavBarDialogContent(appCo
         val repeatInfinite by viewModel.repeatInfiniteState.collectAsStateWithLifecycle(initialValue = true)
         val durationInfinite by viewModel.maxDurationMinInfiniteState.collectAsStateWithLifecycle(initialValue = true)
         val randomization by viewModel.randomization.collectAsStateWithLifecycle(initialValue = false)
-        val antiDetectionEnabledDescription = stringResource(R.string.dropdown_helper_text_anti_detection_enabled)
-        val antiDetectionDisabledDescription = stringResource(R.string.dropdown_helper_text_anti_detection_disabled)
+        val antiDetectionEnabledDescription = stringResource(UiR.string.dropdown_helper_text_anti_detection_enabled)
+        val antiDetectionDisabledDescription = stringResource(UiR.string.dropdown_helper_text_anti_detection_disabled)
 
         var name by rememberSaveable { mutableStateOf("") }
         var repeatCount by rememberSaveable { mutableStateOf("") }
@@ -99,19 +100,19 @@ class DumbScenarioConfigContent(appContext: Context) : NavBarDialogContent(appCo
                 OutlinedTextField(
                     value = name,
                     onValueChange = { value ->
-                        val sanitized = value.take(context.resources.getInteger(R.integer.name_max_length))
+                        val sanitized = value.take(context.resources.getInteger(UiR.integer.name_max_length))
                         name = sanitized
                         viewModel.setDumbScenarioName(sanitized)
                     },
                     modifier = Modifier.fillMaxWidth().onFocusChanged { nameFocused = it.isFocused },
-                    label = { Text(stringResource(R.string.input_field_label_scenario_name)) },
+                    label = { Text(stringResource(UiR.string.input_field_label_scenario_name)) },
                     isError = nameError,
                     singleLine = true,
                     keyboardOptions = macrionDoneKeyboardOptions(),
                     keyboardActions = macrionDoneKeyboardActions(),
                     trailingIcon = if (name.isNotEmpty()) {{
                         IconButton({ name = ""; viewModel.setDumbScenarioName("") }) {
-                            Icon(painterResource(R.drawable.ic_cancel), null)
+                            Icon(painterResource(UiR.drawable.ic_cancel), null)
                         }
                     }} else null,
                 )
@@ -142,7 +143,7 @@ class DumbScenarioConfigContent(appContext: Context) : NavBarDialogContent(appCo
                             Modifier.weight(1f).padding(end = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(stringResource(R.string.input_field_label_anti_detection), style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(UiR.string.input_field_label_anti_detection), style = MaterialTheme.typography.bodyLarge)
                             MacrionAnimatedDescription(
                                 text = if (randomization) antiDetectionEnabledDescription else antiDetectionDisabledDescription,
                             )
@@ -184,7 +185,7 @@ class DumbScenarioConfigContent(appContext: Context) : NavBarDialogContent(appCo
                 keyboardActions = macrionDoneKeyboardActions(),
                 singleLine = true,
                 trailingIcon = if (value.isNotEmpty() && !checked) {{
-                    IconButton({ onValueChange("") }) { Icon(painterResource(R.drawable.ic_cancel), null) }
+                    IconButton({ onValueChange("") }) { Icon(painterResource(UiR.drawable.ic_cancel), null) }
                 }} else null,
             )
             Spacer(Modifier.width(16.dp))

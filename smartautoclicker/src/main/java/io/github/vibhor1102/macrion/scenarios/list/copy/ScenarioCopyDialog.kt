@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
+import io.github.vibhor1102.macrion.feature.smart.config.R as SmartConfigR
 
 @Composable
 fun ScenarioCopyDialog(
@@ -56,7 +57,7 @@ fun ScenarioCopyDialog(
                     MacrionTextField(
                         value = state.name,
                         onValueChange = viewModel::setCopyName,
-                        label = stringResource(R.string.default_click_name),
+                        label = stringResource(SmartConfigR.string.default_click_name),
                         isError = state.name.isBlank(),
                         maxLength = 60,
                         modifier = Modifier

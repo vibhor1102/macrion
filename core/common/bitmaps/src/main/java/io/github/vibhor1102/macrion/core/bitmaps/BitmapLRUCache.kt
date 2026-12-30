@@ -31,9 +31,10 @@ internal class BitmapLRUCache @Inject constructor() : LruCache<BitmapCacheKey, B
     override fun sizeOf(key: BitmapCacheKey, bitmap: Bitmap): Int =
         ((bitmap.byteCount.toLong() + 1023) / 1024).toInt()
 
-    fun resizeForWorkingSet(requiredBytes: Long) {
+    fun resizeForWorkingSet(requiredBytes: Long, maxCacheBytes: Long = MAX_CACHE_SIZE_KB.toLong() * 1024L) {
+        val capKb = (maxCacheBytes / 1024L).coerceIn(1L, MAX_CACHE_SIZE_KB.toLong())
         val requiredKb = (requiredBytes * WORKING_SET_MARGIN / 1024).toLong()
-        resize(requiredKb.coerceIn(1L, MAX_CACHE_SIZE_KB.toLong()).toInt())
+        resize(requiredKb.coerceIn(1L, capKb).toInt())
     }
 
     fun resetSize() {

@@ -148,7 +148,7 @@ fun JsonObject.getDouble(key: String, shouldLogError: Boolean = false): Double? 
             if (shouldLogError) Log.w(TAG, "Value for $key is not a primitive")
             null
         } catch (nfEx: NumberFormatException) {
-            if (shouldLogError) Log.w(TAG, "Value for $key is not a long")
+            if (shouldLogError) Log.w(TAG, "Value for $key is not a double")
             null
         }
     }
@@ -181,7 +181,7 @@ inline fun <reified T : Enum<T>> JsonObject.getEnum(key: String, shouldLogError:
         try {
             enumValueOf<T>(stringEnum)
         } catch (iae: IllegalArgumentException) {
-            if (shouldLogError) Log.w("JsonObject", "Can't create IntentExtraType, value $stringEnum is invalid")
+            if (shouldLogError) Log.w("JsonObject", "Can't create ${T::class.simpleName}, value $stringEnum is invalid")
             null
         }
     }

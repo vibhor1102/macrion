@@ -225,12 +225,17 @@ class OverlayMenuTests {
         mockWhen(mockUiEntryPoint.overlayMenuPositionDataSource()).thenReturn(mockOverlayMenuPositionDataSource)
 
         // Mock config
-        mockWhen(mockResources.getFraction(R.dimen.alpha_menu_item_disabled, 1, 1))
+        mockWhen(mockResources.getFraction(io.github.vibhor1102.macrion.core.ui.R.dimen.alpha_menu_item_disabled, 1, 1))
             .thenReturn(TEST_DATA_DISABLED_ALPHA)
 
         // Mock shared prefs editor to verify insertions
         mockWhen(mockSharedPrefs.edit()).thenReturn(mockSharedPrefsEditor)
         mockWhen(mockSharedPrefsEditor.putInt(anyString(), anyInt())).thenReturn(mockSharedPrefsEditor)
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        io.mockk.unmockkStatic(EntryPoints::class)
     }
 
     @Test
@@ -707,7 +712,7 @@ class OverlayMenuTests {
         // Click to toggle overlay visibility off
         clickCaptor.value.onClick(hideItem)
         assertEquals(false, testController.isUserOverlayVisibleForTest())
-        verify(hideItem).setImageResource(R.drawable.ic_visible_off)
+        verify(hideItem).setImageResource(io.github.vibhor1102.macrion.core.ui.R.drawable.ic_visible_off)
 
         // Rotate
         testController.changeOrientation()

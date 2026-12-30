@@ -223,25 +223,16 @@ class LocalServiceStopDuringStartupTest {
         val first = 1L
         val replacement = 2L
         var stopped = 0
-        val service = LocalService(
-            context = ApplicationProvider.getApplicationContext<Application>(),
-            overlayManager = overlays,
-            appComponentsProvider = mockk(),
-            settingsRepository = mockk(),
+        val service = createLocalService(
+            overlays = overlays,
             smartRepository = mockk { coEvery { getScenario(replacement) } returns null },
             simpleRepository = mockk {
                 coEvery { getScenarioName(first) } returns "Original"
                 coEvery { getScenarioName(replacement) } returns "Replacement".takeIf { replacementExists }
             },
-            smartProcessingRepository = smart,
-            dumbEngine = dumb,
-            tutorialRepository = mockk(),
-            debuggingRepository = mockk(),
-            onStart = { _, _, _ -> },
-            onScenarioChanged = { _, _ -> },
-            onScenarioStateChanged = {},
+            smart = smart,
+            dumb = dumb,
             onStop = { stopped++ },
-            onAccessibilityLoss = {},
         )
         try {
             assertTrue(service.launchDumbScenario(first))
@@ -268,27 +259,12 @@ class LocalServiceStopDuringStartupTest {
             every { scenarioId } returns MutableStateFlow<Identifier?>(null)
             every { detectionState } returns flowOf(DetectionState.INACTIVE)
         }
-        val dumb = mockk<DumbEngine>(relaxed = true) {
-            every { isRunning } returns MutableStateFlow(false)
-        }
         val scenarioId = 1L
         var stopped = false
-        val service = LocalService(
-            context = ApplicationProvider.getApplicationContext<Application>(),
-            overlayManager = overlays,
-            appComponentsProvider = mockk(),
-            settingsRepository = mockk(),
-            smartRepository = mockk(),
-            simpleRepository = mockk(),
-            smartProcessingRepository = smart,
-            dumbEngine = dumb,
-            tutorialRepository = mockk(),
-            debuggingRepository = mockk(),
-            onStart = { _, _, _ -> },
-            onScenarioChanged = { _, _ -> },
-            onScenarioStateChanged = {},
+        val service = createLocalService(
+            overlays = overlays,
+            smart = smart,
             onStop = { stopped = true },
-            onAccessibilityLoss = {},
         )
         try {
             assertTrue(service.launchDumbScenario(scenarioId))
@@ -321,26 +297,16 @@ class LocalServiceStopDuringStartupTest {
             every { detectionState } returns flowOf(DetectionState.INACTIVE)
         }
         val tutorial = mockk<TutorialRepository>(relaxed = true)
-        val service = LocalService(
+        val service = createLocalService(
             context = context,
-            overlayManager = overlays,
+            overlays = overlays,
             appComponentsProvider = mockk {
                 every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
             },
             settingsRepository = mockk(relaxed = true),
-            smartRepository = mockk(),
-            simpleRepository = mockk(),
-            smartProcessingRepository = smart,
-            dumbEngine = mockk<DumbEngine>(relaxed = true) {
-                every { isRunning } returns MutableStateFlow(false)
-            },
-            tutorialRepository = tutorial,
-            debuggingRepository = mockk(relaxed = true),
-            onStart = { _, _, _ -> },
-            onScenarioChanged = { _, _ -> },
-            onScenarioStateChanged = {},
-            onStop = {},
-            onAccessibilityLoss = {},
+            smart = smart,
+            tutorial = tutorial,
+            debuggingRelaxed = true,
         )
         try {
             assertTrue(service.launchSmartScenario(Activity.RESULT_OK, Intent(), scenario))
@@ -380,24 +346,18 @@ class LocalServiceStopDuringStartupTest {
             every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
         }
         var notification: Notification? = null
-        val service = LocalService(
+        val service = createLocalService(
             context = context,
-            overlayManager = overlays,
+            overlays = overlays,
             appComponentsProvider = appComponents,
             settingsRepository = mockk(relaxed = true) {
                 every { isLegacyNotificationUiEnabled() } returns true
             },
-            smartRepository = mockk(),
-            simpleRepository = mockk(),
-            smartProcessingRepository = smart,
-            dumbEngine = dumb,
-            tutorialRepository = mockk(relaxed = true),
-            debuggingRepository = mockk(relaxed = true),
+            smart = smart,
+            dumb = dumb,
+            tutorial = mockk(relaxed = true),
+            debuggingRelaxed = true,
             onStart = { _, _, foreground -> notification = foreground },
-            onScenarioChanged = { _, _ -> },
-            onScenarioStateChanged = {},
-            onStop = {},
-            onAccessibilityLoss = {},
         )
         try {
             assertTrue(service.launchSmartScenario(Activity.RESULT_OK, Intent(), scenario, autoStart = true))
@@ -423,4 +383,34 @@ class LocalServiceStopDuringStartupTest {
         }
     }
 
+    private fun createLocalService(
+        context: Application = ApplicationProvider.getApplicationContext(),
+        overlays: OverlayManager,
+        appComponentsProvider: AppComponentsProvider = mockk(),
+        settingsRepository: io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository = mockk(),
+        smartRepository: io.github.vibhor1102.macrion.core.domain.IRepository = mockk(),
+        simpleRepository: IDumbRepository = mockk(),
+        smart: SmartProcessingRepository,
+        dumb: DumbEngine = mockk(relaxed = true) { every { isRunning } returns MutableStateFlow(false) },
+        tutorial: TutorialRepository = mockk(),
+        debuggingRelaxed: Boolean = false,
+        onStart: (Long, Boolean, Notification?) -> Unit = { _, _, _ -> },
+        onStop: () -> Unit = {},
+    ): LocalService = LocalService(
+        context = context,
+        overlayManager = overlays,
+        appComponentsProvider = appComponentsProvider,
+        settingsRepository = settingsRepository,
+        smartRepository = smartRepository,
+        simpleRepository = simpleRepository,
+        smartProcessingRepository = smart,
+        dumbEngine = dumb,
+        tutorialRepository = tutorial,
+        debuggingRepository = if (debuggingRelaxed) mockk(relaxed = true) else mockk(),
+        onStart = onStart,
+        onScenarioChanged = { _, _ -> },
+        onScenarioStateChanged = {},
+        onStop = onStop,
+        onAccessibilityLoss = {},
+    )
 }

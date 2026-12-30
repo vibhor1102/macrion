@@ -113,7 +113,7 @@ internal fun EventActionsMenu(
             else step = EventMenuStep.CopyFailed
         }
         EventMenuStep.CopyFailed -> OverlayMessageDialog(
-            title = stringResource(R.string.dialog_overlay_title_warning),
+            title = stringResource(UiR.string.dialog_overlay_title_warning),
             message = stringResource(R.string.message_copy_image_unavailable),
             onConfirm = onDismiss,
             onDismissRequest = onDismiss,
