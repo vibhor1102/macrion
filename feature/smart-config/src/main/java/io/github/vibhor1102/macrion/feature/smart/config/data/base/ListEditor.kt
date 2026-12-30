@@ -35,12 +35,26 @@ internal open class ListEditor<Item , Parent>(
     canBeEmpty: Boolean = false,
     parentItem: StateFlow<Parent?>,
     private val withPriority: (Item, Int) -> Item = { item, _ -> item },
+    parentAffectsValidity: (Parent?, Parent?) -> Boolean = { old, new -> old != new },
 ) where Item: Identifiable, Item: Completable {
+
+    private val incrementalListTracker = IncrementalListStateTracker<Item, Parent>(
+        canBeEmpty = canBeEmpty,
+        itemCanBeSaved = ::itemCanBeSaved,
+        parentAffectsValidity = parentAffectsValidity,
+    )
+    private val incrementalItemTracker = IncrementalElementStateTracker<Item, Parent>(
+        itemCanBeSaved = ::itemCanBeSaved,
+    )
 
     private val referenceList: MutableStateFlow<List<Item>?> = MutableStateFlow(null)
     private val _editedList: MutableStateFlow<List<Item>?> = MutableStateFlow(null)
     val editedList: StateFlow<List<Item>?> = _editedList
     val listState: Flow<EditedListState<Item>> = combine(referenceList, _editedList, parentItem) { ref, edit, parent ->
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            return@combine incrementalListTracker.compute(ref, edit, parent)
+        }
+
         val hasChanged =
             if (ref == null || edit == null) false
             else ref != edit
@@ -69,6 +83,10 @@ internal open class ListEditor<Item , Parent>(
     private val _editedItem: MutableStateFlow<Item?> = MutableStateFlow(null)
     val editedItem: StateFlow<Item?> = _editedItem
     val editedItemState: Flow<EditedElementState<Item>> = combine(referenceEditedItem, _editedItem, parentItem) { ref, edit, parent ->
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            return@combine incrementalItemTracker.compute(ref, edit, parent)
+        }
+
         val hasChanged =
             if (ref == null || edit == null) false
             else ref != edit
@@ -161,7 +179,12 @@ internal open class ListEditor<Item , Parent>(
 
     /** Replace the child list and normalize positions for items with priorities. */
     fun updateList(items: List<Item>?) {
-        val newList = items?.mapIndexed { index, item -> withPriority(item, index) } ?: return
+        val list = items ?: return
+        val newList = if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            list.mapIndexedIfChanged { index, item -> withPriority(item, index) }
+        } else {
+            list.mapIndexed { index, item -> withPriority(item, index) }
+        }
 
         _editedList.value = newList
         onListUpdated?.invoke(newList)
@@ -171,6 +194,32 @@ internal open class ListEditor<Item , Parent>(
     fun replaceItems(updated: List<Item>) {
         if (updated.isEmpty()) return
         val current = _editedList.value ?: return
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled && updated.size == 1) {
+            val replacement = updated[0]
+            val targetId = replacement.id
+            var matchCount = 0
+            var firstMatchIndex = -1
+            for (i in current.indices) {
+                if (current[i].id == targetId) {
+                    matchCount++
+                    if (firstMatchIndex < 0) firstMatchIndex = i
+                }
+            }
+            if (matchCount == 0) return
+            if (matchCount == 1) {
+                val existing = current[firstMatchIndex]
+                if (existing === replacement || existing == replacement) return
+                val newList = ArrayList(current).apply { set(firstMatchIndex, replacement) }
+                _editedList.value = newList
+                onListUpdated?.invoke(newList)
+                return
+            }
+            val newList = current.mapIndexedIfChanged { _, item -> if (item.id == targetId) replacement else item }
+            if (newList === current || newList == current) return
+            _editedList.value = newList
+            onListUpdated?.invoke(newList)
+            return
+        }
         val byId = updated.associateBy { it.id }
         val newList = current.map { byId[it.id] ?: it }
         if (newList == current) return
@@ -185,8 +234,34 @@ internal open class ListEditor<Item , Parent>(
     private fun List<Item>.indexOfItem(item: Item): Int =
         indexOfFirst { it.id == item.id }
 
-    protected open fun buildAllItemList(editedList: List<Item>?, editedItem: Item?): List<Item> =
-        buildList {
+    protected open fun buildAllItemList(editedList: List<Item>?, editedItem: Item?): List<Item> {
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            val items = editedList ?: emptyList()
+            if (editedItem == null) return items
+            var matchCount = 0
+            var firstMatchIndex = -1
+            var allMatchesIdentical = true
+            for (i in items.indices) {
+                val existing = items[i]
+                if (existing.id == editedItem.id) {
+                    matchCount++
+                    if (firstMatchIndex < 0) firstMatchIndex = i
+                    if (existing !== editedItem) allMatchesIdentical = false
+                }
+            }
+            return when {
+                matchCount == 0 -> ArrayList<Item>(items.size + 1).apply {
+                    addAll(items)
+                    add(editedItem)
+                }
+                allMatchesIdentical -> items
+                matchCount == 1 -> ReplacingListView(items, firstMatchIndex, editedItem)
+                else -> items.mapIndexedIfChanged { _, existing ->
+                    if (existing.id == editedItem.id) editedItem else existing
+                }
+            }
+        }
+        return buildList {
             val items = editedList ?: emptyList()
             if (editedItem == null) {
                 addAll(items)
@@ -205,4 +280,5 @@ internal open class ListEditor<Item , Parent>(
                 }
             }
         }
+    }
 }

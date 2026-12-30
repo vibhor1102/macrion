@@ -32,6 +32,8 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.EditorReactiveOptimizations
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.isSortedByPriority
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.EventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.ScreenEventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.TriggerEventsEditor
@@ -78,7 +80,13 @@ internal class EditionState internal constructor(
 
     override val editedScreenEventsState: Flow<EditedListState<ScreenEvent>> =
         editor.editedScreenEventListState.map { listState ->
-            listState.copy(value = listState.value?.sortedByPriority()?.toList())
+            if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+                val events = listState.value
+                if (events == null || events.isSortedByPriority()) listState
+                else listState.copy(value = events.sortedByPriority().toList())
+            } else {
+                listState.copy(value = listState.value?.sortedByPriority()?.toList())
+            }
         }
 
     override val editedTriggerEventsState: Flow<EditedListState<TriggerEvent>> =

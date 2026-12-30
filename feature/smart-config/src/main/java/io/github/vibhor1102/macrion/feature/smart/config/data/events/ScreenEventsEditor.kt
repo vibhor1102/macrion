@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.requiredPositionCon
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.EditorReactiveOptimizations
 
 import kotlinx.coroutines.flow.StateFlow
 
@@ -44,20 +45,27 @@ internal class ScreenEventsEditor(
     override fun onEditedEventConditionsUpdated(conditions: List<ScreenCondition>) {
         val editedEvent = editedItem.value ?: return
 
-        val remainingIds = conditions.mapTo(mutableSetOf()) { it.id }
-        val removedIds = editedEvent.conditions.mapNotNullTo(mutableSetOf()) { condition ->
-            condition.id.takeUnless(remainingIds::contains)
-        }
-        if (removedIds.isNotEmpty()) {
-            val actions = actionsEditor.editedList.value.orEmpty()
-            val remainingActions = actions.mapNotNull { action ->
-                when {
-                    action.requiredPositionConditions(editedEvent.conditionOperator).any(removedIds::contains) -> null
-                    editedEvent.conditionOperator == OR -> action.clearDeletedClickTargets(removedIds)
-                    else -> action
-                }
+        val oldConditions = editedEvent.conditions
+        val idsUnchangedInPlace = EditorReactiveOptimizations.incrementalEditorStateEnabled &&
+            conditions.size >= oldConditions.size &&
+            oldConditions.indices.all { i -> conditions[i].id == oldConditions[i].id }
+
+        if (!idsUnchangedInPlace) {
+            val remainingIds = conditions.mapTo(mutableSetOf()) { it.id }
+            val removedIds = oldConditions.mapNotNullTo(mutableSetOf()) { condition ->
+                condition.id.takeUnless(remainingIds::contains)
             }
-            if (remainingActions != actions) actionsEditor.updateList(remainingActions)
+            if (removedIds.isNotEmpty()) {
+                val actions = actionsEditor.editedList.value.orEmpty()
+                val remainingActions = actions.mapNotNull { action ->
+                    when {
+                        action.requiredPositionConditions(editedEvent.conditionOperator).any(removedIds::contains) -> null
+                        editedEvent.conditionOperator == OR -> action.clearDeletedClickTargets(removedIds)
+                        else -> action
+                    }
+                }
+                if (remainingActions != actions) actionsEditor.updateList(remainingActions)
+            }
         }
 
         editedItem.value?.let { event ->

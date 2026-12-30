@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.isValidForEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.feature.smart.config.data.base.ListEditor
 
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,7 @@ internal class ActionsEditor<Parent>(
     onListUpdated,
     parentItem = parentItem,
     withPriority = { action, index -> if (action.priority == index) action else action.copyBase(priority = index) },
+    parentAffectsValidity = ::actionValidityParentChanged,
 ) {
 
     private var subActionEdition: SubActionEdition? = null
@@ -46,6 +48,7 @@ internal class ActionsEditor<Parent>(
         onListUpdated = ::onEditedActionIntentExtraUpdated,
         canBeEmpty = true,
         parentItem = editedItem,
+        parentAffectsValidity = { _, _ -> false },
     )
 
     fun startSubActionEdition(parent: SplitAction, subIndex: Int): Action? {
@@ -299,4 +302,24 @@ internal class ActionsEditor<Parent>(
             }
         }
     }
+}
+
+private fun <Parent> actionValidityParentChanged(oldParent: Parent?, newParent: Parent?): Boolean {
+    if (oldParent === newParent) return false
+    val oldEvent = oldParent as? Event
+    val newEvent = newParent as? Event
+    if (oldEvent == null || newEvent == null) return oldEvent !== newEvent
+    if (oldEvent::class != newEvent::class) return true
+    if (oldEvent.conditionOperator != newEvent.conditionOperator) return true
+    if (oldEvent is ScreenEvent && newEvent is ScreenEvent) {
+        val oldConds = oldEvent.conditions
+        val newConds = newEvent.conditions
+        if (oldConds.size != newConds.size) return true
+        for (i in oldConds.indices) {
+            val oldCond = oldConds[i]
+            val newCond = newConds[i]
+            if (oldCond.id != newCond.id || oldCond.shouldBeDetected != newCond.shouldBeDetected) return true
+        }
+    }
+    return false
 }
