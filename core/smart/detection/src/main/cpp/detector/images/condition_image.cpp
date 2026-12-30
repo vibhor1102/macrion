@@ -39,6 +39,7 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedAsHocCompiled.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
@@ -94,6 +95,7 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
     preparedHsvMean = prepared.hsvMean;
+    preparedAsHocCompiled = prepared.asHocCompiled;
 }
 
 cv::Rect ConditionImage::getEffectiveRoi() const {

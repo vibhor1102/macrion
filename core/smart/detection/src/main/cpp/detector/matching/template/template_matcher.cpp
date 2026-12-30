@@ -32,6 +32,48 @@ using namespace smartautoclicker;
 
 void TemplateMatcher::reset() {
     currentMatchingResult.reset();
+    lastAsHocStats = {};
+}
+
+void TemplateMatcher::clearAsHocFrameCache() {
+    asHocFrame.valid = false;
+    asHocFrame.srcDataPtr = nullptr;
+    asHocFrame.srcStep = 0;
+    asHocFrame.frameId = 0;
+}
+
+void TemplateMatcher::setAsHocMode(AsHocMode mode) {
+    asHocMode = mode;
+    if (mode == AsHocMode::Disabled) {
+        clearAsHocFrameCache();
+    }
+}
+
+bool TemplateMatcher::ensureAsHocFrame(const ScreenImage& screenImage, const cv::Rect& detectionArea) {
+    const cv::Mat& screenColor = screenImage.getColorMat();
+    if (screenColor.empty() || screenColor.type() != CV_8UC4) {
+        clearAsHocFrameCache();
+        return false;
+    }
+
+    const uint64_t fid = screenImage.getFrameId();
+    if (asHocFrame.valid &&
+        asHocFrame.frameId == fid &&
+        asHocFrame.srcDataPtr == screenColor.data &&
+        asHocFrame.width == screenColor.cols &&
+        asHocFrame.height == screenColor.rows &&
+        asHocFrame.srcStep == screenColor.step) {
+        return true;
+    }
+
+    // Avoid building a full-frame integral cache for a single tiny ROI check.
+    const int64_t roiArea = static_cast<int64_t>(detectionArea.width) * static_cast<int64_t>(detectionArea.height);
+    const int64_t frameArea = static_cast<int64_t>(screenColor.cols) * static_cast<int64_t>(screenColor.rows);
+    if (roiArea < 200000 && roiArea * 4 < frameArea) {
+        return false;
+    }
+
+    return AdaptiveShiftOrbitEngine::buildFrame(screenColor, fid, asHocFrame);
 }
 
 TemplateMatchingResult *TemplateMatcher::getMatchingResults() {
@@ -67,20 +109,11 @@ void TemplateMatcher::matchTemplate(
         const cv::Rect& detectionArea,
         int threshold
 ) {
-
-    // Crop the gray screen image to get only the detection area
-    cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
-    if (screenCroppedGrayMat.empty()) {
-        LOGE("TemplateMatcher", "screenCroppedGrayMat is empty after cropping.");
+    const cv::Mat& conditionGray = condition.getGrayMat();
+    if (conditionGray.empty()) {
+        LOGE("TemplateMatcher", "conditionGray is empty.");
         return;
     }
-
-    // Initialize result mat
-    const cv::Mat& conditionGray = condition.getGrayMat();
-    cv::Mat newResultsMat = cv::Mat(
-            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
-            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
-            CV_32F);
 
     bool flatTemplate;
     if (condition.hasPreparedMetadata()) {
@@ -90,6 +123,65 @@ void TemplateMatcher::matchTemplate(
         cv::meanStdDev(conditionGray, mean, deviation);
         flatTemplate = deviation[0] == 0.0;
     }
+
+    const int clampedThreshold = std::max(threshold, 1);
+
+    // Opt-in, default-off ASOHC fast path for textured templates.
+    // Runs BEFORE cropGray() and CV_32F result allocation to avoid ~2.5 ms + ~8 MB wasted work per call.
+    // Flat templates remain on TM_SQDIFF; callers requiring exact miss metadata fall back automatically.
+    if (asHocMode != AsHocMode::Disabled && !flatTemplate &&
+        conditionGray.type() == CV_8UC1 &&
+        ensureAsHocFrame(screenImage, detectionArea)) {
+        std::shared_ptr<const AdaptiveShiftOrbitEngine::CompiledTemplate> compiled = condition.getAsHocCompiled();
+        if (!compiled) {
+            compiled = std::make_shared<AdaptiveShiftOrbitEngine::CompiledTemplate>(
+                    AdaptiveShiftOrbitEngine::compileTemplate(conditionGray));
+        }
+        const cv::Scalar conditionHsv = condition.hasPreparedMetadata()
+                ? condition.getPreparedHsvMean()
+                : condition.getHsvMean();
+        const auto checkHsv = [&](int absX, int absY) -> bool {
+            const cv::Rect candidateArea(cv::Point(absX, absY), conditionGray.size());
+            cv::Mat roiRgb;
+            cv::Mat roiHsv;
+            cv::cvtColor(screenImage.cropColor(candidateArea), roiRgb, cv::COLOR_RGBA2RGB);
+            cv::cvtColor(roiRgb, roiHsv, cv::COLOR_RGB2HSV);
+            const auto mean = cv::mean(roiHsv);
+            return getColorDiff({mean[0], mean[1], mean[2]}, conditionHsv) <= clampedThreshold;
+        };
+
+        const AsHocMatchResult fastResult = AdaptiveShiftOrbitEngine::matchRoi(
+                asHocFrame,
+                *compiled,
+                detectionArea,
+                clampedThreshold,
+                asHocMode,
+                checkHsv);
+        lastAsHocStats = fastResult.stats;
+        if (!fastResult.usedFallback) {
+            if (fastResult.found) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(cv::Point(fastResult.bestX, fastResult.bestY), conditionGray.size()),
+                        fastResult.bestRank);
+                currentMatchingResult.markResultAsDetected();
+            }
+            return;
+        }
+    }
+
+    // Crop the gray screen image to get only the detection area
+    cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
+    if (screenCroppedGrayMat.empty()) {
+        LOGE("TemplateMatcher", "screenCroppedGrayMat is empty after cropping.");
+        return;
+    }
+
+    // Initialize result mat
+    cv::Mat newResultsMat = cv::Mat(
+            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
+            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
+            CV_32F);
+
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
@@ -114,7 +206,7 @@ void TemplateMatcher::matchTemplate(
 
     // Parse result Mat to check for matching
     try {
-        parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+        parseMatchingResult(screenImage, condition, detectionArea, clampedThreshold, flatTemplate, newResultsMat);
     } catch (const std::exception& e) {
         LOGE("TemplateMatcher", "Exception caught in parseMatchingResult: %s", e.what());
         throw;

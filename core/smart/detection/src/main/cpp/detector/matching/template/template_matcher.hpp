@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "adaptive_shift_orbit_engine.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,9 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        AsHocMode asHocMode = AsHocMode::Disabled;
+        AdaptiveShiftOrbitEngine::FrameData asHocFrame;
+        AsHocStats lastAsHocStats{};
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -41,8 +45,15 @@ namespace smartautoclicker {
 
         static double getColorDiff(const cv::Vec3d& imageHsvMean, const cv::Scalar& conditionHsvMean);
 
+        bool ensureAsHocFrame(const ScreenImage& screenImage, const cv::Rect& detectionArea);
+
     public:
         void reset();
+        void clearAsHocFrameCache();
+        void setAsHocMode(AsHocMode mode);
+        [[nodiscard]] AsHocMode getAsHocMode() const { return asHocMode; }
+        [[nodiscard]] const AsHocStats& getLastAsHocStats() const { return lastAsHocStats; }
+
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
                 const cv::Rect& conditionRoi,

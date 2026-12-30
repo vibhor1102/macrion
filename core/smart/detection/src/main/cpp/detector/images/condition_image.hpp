@@ -20,7 +20,9 @@
 #define MACRION_CONDITION_IMAGE_HPP
 
 #include <cstddef>
+#include <memory>
 #include "detection_image.hpp"
+#include "../matching/template/adaptive_shift_orbit_engine.hpp"
 
 namespace smartautoclicker {
 
@@ -38,6 +40,8 @@ namespace smartautoclicker {
         int width = 0;
         int height = 0;
         size_t byteSize = 0;
+        // Lazy-populated only when opt-in ASOHC mode is enabled; null in default baseline mode.
+        mutable std::shared_ptr<const AdaptiveShiftOrbitEngine::CompiledTemplate> asHocCompiled;
     };
 
     class ConditionImage : public DetectionImage {
@@ -55,6 +59,9 @@ namespace smartautoclicker {
         [[nodiscard]] bool hasPreparedMetadata() const { return preparedMetadataValid; }
         [[nodiscard]] bool isPreparedFlat() const { return preparedFlatTemplate; }
         [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
+        [[nodiscard]] std::shared_ptr<const AdaptiveShiftOrbitEngine::CompiledTemplate> getAsHocCompiled() const {
+            return preparedAsHocCompiled;
+        }
         [[nodiscard]] cv::Rect getEffectiveRoi() const;
 
     private:
@@ -62,6 +69,7 @@ namespace smartautoclicker {
         bool preparedMetadataValid = false;
         bool preparedFlatTemplate = false;
         cv::Scalar preparedHsvMean;
+        std::shared_ptr<const AdaptiveShiftOrbitEngine::CompiledTemplate> preparedAsHocCompiled;
     };
 }
 

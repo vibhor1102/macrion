@@ -32,7 +32,20 @@ bool Detector::loadModels(const std::string& detectionModelPath, const std::map<
 }
 
 void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag) {
+    templateMatcher->clearAsHocFrameCache();
     screenImage->processNewData(std::move(screenColorMat), metricsTag);
+}
+
+void Detector::setAsHocMode(AsHocMode mode) {
+    templateMatcher->setAsHocMode(mode);
+}
+
+AsHocMode Detector::getAsHocMode() const {
+    return templateMatcher->getAsHocMode();
+}
+
+const AsHocStats& Detector::getLastAsHocStats() const {
+    return templateMatcher->getLastAsHocStats();
 }
 
 void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
@@ -61,6 +74,15 @@ TemplateMatchingResult* Detector::detectPreparedImage(
     const PreparedConditionData* cached = preparedTemplates.get(cacheKey);
     if (!cached || cached->width != targetConditionWidth || cached->height != targetConditionHeight) {
         return nullptr;
+    }
+
+    // Lazily attach compiled ASOHC data only when opt-in mode is enabled.
+    if (templateMatcher->getAsHocMode() != AsHocMode::Disabled &&
+        !cached->flatTemplate &&
+        !cached->asHocCompiled &&
+        cached->grayMat.type() == CV_8UC1) {
+        cached->asHocCompiled = std::make_shared<AdaptiveShiftOrbitEngine::CompiledTemplate>(
+                AdaptiveShiftOrbitEngine::compileTemplate(cached->grayMat));
     }
 
     templateMatcher->reset();
@@ -98,6 +120,13 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
             targetConditionHeight);
     if (prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
+    }
+
+    if (templateMatcher->getAsHocMode() != AsHocMode::Disabled &&
+        !prepared.flatTemplate &&
+        prepared.grayMat.type() == CV_8UC1) {
+        prepared.asHocCompiled = std::make_shared<AdaptiveShiftOrbitEngine::CompiledTemplate>(
+                AdaptiveShiftOrbitEngine::compileTemplate(prepared.grayMat));
     }
 
     conditionImage->loadPrepared(prepared);
