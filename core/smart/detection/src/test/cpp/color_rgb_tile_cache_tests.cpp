@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -40,7 +39,11 @@ struct RefResult {
     double diff;
 };
 
-/** Reference matching OpenCV's 4-channel cv::mean(RGBA) + ColorMatcher::matchColor formula. */
+/**
+ * Portable 4-channel RGBA double reference matching ColorMatcher::matchColor's formula.
+ * Note: real OpenCV cv::mean uses SIMD integer accumulators internally, so this scalar
+ * reference is supplemented below by an integer 4-channel RGBA baseline for fairness.
+ */
 RefResult referenceMatchColorRgbaMean(
         const uint8_t* rgbaData,
         size_t rowStrideBytes,
@@ -68,6 +71,31 @@ RefResult referenceMatchColorRgbaMean(
     const double diff = (std::abs(m0 - targetRgb[0]) +
                          std::abs(m1 - targetRgb[1]) +
                          std::abs(m2 - targetRgb[2])) / (255.0 * 3.0);
+    return {(diff * 100.0) <= threshold, diff};
+}
+
+/** Fast 4-channel RGBA integer-sum reference (auto-vectorizable, no uint8->double per pixel). */
+RefResult referenceMatchColorRgbaUint64(
+        const uint8_t* rgbaData,
+        size_t rowStrideBytes,
+        const Rect& roi,
+        const std::array<double, 3>& targetRgb,
+        int threshold
+) {
+    uint64_t s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    for (int y = roi.y; y < roi.y + roi.h; ++y) {
+        const uint8_t* row = rgbaData + static_cast<size_t>(y) * rowStrideBytes + static_cast<size_t>(roi.x) * 4u;
+        for (int x = 0; x < roi.w; ++x) {
+            const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+            s0 += p[0];
+            s1 += p[1];
+            s2 += p[2];
+            s3 += p[3];
+        }
+    }
+    (void)s3;
+    const uint64_t area = static_cast<uint64_t>(roi.w) * static_cast<uint64_t>(roi.h);
+    const double diff = computeRgbMeanDiff({s0, s1, s2}, area, targetRgb);
     return {(diff * 100.0) <= threshold, diff};
 }
 
@@ -223,6 +251,29 @@ void testTileCacheExactParityAndEdgeCases() {
     const ColorMatchEvalResult zeroId2 = cache.matchColorExact(0, 0, 128, 128, {0, 0, 0}, 0);
     CHECK(zeroId2.valid && !zeroId2.detected);
 
+    // Verify exact threshold boundary equality (diff * 100.0 == threshold).
+    {
+        // Solid frame (100, 100, 100) vs target (151, 100, 100) => diff = 51 / (3 * 255) = 1/15?
+        // Use exact integer percentage: delta sum = 3 * 255 * (threshold / 100) = 153 for threshold=20.
+        std::vector<uint8_t> solid(static_cast<size_t>(64) * 64u * 4u, 255);
+        for (size_t i = 0; i < 64u * 64u; ++i) {
+            solid[i * 4 + 0] = 100;
+            solid[i * 4 + 1] = 100;
+            solid[i * 4 + 2] = 100;
+            solid[i * 4 + 3] = static_cast<uint8_t>(i & 0xFFu);
+        }
+        cache.bindFrame(solid.data(), 64, 64, 64 * 4u, 99);
+        const std::array<double, 3> exactBoundaryTarget{151.0, 151.0, 151.0}; // (51*3)/(255*3)*100 == 20.0 exactly
+        const ColorMatchEvalResult eqExact = cache.matchColorExact(0, 0, 64, 64, exactBoundaryTarget, 20);
+        const ColorMatchEvalResult eqEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 20, 8);
+        CHECK(eqExact.valid && eqExact.detected && eqExact.diff == 0.2);
+        CHECK(eqEarly.valid && eqEarly.detected && !eqEarly.earlyExited && eqEarly.diff == 0.2);
+        const ColorMatchEvalResult belowExact = cache.matchColorExact(0, 0, 64, 64, exactBoundaryTarget, 19);
+        const ColorMatchEvalResult belowEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 19, 8);
+        CHECK(belowExact.valid && !belowExact.detected);
+        CHECK(belowEarly.valid && !belowEarly.detected);
+    }
+
     // Verify geometry change (rotation) resets cache cleanly.
     std::vector<uint8_t> rotated = makeRandomRgba(128, 256, 128 * 4u, 77);
     cache.bindFrame(rotated.data(), 128, 256, 128 * 4u, 12);
@@ -333,17 +384,19 @@ void runBenchmarks() {
     volatile uint64_t sink = 0;
     uint64_t frameId = 1;
 
-    auto printRow = [](const std::string& name, double baseMs, double exactMs, double earlyMs, const std::string& note) {
-        std::cout << std::left << std::setw(42) << name
+    auto printRow = [](const std::string& name, double dblMs, double intMs, double exactMs, double earlyMs, const std::string& note) {
+        std::cout << std::left << std::setw(40) << name
                   << std::right << std::fixed << std::setprecision(3)
-                  << std::setw(9) << baseMs << " ms"
-                  << std::setw(9) << exactMs << " ms (" << std::setprecision(1) << std::setw(5) << (baseMs / exactMs) << "x)"
+                  << std::setw(8) << dblMs << " ms"
+                  << std::setw(8) << intMs << " ms"
+                  << std::setw(8) << exactMs << " ms (" << std::setprecision(1) << std::setw(4) << (intMs / exactMs) << "x)"
                   << std::setprecision(3)
-                  << std::setw(9) << earlyMs << " ms (" << std::setprecision(1) << std::setw(5) << (baseMs / earlyMs) << "x)"
+                  << std::setw(8) << earlyMs << " ms (" << std::setprecision(1) << std::setw(4) << (intMs / earlyMs) << "x)"
                   << "  " << note << "\n";
     };
 
     std::cout << "\n=== Exact Color Matching Benchmark (1080x2400 RGBA, single-threaded, -O2 -DNDEBUG) ===\n";
+    std::cout << "Speedups shown relative to fast 4-ch uint64 RGBA ref (host OpenCV libs not installed).\n";
 #if defined(__AVX2__)
     std::cout << "SIMD backend: AVX2\n";
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -356,19 +409,23 @@ void runBenchmarks() {
               << std::fixed << std::setprecision(1) << (cache.memoryBytes() / 1024.0) << " KiB vs "
               << (frame.size() / (1024.0 * 1024.0)) << " MiB frame)\n\n";
 
-    std::cout << std::left << std::setw(42) << "Workload"
-              << std::right << std::setw(12) << "Baseline"
-              << std::setw(20) << "ExactTileCache"
-              << std::setw(20) << "ExactBoundEarly"
+    std::cout << std::left << std::setw(40) << "Workload"
+              << std::right << std::setw(11) << "Ref(dbl)"
+              << std::setw(11) << "Ref(u64)"
+              << std::setw(19) << "ExactTileCache"
+              << std::setw(19) << "ExactBoundEarly"
               << "  Note\n";
-    std::cout << std::string(118, '-') << "\n";
+    std::cout << std::string(126, '-') << "\n";
 
     // 1. Single cold whole-screen check (match/random).
     {
         const Rect full{0, 0, W, H};
         const std::array<double, 3> target{128, 128, 128};
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             sink += referenceMatchColorRgbaMean(frame.data(), Stride, full, target, 10).detected ? 1 : 0;
+        }, 3, 15);
+        const double u = measureMedianMs([&]() {
+            sink += referenceMatchColorRgbaUint64(frame.data(), Stride, full, target, 10).detected ? 1 : 0;
         }, 3, 15);
         const double e = measureMedianMs([&]() {
             cache.bindFrame(frame.data(), W, H, Stride, ++frameId);
@@ -378,7 +435,7 @@ void runBenchmarks() {
             cache.bindFrame(frame.data(), W, H, Stride, ++frameId);
             sink += cache.matchColorExactBoundEarlyExit(full.x, full.y, full.w, full.h, target, 10).detected ? 1 : 0;
         }, 3, 15);
-        printRow("1. Single cold full-screen (close)", b, e, x, "worst-case cold match");
+        printRow("1. Single cold full-screen (close)", d, u, e, x, "worst-case cold match");
     }
 
     // 2. Single cold whole-screen mismatch (blue screen vs pure red, threshold 5%).
@@ -386,8 +443,11 @@ void runBenchmarks() {
         const Rect full{0, 0, W, H};
         const std::array<double, 3> target{255, 0, 0};
         uint64_t earlyScanned = 0;
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             sink += referenceMatchColorRgbaMean(blueFrame.data(), Stride, full, target, 5).detected ? 1 : 0;
+        }, 3, 15);
+        const double u = measureMedianMs([&]() {
+            sink += referenceMatchColorRgbaUint64(blueFrame.data(), Stride, full, target, 5).detected ? 1 : 0;
         }, 3, 15);
         const double e = measureMedianMs([&]() {
             cache.bindFrame(blueFrame.data(), W, H, Stride, ++frameId);
@@ -402,7 +462,7 @@ void runBenchmarks() {
         const double pct = 100.0 * static_cast<double>(earlyScanned) / static_cast<double>(W * H);
         std::ostringstream note;
         note << "scanned " << std::fixed << std::setprecision(1) << pct << "% pixels";
-        printRow("2. Single cold full-screen (mismatch)", b, e, x, note.str());
+        printRow("2. Single cold full-screen (mismatch)", d, u, e, x, note.str());
     }
 
     // 3. 10 repeated whole-screen color checks (same frame, different target colors).
@@ -412,9 +472,14 @@ void runBenchmarks() {
                 {255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}, {255, 0, 255},
                 {0, 255, 255}, {0, 0, 0}, {255, 255, 255}, {128, 128, 128}, {64, 64, 64},
         };
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             for (const auto& t : targets) {
                 sink += referenceMatchColorRgbaMean(frame.data(), Stride, full, t, 5).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        const double u = measureMedianMs([&]() {
+            for (const auto& t : targets) {
+                sink += referenceMatchColorRgbaUint64(frame.data(), Stride, full, t, 5).detected ? 1 : 0;
             }
         }, 2, 7);
         const double e = measureMedianMs([&]() {
@@ -429,7 +494,7 @@ void runBenchmarks() {
                 sink += cache.matchColorExactBoundEarlyExit(full.x, full.y, full.w, full.h, t, 5).detected ? 1 : 0;
             }
         }, 2, 7);
-        printRow("3. 10x repeated full-screen (1 frame)", b, e, x, "ROI cache hits #2..#10");
+        printRow("3. 10x repeated full-screen (1 frame)", d, u, e, x, "ROI cache hits #2..#10");
     }
 
     // 4. 20 overlapping large UI-panel ROIs (500x500 to 900x1800) on 1 frame.
@@ -443,9 +508,14 @@ void runBenchmarks() {
             rois.push_back({rx, ry, rw, rh});
         }
         const std::array<double, 3> target{128, 128, 128};
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             for (const auto& r : rois) {
                 sink += referenceMatchColorRgbaMean(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        const double u = measureMedianMs([&]() {
+            for (const auto& r : rois) {
+                sink += referenceMatchColorRgbaUint64(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
             }
         }, 2, 7);
         const double e = measureMedianMs([&]() {
@@ -460,7 +530,7 @@ void runBenchmarks() {
                 sink += cache.matchColorExactBoundEarlyExit(r.x, r.y, r.w, r.h, target, 10).detected ? 1 : 0;
             }
         }, 2, 7);
-        printRow("4. 20x overlapping large ROIs (1 frame)", b, e, x, "tile reuse across panels");
+        printRow("4. 20x overlapping large ROIs (1 frame)", d, u, e, x, "tile reuse across panels");
     }
 
     // 5. 20 misaligned odd-sized overlapping ROIs (401x401).
@@ -470,9 +540,14 @@ void runBenchmarks() {
             rois.push_back({1 + (i * 19) % (W - 405), 1 + (i * 31) % (H - 405), 401, 401});
         }
         const std::array<double, 3> target{128, 128, 128};
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             for (const auto& r : rois) {
                 sink += referenceMatchColorRgbaMean(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
+            }
+        }, 2, 11);
+        const double u = measureMedianMs([&]() {
+            for (const auto& r : rois) {
+                sink += referenceMatchColorRgbaUint64(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
             }
         }, 2, 11);
         const double e = measureMedianMs([&]() {
@@ -487,7 +562,7 @@ void runBenchmarks() {
                 sink += cache.matchColorExactBoundEarlyExit(r.x, r.y, r.w, r.h, target, 10).detected ? 1 : 0;
             }
         }, 2, 11);
-        printRow("5. 20x odd-aligned 401x401 ROIs", b, e, x, "tile + border strip SIMD");
+        printRow("5. 20x odd-aligned 401x401 ROIs", d, u, e, x, "tile + border strip SIMD");
     }
 
     // 6. 20 disjoint tiny 24x24 indicator button checks.
@@ -497,9 +572,14 @@ void runBenchmarks() {
             rois.push_back({(i * 51) % (W - 24), (i * 113) % (H - 24), 24, 24});
         }
         const std::array<double, 3> target{128, 128, 128};
-        const double b = measureMedianMs([&]() {
+        const double d = measureMedianMs([&]() {
             for (const auto& r : rois) {
                 sink += referenceMatchColorRgbaMean(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
+            }
+        }, 5, 31);
+        const double u = measureMedianMs([&]() {
+            for (const auto& r : rois) {
+                sink += referenceMatchColorRgbaUint64(frame.data(), Stride, r, target, 10).detected ? 1 : 0;
             }
         }, 5, 31);
         const double e = measureMedianMs([&]() {
@@ -514,7 +594,44 @@ void runBenchmarks() {
                 sink += cache.matchColorExactBoundEarlyExit(r.x, r.y, r.w, r.h, target, 10).detected ? 1 : 0;
             }
         }, 5, 31);
-        printRow("6. 20x tiny 24x24 indicator ROIs", b, e, x, "direct SIMD bypasses tiles");
+        printRow("6. 20x tiny 24x24 indicator ROIs", d, u, e, x, "direct SIMD bypasses tiles");
+    }
+
+    // 7. Adversarial: 20 overlapping large ROIs with near-threshold mismatch (late reject).
+    {
+        std::vector<Rect> rois;
+        for (int i = 0; i < 20; ++i) {
+            const int rw = 500 + (i % 5) * 100;
+            const int rh = 800 + (i % 4) * 250;
+            const int rx = (i * 23) % (W - rw);
+            const int ry = (i * 37) % (H - rh);
+            rois.push_back({rx, ry, rw, rh});
+        }
+        // Close to random mean (~127.5) so early-exit scans deeply before failing.
+        const std::array<double, 3> target{145, 110, 128};
+        const double d = measureMedianMs([&]() {
+            for (const auto& r : rois) {
+                sink += referenceMatchColorRgbaMean(frame.data(), Stride, r, target, 3).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        const double u = measureMedianMs([&]() {
+            for (const auto& r : rois) {
+                sink += referenceMatchColorRgbaUint64(frame.data(), Stride, r, target, 3).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        const double e = measureMedianMs([&]() {
+            cache.bindFrame(frame.data(), W, H, Stride, ++frameId);
+            for (const auto& r : rois) {
+                sink += cache.matchColorExact(r.x, r.y, r.w, r.h, target, 3).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        const double x = measureMedianMs([&]() {
+            cache.bindFrame(frame.data(), W, H, Stride, ++frameId);
+            for (const auto& r : rois) {
+                sink += cache.matchColorExactBoundEarlyExit(r.x, r.y, r.w, r.h, target, 3).detected ? 1 : 0;
+            }
+        }, 2, 7);
+        printRow("7. 20x overlapping late-reject (adv)", d, u, e, x, "tile cache wins on overlap");
     }
     (void)sink;
 }

@@ -22,7 +22,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <vector>
 
 #if defined(__AVX2__)
@@ -37,15 +36,17 @@ namespace smartautoclicker {
         /** Original OpenCV cv::mean path (default). */
         Baseline = 0,
         /**
-         * Opt-in 100% bit-exact RGB-only tile-sum grid (32x32 uint32_t tiles + 16-entry
+         * Opt-in exact integer RGB-only tile-sum grid (32x32 uint32_t tiles + 16-entry
          * direct-mapped ROI-sum cache) with SIMD RGBA->RGB3 accumulation.
-         * Produces identical diff and detected results to Baseline.
+         * Uses exact integer RGB sums and IEEE-754 double division matching OpenCV's
+         * `sum / area` mean formula (alpha ignored).
          */
         ExactTileCache = 1,
         /**
          * Opt-in mathematically proven early-exit interval lower bound for non-matching
          * cold ROIs. Guarantees exact boolean `detected`, but on early rejection `diff`
-         * is a valid lower bound rather than the full-ROI mean difference.
+         * is a valid lower bound rather than the full-ROI mean difference. Callers that
+         * display or log non-match `diff`/`confidenceRate` should use ExactTileCache.
          */
         ExactBoundEarlyExit = 2,
     };
@@ -73,10 +74,10 @@ namespace smartautoclicker {
 
     inline double computeRgbMeanDiff(const RgbSum& sum, uint64_t area, const std::array<double, 3>& targetRgb) {
         if (area == 0) return 1.0;
-        const double invArea = 1.0 / static_cast<double>(area);
-        const double meanR = static_cast<double>(sum.r) * invArea;
-        const double meanG = static_cast<double>(sum.g) * invArea;
-        const double meanB = static_cast<double>(sum.b) * invArea;
+        const double areaD = static_cast<double>(area);
+        const double meanR = static_cast<double>(sum.r) / areaD;
+        const double meanG = static_cast<double>(sum.g) / areaD;
+        const double meanB = static_cast<double>(sum.b) / areaD;
         return (std::abs(meanR - targetRgb[0]) +
                 std::abs(meanG - targetRgb[1]) +
                 std::abs(meanB - targetRgb[2])) / (255.0 * 3.0);
