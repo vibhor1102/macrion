@@ -23,6 +23,7 @@
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
 #include "template_matching_result.hpp"
+#include "adaptive_hsv_verifier.hpp"
 
 namespace smartautoclicker {
 
@@ -30,6 +31,8 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        bool adaptiveHsvVerifierEnabled = false;
+        AdaptiveHsvWorkspace adaptiveHsvWorkspace;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -42,6 +45,8 @@ namespace smartautoclicker {
         static double getColorDiff(const cv::Vec3d& imageHsvMean, const cv::Scalar& conditionHsvMean);
 
     public:
+        void setAdaptiveHsvVerifierEnabled(bool enabled) { adaptiveHsvVerifierEnabled = enabled; }
+        bool isAdaptiveHsvVerifierEnabled() const { return adaptiveHsvVerifierEnabled; }
         void reset();
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
