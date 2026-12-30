@@ -26,6 +26,7 @@ using namespace smartautoclicker;
 
 bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     alphabetRecognizers.clear();
+    incrementalBackbone.clear();
 
     for (auto const& [id, path] : models) {
         AlphabetRecognizer recognizer;
@@ -33,10 +34,12 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
         if (!recognizer.loadModel(id, path)) {
             LOGE("TextRecognizer", "Can't load model %s", id.c_str());
             alphabetRecognizers.clear();
+            incrementalBackbone.clear();
             isInitialized = false;
             return false;
         }
 
+        incrementalBackbone.registerModelParamSha256(id, recognizer.getParamSha256());
         alphabetRecognizers[id] = std::move(recognizer);
     }
 
@@ -50,7 +53,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
-        const std::vector<TextDetectorResult>& detectionResults)
+        const std::vector<TextDetectorResult>& detectionResults,
+        const cv::Point& roiOrigin)
 {
     std::vector<TextRecognizerResult> results;
     results.reserve(detectionResults.size());
@@ -85,12 +89,35 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
             ncnn::Mat input = preprocessSlice(slice, isRtl);
 
-            ncnn::Extractor extractor = recognizer.create_extractor();
-            extractor.set_light_mode(true);
-
             ncnn::Mat output;
-            if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
-                throw std::runtime_error("OCR recognition inference failed");
+            bool usedIncremental = false;
+            if (incrementalBackboneEnabled) {
+                const OcrIncrementalBackbone::CacheKey slotKey{
+                        recognitionModelId,
+                        roiOrigin.x,
+                        roiOrigin.y,
+                        detectionResult.boundingBox.x,
+                        detectionResult.boundingBox.y,
+                        detectionResult.boundingBox.width,
+                        detectionResult.boundingBox.height,
+                        window.startX,
+                        isRtl,
+                };
+                usedIncremental = incrementalBackbone.run(
+                        [&]() { return recognizer.create_extractor(); },
+                        slotKey,
+                        input,
+                        window.width,
+                        isRtl,
+                        output);
+            }
+            if (!usedIncremental) {
+                ncnn::Extractor extractor = recognizer.create_extractor();
+                extractor.set_light_mode(true);
+
+                if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+                    throw std::runtime_error("OCR recognition inference failed");
+                }
             }
             if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
                     (output.dims != 2 && output.dims != 3)) {

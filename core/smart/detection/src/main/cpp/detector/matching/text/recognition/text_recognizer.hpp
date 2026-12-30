@@ -23,6 +23,7 @@
 
 #include "../detection/text_detector_result.hpp"
 #include "alphabet_recognizer.hpp"
+#include "ocr_incremental_backbone.hpp"
 #include "paddle_ctc_input.hpp"
 #include "text_recognizer_result.hpp"
 
@@ -54,9 +55,32 @@ namespace smartautoclicker {
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
-                const std::vector<TextDetectorResult>& detectionResults);
+                const std::vector<TextDetectorResult>& detectionResults,
+                const cv::Point& roiOrigin = {});
+
+        /**
+         * Toggle opt-in exact 5-stage incremental split-backbone caching
+         * (defaults to false so production baseline stays unchanged until
+         * ARM64 NEON parity & RSS are verified on-device).
+         */
+        void setIncrementalBackboneEnabled(bool enabled) {
+            incrementalBackboneEnabled = enabled;
+            if (!enabled) incrementalBackbone.clearCacheKeepingModels();
+        }
+
+        void setCompressedTailEnabled(bool enabled) {
+            incrementalBackbone.setCompressedTailEnabled(enabled);
+        }
+
+        [[nodiscard]] bool isIncrementalBackboneEnabled() const { return incrementalBackboneEnabled; }
+        [[nodiscard]] OcrIncrementalBackbone::Stats getIncrementalBackboneStats() const {
+            return incrementalBackbone.getStats();
+        }
 
     private:
+
+        bool incrementalBackboneEnabled = false;
+        OcrIncrementalBackbone incrementalBackbone;
 
         /** PP-OCR normalization mean values. */
         static constexpr float meanVals[3] = {

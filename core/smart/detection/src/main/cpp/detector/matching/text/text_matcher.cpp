@@ -43,6 +43,8 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
     ocrRoiCache.clear();
+    temporalBoxLock.clear();
+    lastScreenSize = {};
     cachedFrameId = 0;
     return true;
 }
@@ -263,11 +265,33 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         return {};
     }
 
-    // Find all regions containing text within the screen crop
-    auto detectorResults = textLocator->detectText(rgbScreenCrop);
+    // Invalidate temporal box lock on screen resize / rotation.
+    const cv::Size currentScreenSize(screenImage.getRoi().width, screenImage.getRoi().height);
+    if (lastScreenSize != currentScreenSize) {
+        temporalBoxLock.clear();
+        lastScreenSize = currentScreenSize;
+    }
+
+    // Find all regions containing text within the screen crop (or reuse
+    // locked boxes when the opt-in margin-ink guard passes).
+    std::vector<TextDetectorResult> detectorResults;
+    std::vector<cv::Rect> lockedBoxes;
+    if (temporalBoxLockEnabled && temporalBoxLock.tryReuse(detectionArea, rgbScreenCrop, lockedBoxes)) {
+        detectorResults = TextDetector::formatResults(rgbScreenCrop, lockedBoxes);
+    } else {
+        detectorResults = textLocator->detectText(rgbScreenCrop);
+        if (temporalBoxLockEnabled) {
+            std::vector<cv::Rect> freshBoxes;
+            freshBoxes.reserve(detectorResults.size());
+            for (const auto& det : detectorResults) {
+                freshBoxes.push_back(det.boundingBox);
+            }
+            temporalBoxLock.update(detectionArea, rgbScreenCrop, freshBoxes);
+        }
+    }
 
     // Recognize the text in the regions detected
-    auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults, detectionArea.tl());
     if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
         ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, results});
     }

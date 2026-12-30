@@ -33,11 +33,15 @@ namespace smartautoclicker {
 
         [[nodiscard]] const std::vector<std::string>& getDictionary() const;
 
+        [[nodiscard]] const std::string& getParamSha256() const { return paramSha256; }
+
         [[nodiscard]] bool isRtlAlphabet() const;
 
     private:
         /** Unique identifier for the recognition model. */
         std::string modelIdentifier;
+        /** Exact SHA-256 digest of rec.ncnn.param for strict optimization allowlisting. */
+        std::string paramSha256;
         /** NCNN text recognizer network. */
         std::unique_ptr<ncnn::Net> ncnnRecognizer = std::make_unique<ncnn::Net>();
         /** Character dictionary used to map model indices to characters. */
