@@ -26,6 +26,7 @@ using namespace smartautoclicker;
 
 bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     alphabetRecognizers.clear();
+    incrementalBackbone.clear();
 
     for (auto const& [id, path] : models) {
         AlphabetRecognizer recognizer;
@@ -33,17 +34,18 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
         if (!recognizer.loadModel(id, path)) {
             LOGE("TextRecognizer", "Can't load model %s", id.c_str());
             alphabetRecognizers.clear();
+            incrementalBackbone.clear();
             isInitialized = false;
             return false;
         }
 
+        incrementalBackbone.registerModelParamSha256(id, recognizer.getParamSha256());
         alphabetRecognizers[id] = std::move(recognizer);
     }
 
     // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
     paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
     stripBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
-    incrementalBackbone.clear();
 
     isInitialized = true;
     return true;

@@ -15,6 +15,7 @@
  * along with this program.  See <http://www.gnu.org/licenses/>.
  */
 #include "alphabet_recognizer.hpp"
+#include "ocr_incremental_backbone.hpp"
 #include "paddle_ctc_dictionary.hpp"
 #include "../../../../logs/log.h"
 
@@ -49,6 +50,7 @@ bool AlphabetRecognizer::loadModelParams(const std::string& modelPath) {
         return false;
     }
 
+    paramSha256 = detail::ocrSha256File(paramPath);
     return true;
 }
 

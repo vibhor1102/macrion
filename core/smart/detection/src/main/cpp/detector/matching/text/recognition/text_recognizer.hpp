@@ -59,22 +59,27 @@ namespace smartautoclicker {
                 const cv::Point& roiOrigin = {});
 
         /**
-         * Toggle exact 5-stage incremental split-backbone caching (defaults to true).
-         * Disabling clears cached activations and forces standard full in0 -> out0 inference.
+         * Toggle opt-in exact 5-stage incremental split-backbone caching
+         * (defaults to false so production baseline stays unchanged until
+         * ARM64 NEON parity & RSS are verified on-device).
          */
         void setIncrementalBackboneEnabled(bool enabled) {
             incrementalBackboneEnabled = enabled;
-            if (!enabled) incrementalBackbone.clear();
+            if (!enabled) incrementalBackbone.clearCacheKeepingModels();
+        }
+
+        void setCompressedTailEnabled(bool enabled) {
+            incrementalBackbone.setCompressedTailEnabled(enabled);
         }
 
         [[nodiscard]] bool isIncrementalBackboneEnabled() const { return incrementalBackboneEnabled; }
-        [[nodiscard]] const OcrIncrementalBackbone::Stats& getIncrementalBackboneStats() const {
+        [[nodiscard]] OcrIncrementalBackbone::Stats getIncrementalBackboneStats() const {
             return incrementalBackbone.getStats();
         }
 
     private:
 
-        bool incrementalBackboneEnabled = true;
+        bool incrementalBackboneEnabled = false;
         OcrIncrementalBackbone incrementalBackbone;
 
         /** PP-OCR normalization mean values. */
