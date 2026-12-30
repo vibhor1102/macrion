@@ -24,6 +24,7 @@
 
 #include "text_matching_result.hpp"
 #include "ocr_number_parser.hpp"
+#include "detection/ocr_temporal_box_lock.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
 #include "../../images/screen_image.hpp"
@@ -65,6 +66,11 @@ namespace smartautoclicker {
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
+        /** Opt-in (default OFF) heuristic detector box lock for changing text in place. */
+        bool temporalBoxLockEnabled = false;
+        OcrTemporalBoxLock temporalBoxLock;
+        cv::Size lastScreenSize;
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
@@ -125,6 +131,26 @@ namespace smartautoclicker {
         bool isInitialized() const;
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
+
+        /** Toggle exact incremental split-backbone caching on the underlying recognizer. */
+        void setIncrementalBackboneEnabled(bool enabled) {
+            if (textRecognizer) textRecognizer->setIncrementalBackboneEnabled(enabled);
+        }
+
+        /**
+         * Toggle opt-in heuristic temporal box lock (defaults to false).
+         * Skips DBNet when changing text stays inside prior boxes with clean margins,
+         * while still running neural rec.ncnn recognition.
+         */
+        void setTemporalBoxLockEnabled(bool enabled) {
+            temporalBoxLockEnabled = enabled;
+            if (!enabled) temporalBoxLock.clear();
+        }
+
+        [[nodiscard]] bool isTemporalBoxLockEnabled() const { return temporalBoxLockEnabled; }
+        [[nodiscard]] const OcrTemporalBoxLock::Stats& getTemporalBoxLockStats() const {
+            return temporalBoxLock.getStats();
+        }
 
         /**
          * Performs text detection and recognition on a specific area of the screen.

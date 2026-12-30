@@ -53,6 +53,15 @@ namespace smartautoclicker {
          */
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
 
+        /**
+         * Packages externally validated bounding boxes (e.g., from an opt-in
+         * temporal box lock) into detector results using the same crop/rotation
+         * semantics as detectText().
+         */
+        static std::vector<TextDetectorResult> formatResults(
+                const cv::Mat& originalRoi,
+                const std::vector<cv::Rect>& boundingBoxes) ;
+
     private:
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
@@ -126,15 +135,6 @@ namespace smartautoclicker {
                 float scaleX,
                 float scaleY) ;
 
-        /**
-         * Packages the bounding boxes and image into the final result structure.
-         * @param originalRoi The original input image.
-         * @param boundingBoxes The list of detected text areas.
-         * @return A vector of packaged results.
-         */
-        static std::vector<TextDetectorResult> formatResults(
-                const cv::Mat& originalRoi,
-                const std::vector<cv::Rect>& boundingBoxes) ;
     };
 }
 

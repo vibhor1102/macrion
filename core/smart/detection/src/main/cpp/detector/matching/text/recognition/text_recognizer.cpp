@@ -43,6 +43,7 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
     paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
     stripBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
+    incrementalBackbone.clear();
 
     isInitialized = true;
     return true;
@@ -85,12 +86,33 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
             ncnn::Mat input = preprocessSlice(slice, isRtl);
 
-            ncnn::Extractor extractor = recognizer.create_extractor();
-            extractor.set_light_mode(true);
-
             ncnn::Mat output;
-            if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
-                throw std::runtime_error("OCR recognition inference failed");
+            bool usedIncremental = false;
+            if (incrementalBackboneEnabled) {
+                const OcrIncrementalBackbone::CacheKey slotKey{
+                        recognitionModelId,
+                        detectionResult.boundingBox.x,
+                        detectionResult.boundingBox.y,
+                        detectionResult.boundingBox.width,
+                        detectionResult.boundingBox.height,
+                        window.startX,
+                        isRtl,
+                };
+                usedIncremental = incrementalBackbone.run(
+                        [&]() { return recognizer.create_extractor(); },
+                        slotKey,
+                        input,
+                        window.width,
+                        isRtl,
+                        output);
+            }
+            if (!usedIncremental) {
+                ncnn::Extractor extractor = recognizer.create_extractor();
+                extractor.set_light_mode(true);
+
+                if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+                    throw std::runtime_error("OCR recognition inference failed");
+                }
             }
             if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
                     (output.dims != 2 && output.dims != 3)) {
