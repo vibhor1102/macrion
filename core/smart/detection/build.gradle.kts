@@ -29,9 +29,25 @@ plugins {
 }
 
 val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+val supportedNativeProfiles = setOf("baseline", "fast")
 val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 val macrionAbiProperty = providers.gradleProperty("macrionAbi").orNull?.trim()
     ?: providers.gradleProperty("macrionDebugAbi").orNull?.trim()
+val macrionNativeProfile = providers.gradleProperty("macrionNativeProfile").orNull?.trim()?.lowercase() ?: "baseline"
+if (macrionNativeProfile !in supportedNativeProfiles) {
+    throw GradleException(
+        "Unsupported macrionNativeProfile '$macrionNativeProfile'. Use one of: ${supportedNativeProfiles.joinToString()}.",
+    )
+}
+val useFastNativeProfile = macrionNativeProfile == "fast"
+val macrionNativeOpenMp = providers.gradleProperty("macrionNativeOpenMp")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
+    .get()
+val macrionNativeVulkan = providers.gradleProperty("macrionNativeVulkan")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
+    .get()
 val targetAbiFilter = when {
     macrionAbiProperty == null -> if (isReleaseBuild) emptyList() else listOf("arm64-v8a")
     macrionAbiProperty.equals("all", ignoreCase = true) -> emptyList()
@@ -114,71 +130,92 @@ android {
             externalNativeBuild {
                 cmake {
                     arguments.addAll(
-                        listOf(
-                            "-DANDROID_SDK_ROOT=${project.androidComponents.sdkComponents.sdkDirectory}",
-                            "-DCMAKE_BUILD_TYPE=Release",
-                            "-DCMAKE_C_FLAGS=-ffile-prefix-map=${project.rootDir.absolutePath}=.",
-                            "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=${project.rootDir.absolutePath}=.",
-                            "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                            "-DOPENCV_SKIP_STATUS_FINALIZATION=ON",
-                            "-DOPENCV_ENABLE_NONFREE=OFF",
-                            "-DBUILD_opencv_ittnotify=OFF",
-                            "-DBUILD_ITT=OFF",
-                            "-DCV_DISABLE_OPTIMIZATION=ON",
-                            "-DWITH_CUDA=OFF",
-                            "-DWITH_OPENCL=OFF",
-                            "-DWITH_OPENCLAMDFFT=OFF",
-                            "-DWITH_OPENCLAMDBLAS=OFF",
-                            "-DWITH_VA_INTEL=OFF",
-                            "-DENABLE_SSE=OFF",
-                            "-DENABLE_SSE2=OFF",
-                            "-DBUILD_TESTING=OFF",
-                            "-DBUILD_PERF_TESTS=OFF",
-                            "-DBUILD_TESTS=OFF",
-                            "-DBUILD_EXAMPLES=OFF",
-                            "-DBUILD_DOCS=OFF",
-                            "-DBUILD_opencv_apps=OFF",
-                            "-DWITH_1394=OFF",
-                            "-DWITH_ARITH_DEC=OFF",
-                            "-DWITH_ARITH_ENC=OFF",
-                            "-DWITH_CUBLAS=OFF",
-                            "-DWITH_CUFFT=OFF",
-                            "-DWITH_FFMPEG=OFF",
-                            "-DWITH_GDAL=OFF",
-                            "-DWITH_GSTREAMER=OFF",
-                            "-DWITH_GTK=OFF",
-                            "-DWITH_HALIDE=OFF",
-                            "-DWITH_JASPER=OFF",
-                            "-DWITH_NVCUVID=OFF",
-                            "-DWITH_OPENEXR=OFF",
-                            "-DWITH_PROTOBUF=OFF",
-                            "-DWITH_PTHREADS_PF=OFF",
-                            "-DWITH_QUIRC=OFF",
-                            "-DWITH_V4L=OFF",
-                            "-DWITH_WEBP=OFF",
-                            "-DBUILD_LIST=core,imgproc",
-                            "-DBUILD_JAVA=OFF",
-                            "-DBUILD_ANDROID_EXAMPLES=OFF",
-                            "-DBUILD_ANDROID_PROJECTS=OFF",
-                            "-DBUILD_SHARED_LIBS=ON",
-                            "-DNCNN_SHARED_LIB=ON",
-                            "-DNCNN_BUILD_TOOLS=OFF",
-                            "-DNCNN_BUILD_EXAMPLES=OFF",
-                            "-DNCNN_BUILD_BENCHMARK=OFF",
-                            "-DNCNN_BUILD_TESTS=OFF",
-                            "-DNCNN_VULKAN=OFF",
-                            "-DNCNN_OPENMP=OFF",
-                            "-DNCNN_RUNTIME_CPU=ON",
-                            "-DNCNN_DISABLE_RTTI=OFF",
-                            "-DNCNN_DISABLE_EXCEPTION=OFF",
-                            "-DNCNN_AVX=OFF",
-                            "-DNCNN_AVX2=OFF",
-                            "-DNCNN_AVX512=OFF",
-                            "-DNCNN_FMA=OFF",
-                            "-DNCNN_BF16=OFF",
-                            "-DNCNN_FP16=OFF",
-                            "-DNCNN_INT8=OFF",
-                        )
+                        buildList {
+                            add("-DANDROID_SDK_ROOT=${project.androidComponents.sdkComponents.sdkDirectory}")
+                            add("-DCMAKE_BUILD_TYPE=Release")
+                            add("-DCMAKE_C_FLAGS=-ffile-prefix-map=${project.rootDir.absolutePath}=.")
+                            add("-DCMAKE_CXX_FLAGS=-ffile-prefix-map=${project.rootDir.absolutePath}=.")
+                            add("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+                            add("-DOPENCV_SKIP_STATUS_FINALIZATION=ON")
+                            add("-DOPENCV_ENABLE_NONFREE=OFF")
+                            add("-DBUILD_opencv_ittnotify=OFF")
+                            add("-DBUILD_ITT=OFF")
+                            add("-DWITH_CUDA=OFF")
+                            add("-DWITH_OPENCL=OFF")
+                            add("-DWITH_OPENCLAMDFFT=OFF")
+                            add("-DWITH_OPENCLAMDBLAS=OFF")
+                            add("-DWITH_VA_INTEL=OFF")
+                            // Keep x86 SSE flags conservative across legacy ABIs; ARM64 NEON is mandatory
+                            // in the Android ABI and activates once CV_DISABLE_OPTIMIZATION is removed.
+                            add("-DENABLE_SSE=OFF")
+                            add("-DENABLE_SSE2=OFF")
+                            add("-DBUILD_TESTING=OFF")
+                            add("-DBUILD_PERF_TESTS=OFF")
+                            add("-DBUILD_TESTS=OFF")
+                            add("-DBUILD_EXAMPLES=OFF")
+                            add("-DBUILD_DOCS=OFF")
+                            add("-DBUILD_opencv_apps=OFF")
+                            add("-DWITH_1394=OFF")
+                            add("-DWITH_ARITH_DEC=OFF")
+                            add("-DWITH_ARITH_ENC=OFF")
+                            add("-DWITH_CUBLAS=OFF")
+                            add("-DWITH_CUFFT=OFF")
+                            add("-DWITH_FFMPEG=OFF")
+                            add("-DWITH_GDAL=OFF")
+                            add("-DWITH_GSTREAMER=OFF")
+                            add("-DWITH_GTK=OFF")
+                            add("-DWITH_HALIDE=OFF")
+                            add("-DWITH_JASPER=OFF")
+                            add("-DWITH_NVCUVID=OFF")
+                            add("-DWITH_OPENEXR=OFF")
+                            add("-DWITH_PROTOBUF=OFF")
+                            add("-DWITH_QUIRC=OFF")
+                            add("-DWITH_V4L=OFF")
+                            add("-DWITH_WEBP=OFF")
+                            add("-DBUILD_LIST=core,imgproc")
+                            add("-DBUILD_JAVA=OFF")
+                            add("-DBUILD_ANDROID_EXAMPLES=OFF")
+                            add("-DBUILD_ANDROID_PROJECTS=OFF")
+                            add("-DBUILD_SHARED_LIBS=ON")
+
+                            if (useFastNativeProfile) {
+                                // Opt-in profile: keep runtime CPU dispatch on and omit CV_DISABLE_OPTIMIZATION
+                                // so OpenCV uses baseline ABI SIMD (NEON on arm64-v8a) and safe runtime dispatch.
+                                add("-DWITH_PTHREADS_PF=ON")
+                            } else {
+                                // Default shipping baseline preserved unchanged (origin: de3f6a969, 2022-01-30).
+                                add("-DCV_DISABLE_OPTIMIZATION=ON")
+                                add("-DWITH_PTHREADS_PF=OFF")
+                            }
+
+                            add("-DNCNN_SHARED_LIB=ON")
+                            add("-DNCNN_BUILD_TOOLS=OFF")
+                            add("-DNCNN_BUILD_EXAMPLES=OFF")
+                            add("-DNCNN_BUILD_BENCHMARK=OFF")
+                            add("-DNCNN_BUILD_TESTS=OFF")
+                            add("-DNCNN_VULKAN=${if (macrionNativeVulkan) "ON" else "OFF"}")
+                            add("-DNCNN_OPENMP=${if (macrionNativeOpenMp) "ON" else "OFF"}")
+                            add("-DNCNN_RUNTIME_CPU=ON")
+                            add("-DNCNN_DISABLE_RTTI=OFF")
+                            add("-DNCNN_DISABLE_EXCEPTION=OFF")
+                            // Keep x86 AVX/FMA disabled per 673056a91 ("Fix a possible crash in x86 architecture").
+                            add("-DNCNN_AVX=OFF")
+                            add("-DNCNN_AVX2=OFF")
+                            add("-DNCNN_AVX512=OFF")
+                            add("-DNCNN_FMA=OFF")
+
+                            if (useFastNativeProfile) {
+                                // Mirror the runtime-dispatched ARMv8.2/8.4/INT8/BF16 feature set already
+                                // compiled into the repo's debug libncnn.so (guarded by NCNN_RUNTIME_CPU=ON).
+                                add("-DNCNN_BF16=ON")
+                                add("-DNCNN_FP16=ON")
+                                add("-DNCNN_INT8=ON")
+                            } else {
+                                add("-DNCNN_BF16=OFF")
+                                add("-DNCNN_FP16=OFF")
+                                add("-DNCNN_INT8=OFF")
+                            }
+                        }
                     )
                 }
             }
