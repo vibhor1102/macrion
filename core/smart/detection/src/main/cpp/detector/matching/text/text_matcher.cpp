@@ -291,7 +291,7 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
     }
 
     // Recognize the text in the regions detected
-    auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    auto results = textRecognizer->recognizeText(recognitionModelId, detectorResults, detectionArea.tl());
     if (ocrRoiCache.size() < kMaxOcrRoiCacheEntries) {
         ocrRoiCache.push_back(OcrRoiCacheEntry{detectionArea, recognitionModelId, results});
     }

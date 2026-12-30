@@ -55,7 +55,8 @@ namespace smartautoclicker {
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
-                const std::vector<TextDetectorResult>& detectionResults);
+                const std::vector<TextDetectorResult>& detectionResults,
+                const cv::Point& roiOrigin = {});
 
         /**
          * Toggle exact 5-stage incremental split-backbone caching (defaults to true).

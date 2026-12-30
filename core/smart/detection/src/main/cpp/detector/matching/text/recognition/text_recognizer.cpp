@@ -51,7 +51,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
-        const std::vector<TextDetectorResult>& detectionResults)
+        const std::vector<TextDetectorResult>& detectionResults,
+        const cv::Point& roiOrigin)
 {
     std::vector<TextRecognizerResult> results;
     results.reserve(detectionResults.size());
@@ -91,6 +92,8 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             if (incrementalBackboneEnabled) {
                 const OcrIncrementalBackbone::CacheKey slotKey{
                         recognitionModelId,
+                        roiOrigin.x,
+                        roiOrigin.y,
                         detectionResult.boundingBox.x,
                         detectionResult.boundingBox.y,
                         detectionResult.boundingBox.width,

@@ -47,7 +47,7 @@ namespace smartautoclicker {
 class OcrIncrementalBackbone {
 public:
     static constexpr size_t kNumStages = 5;
-    static constexpr int kDefaultMaxEntries = 8;
+    static constexpr int kDefaultMaxEntries = 4;
 
     struct StageSpec {
         const char* inBlob;
@@ -70,6 +70,8 @@ public:
 
     struct CacheKey {
         std::string modelId;
+        int roiX = 0;
+        int roiY = 0;
         int boxX = 0;
         int boxY = 0;
         int boxW = 0;
@@ -78,7 +80,8 @@ public:
         bool isRtl = false;
 
         bool operator==(const CacheKey& o) const {
-            return boxX == o.boxX && boxY == o.boxY && boxW == o.boxW && boxH == o.boxH &&
+            return roiX == o.roiX && roiY == o.roiY &&
+                   boxX == o.boxX && boxY == o.boxY && boxW == o.boxW && boxH == o.boxH &&
                    windowStartX == o.windowStartX && isRtl == o.isRtl && modelId == o.modelId;
         }
     };
@@ -241,7 +244,7 @@ public:
                 ex.set_light_mode(true);
                 if (ex.input(st.inBlob, subIn) != 0 || ex.extract(st.outBlob, subOut) != 0 ||
                     subOut.empty() || subOut.c != st.expectedC || subOut.h != st.expectedH ||
-                    subOut.elempack != 1) {
+                    subOut.elempack != 1 || subOut.elemsize != sizeof(float)) {
                     invalidateEntry(it);
                     stats.fullFallbacks++;
                     return false;

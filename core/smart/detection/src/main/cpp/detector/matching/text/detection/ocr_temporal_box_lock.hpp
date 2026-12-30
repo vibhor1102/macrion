@@ -75,7 +75,8 @@ public:
             std::vector<cv::Rect>& outBoxes)
     {
         stats.lookups++;
-        if (rgbCrop.empty() || rgbCrop.type() != CV_8UC3) {
+        if (rgbCrop.empty() || rgbCrop.type() != CV_8UC3 ||
+            rgbCrop.cols != detectionArea.width || rgbCrop.rows != detectionArea.height) {
             stats.missesNoEntry++;
             return false;
         }
@@ -100,14 +101,14 @@ public:
         const int w = rgbCrop.cols;
         const int h = rgbCrop.rows;
 
-        // 1. Check that each cached box still holds ink.
+        // 1. Check that each cached box is in-bounds and still holds ink.
         for (const auto& box : it->boxes) {
-            const cv::Rect clamped = box & cv::Rect(0, 0, w, h);
-            if (clamped.empty()) {
+            if (box.x < 0 || box.y < 0 || box.width <= 0 || box.height <= 0 ||
+                box.x + box.width > w || box.y + box.height > h) {
                 stats.missesEmptyBox++;
                 return false;
             }
-            if (countInkInRect(rgbCrop, clamped, bg) < config.minInkPixelsPerBox) {
+            if (countInkInRect(rgbCrop, box, bg) < config.minInkPixelsPerBox) {
                 stats.missesEmptyBox++;
                 return false;
             }
@@ -225,8 +226,7 @@ private:
     {
         const int w = rgb.cols;
         const int h = rgb.rows;
-        // Shrink allowed interior slightly by keeping box itself (any ink
-        // touching or outside the box boundary fails the guard!).
+        // Any ink strictly outside [b.x, b.x+b.width) x [b.y, b.y+b.height) fails the guard.
         for (int y = 0; y < h; ++y) {
             const cv::Vec3b* row = rgb.ptr<cv::Vec3b>(y);
             for (int x = 0; x < w; ++x) {

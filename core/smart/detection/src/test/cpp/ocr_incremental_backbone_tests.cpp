@@ -218,11 +218,65 @@ void testFallbackOnUnsupportedGraph(ncnn::Net& detNet) {
     dummy.fill(0.f);
     ncnn::Mat out;
     bool ok = inc.run([&]() { return detNet.create_extractor(); },
-                      {"DET_AS_UNSUPPORTED", 0, 0, 320, 48, 0, false},
+                      {"DET_AS_UNSUPPORTED", 0, 0, 0, 0, 320, 48, 0, false},
                       dummy, 100, false, out);
     assert(!ok);
     assert(inc.getStats().fullFallbacks == 1);
     std::printf("[PASS] Unsupported model graph cleanly falls back to full inference\n");
+}
+
+void testIncrementalEdgeCases(ncnn::Net& recNet) {
+    OcrIncrementalBackbone inc;
+    auto makeRandomMat = [](int w, unsigned seed) {
+        ncnn::Mat m(PADDLE_CTC_INPUT_WIDTH, PADDLE_CTC_INPUT_HEIGHT, 3);
+        m.fill(0.f);
+        uint32_t s = seed;
+        for (int c = 0; c < 3; ++c) {
+            for (int y = 0; y < PADDLE_CTC_INPUT_HEIGHT; ++y) {
+                float* row = m.channel(c).row(y);
+                for (int x = 0; x < w; ++x) {
+                    s = s * 1664525u + 1013904223u;
+                    row[x] = (static_cast<float>((s >> 8) & 0xFFFF) / 32768.f) - 1.f;
+                }
+            }
+        }
+        return m;
+    };
+    auto checkParity = [&](const OcrIncrementalBackbone::CacheKey& key, const ncnn::Mat& in, int sliceW) {
+        ncnn::Mat refOut, gotOut;
+        {
+            ncnn::Extractor ex = recNet.create_extractor();
+            ex.set_light_mode(true);
+            assert(ex.input("in0", in) == 0 && ex.extract("out0", refOut) == 0);
+        }
+        assert(inc.run([&]() { return recNet.create_extractor(); }, key, in, sliceW, false, gotOut));
+        assert(maxAbsDiff(refOut, gotOut) < 1e-4f);
+    };
+
+    const OcrIncrementalBackbone::CacheKey k{"LATIN", 10, 20, 0, 0, 120, 32, 0, false};
+    // 1. Short -> longer -> full 320 -> shorter warm transitions
+    ncnn::Mat m80 = makeRandomMat(80, 1);
+    checkParity(k, m80, 80);
+    // 2. Identical frame hits exactFullSkips
+    checkParity(k, m80, 80);
+    assert(inc.getStats().exactFullSkips == 1);
+    // 3. Single-pixel mutations at edges x=0, 1, 318, 319
+    for (int edgeX : {0, 1, 318, 319}) {
+        ncnn::Mat mutated = m80.clone();
+        mutated.channel(0).row(12)[edgeX] = 0.99f;
+        checkParity(k, mutated, 320);
+        m80 = std::move(mutated);
+    }
+    checkParity(k, makeRandomMat(200, 2), 200);
+    checkParity(k, makeRandomMat(320, 3), 320);
+    checkParity(k, makeRandomMat(64, 4), 64);
+
+    // 4. LRU eviction beyond kDefaultMaxEntries (4)
+    for (int i = 0; i < 6; ++i) {
+        const OcrIncrementalBackbone::CacheKey ek{"LATIN", i * 50, 0, 0, 0, 100, 30, 0, false};
+        checkParity(ek, makeRandomMat(96, 10u + static_cast<unsigned>(i)), 96);
+    }
+    std::printf("[PASS] Incremental edge cases (exactFullSkip, x=0/1/318/319, 320px, short->long->short, LRU eviction)\n");
 }
 
 void testRtlParity(ncnn::Net& recNet, const std::vector<std::string>& dict) {
@@ -245,7 +299,7 @@ void testRtlParity(ncnn::Net& recNet, const std::vector<std::string>& dict) {
             assert(ex.input("in0", in) == 0 && ex.extract("out0", refOut) == 0);
         }
         bool ok = inc.run([&]() { return recNet.create_extractor(); },
-                          {"LATIN_RTL", 0, 0, 200, 56, 0, true}, in, nw, true, gotOut);
+                          {"LATIN_RTL", 0, 0, 0, 0, 200, 56, 0, true}, in, nw, true, gotOut);
         assert(ok);
         worstErr = std::max(worstErr, maxAbsDiff(refOut, gotOut));
         auto r = decodeCtc(dict, refOut, 0, nw, true);
@@ -302,7 +356,30 @@ void testTemporalBoxLockSafety() {
     assert(capped.tryReuse(area, changed, out));
     assert(capped.tryReuse(area, changed, out));
     assert(!capped.tryReuse(area, changed, out));
-    std::printf("[PASS] OcrTemporalBoxLock safety guards (change=HIT, grow/extra/blank/invert/cap=MISS)\n");
+
+    // 7. Mismatched rgbCrop size vs detectionArea -> MISS (never returns unclamped boxes!)
+    cv::Mat wrongSize(48, 200, CV_8UC3, cv::Scalar(20, 24, 30));
+    assert(!lock.tryReuse(area, wrongSize, out));
+
+    // 8. Non-zero detectionArea offset works, and empty update() clears existing lock
+    cv::Rect offsetArea(100, 200, 260, 64);
+    lock.update(offsetArea, base, box);
+    assert(lock.tryReuse(offsetArea, changed, out));
+    lock.update(offsetArea, base, {});
+    assert(!lock.tryReuse(offsetArea, changed, out));
+
+    // 9. Multi-box partial blanking -> MISS
+    cv::Mat twoLine(120, 260, CV_8UC3, cv::Scalar(20, 24, 30));
+    cv::putText(twoLine, "HP 412", cv::Point(20, 40), cv::FONT_HERSHEY_SIMPLEX, 0.9, cv::Scalar(240, 240, 240), 2, cv::LINE_AA);
+    cv::putText(twoLine, "MP 120", cv::Point(20, 96), cv::FONT_HERSHEY_SIMPLEX, 0.9, cv::Scalar(240, 240, 240), 2, cv::LINE_AA);
+    cv::Rect twoArea(0, 0, 260, 120);
+    std::vector<cv::Rect> twoBoxes = {cv::Rect(16, 12, 130, 36), cv::Rect(16, 68, 130, 36)};
+    lock.update(twoArea, twoLine, twoBoxes);
+    assert(lock.tryReuse(twoArea, twoLine, out));
+    cv::Mat oneBlank = twoLine.clone();
+    oneBlank(cv::Rect(16, 68, 130, 36)).setTo(cv::Scalar(20, 24, 30));
+    assert(!lock.tryReuse(twoArea, oneBlank, out));
+    std::printf("[PASS] OcrTemporalBoxLock safety guards (change=HIT, grow/extra/blank/invert/cap/size/empty/partial=MISS)\n");
 }
 
 void benchEndToEndSequence(
@@ -315,7 +392,7 @@ void benchEndToEndSequence(
 {
     // Baseline: full DBNet + full W=320 rec.ncnn every frame
     std::vector<std::string> baseTexts;
-    std::vector<float> baseConfs;
+    std::vector<std::vector<float>> baseConfs;
     std::vector<std::vector<cv::Rect>> baseBoxes;
     double baseDetMs = 0.0, baseRecMs = 0.0;
 
@@ -338,7 +415,7 @@ void benchEndToEndSequence(
         baseDetMs += msSince(td0);
         baseBoxes.push_back(boxes);
 
-        std::string txt; float conf = 0.f;
+        std::string txt; std::vector<float> confs;
         auto tr0 = Clock::now();
         for (const auto& box : boxes) {
             cv::Mat crop = rgb(box);
@@ -351,11 +428,11 @@ void benchEndToEndSequence(
             auto d = decodeCtc(dict, out, 0, nw, false);
             if (!txt.empty()) txt += "|";
             txt += d.text;
-            conf = d.confidence;
+            confs.push_back(d.confidence);
         }
         baseRecMs += msSince(tr0);
         baseTexts.push_back(txt);
-        baseConfs.push_back(conf);
+        baseConfs.push_back(std::move(confs));
     }
 
     // Mode A: Exact Incremental Split-Backbone ONLY (full DBNet every frame)
@@ -368,7 +445,7 @@ void benchEndToEndSequence(
         auto boxes = runDbDetector(detNet, rgb);
         incADetMs += msSince(td0);
 
-        std::string txt; float conf = 0.f;
+        std::string txt; std::vector<float> confs;
         auto tr0 = Clock::now();
         for (const auto& box : boxes) {
             cv::Mat crop = rgb(box);
@@ -378,17 +455,22 @@ void benchEndToEndSequence(
             ncnn::Mat in = preprocessSlice(strip, false);
             ncnn::Mat out;
             bool ok = incOnly.run([&]() { return recNet.create_extractor(); },
-                                  {"LATIN", box.x, box.y, box.width, box.height, 0, false},
+                                  {"LATIN", 0, 0, box.x, box.y, box.width, box.height, 0, false},
                                   in, nw, false, out);
             assert(ok);
+            assert(incOnly.getStats().fullFallbacks == 0);
             auto d = decodeCtc(dict, out, 0, nw, false);
             if (!txt.empty()) txt += "|";
             txt += d.text;
-            conf = d.confidence;
+            confs.push_back(d.confidence);
         }
         incARecMs += msSince(tr0);
         if (txt == baseTexts[i]) incATextOk++;
-        if (std::fabs(conf - baseConfs[i]) < 1e-4f) incAConfOk++;
+        bool allConfsMatch = (confs.size() == baseConfs[i].size());
+        for (size_t ci = 0; ci < confs.size() && allConfsMatch; ++ci) {
+            if (std::fabs(confs[ci] - baseConfs[i][ci]) >= 1e-4f) allConfsMatch = false;
+        }
+        if (allConfsMatch) incAConfOk++;
     }
 
     // Mode B: Exact Incremental Split-Backbone + Opt-In Temporal Box Lock
@@ -407,7 +489,7 @@ void benchEndToEndSequence(
         }
         incBDetMs += msSince(td0);
 
-        std::string txt; float conf = 0.f;
+        std::string txt; std::vector<float> confs;
         auto tr0 = Clock::now();
         for (const auto& box : boxes) {
             cv::Mat crop = rgb(box);
@@ -417,19 +499,26 @@ void benchEndToEndSequence(
             ncnn::Mat in = preprocessSlice(strip, false);
             ncnn::Mat out;
             bool ok = incLock.run([&]() { return recNet.create_extractor(); },
-                                  {"LATIN", box.x, box.y, box.width, box.height, 0, false},
+                                  {"LATIN", 0, 0, box.x, box.y, box.width, box.height, 0, false},
                                   in, nw, false, out);
             assert(ok);
+            assert(incLock.getStats().fullFallbacks == 0);
             auto d = decodeCtc(dict, out, 0, nw, false);
             if (!txt.empty()) txt += "|";
             txt += d.text;
-            conf = d.confidence;
+            confs.push_back(d.confidence);
         }
         incBRecMs += msSince(tr0);
         if (txt == baseTexts[i]) incBTextOk++;
-        if (std::fabs(conf - baseConfs[i]) < 1e-4f) incBConfOk++;
+        bool allConfsMatch = (confs.size() == baseConfs[i].size());
+        for (size_t ci = 0; ci < confs.size() && allConfsMatch; ++ci) {
+            if (std::fabs(confs[ci] - baseConfs[i][ci]) >= 1e-4f) allConfsMatch = false;
+        }
+        if (allConfsMatch) incBConfOk++;
     }
 
+    assert(incATextOk == static_cast<int>(frames.size()));
+    assert(incAConfOk == static_cast<int>(frames.size()));
     const double baseTot = baseDetMs + baseRecMs;
     const double incATot = incADetMs + incARecMs;
     const double incBTot = incBDetMs + incBRecMs;
@@ -477,7 +566,7 @@ void testRealFixtures(ncnn::Net& detNet, ncnn::Net& recNet, const std::vector<st
                     assert(ex.input("in0", in) == 0 && ex.extract("out0", refOut) == 0);
                 }
                 bool ok = inc.run([&]() { return recNet.create_extractor(); },
-                                  {"LATIN", box.x, box.y, box.width, box.height, win.startX, false},
+                                  {"LATIN", 0, 0, box.x, box.y, box.width, box.height, win.startX, false},
                                   in, win.width, false, gotOut);
                 assert(ok);
                 totalCrops++;
@@ -534,7 +623,7 @@ void testDatasetParity(ncnn::Net& recNet, const std::vector<std::string>& dict) 
 
         auto ti0 = Clock::now();
         bool ok = inc.run([&]() { return recNet.create_extractor(); },
-                          {"LATIN", 0, 0, rgb.cols, rgb.rows, 0, false},
+                          {"LATIN", 0, 0, 0, 0, rgb.cols, rgb.rows, 0, false},
                           in, nw, false, gotOut);
         incMs += msSince(ti0);
         assert(ok);
@@ -607,6 +696,7 @@ int main() {
         std::printf("\n=== Host ncnn-20260113 + OpenCV 4.13.0 (threads=%d) ===\n", threads);
         if (threads == 1) {
             testFallbackOnUnsupportedGraph(detNet);
+            testIncrementalEdgeCases(recNet);
             testRtlParity(recNet, dict);
             testRealFixtures(detNet, recNet, dict);
             testDatasetParity(recNet, dict);
