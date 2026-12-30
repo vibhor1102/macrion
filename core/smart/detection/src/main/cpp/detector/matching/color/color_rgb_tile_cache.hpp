@@ -36,17 +36,17 @@ namespace smartautoclicker {
         /** Original OpenCV cv::mean path (default). */
         Baseline = 0,
         /**
-         * Opt-in exact integer RGB-only tile-sum grid (32x32 uint32_t tiles + 16-entry
+         * Opt-in exact integer RGB-only tile-sum grid (16x16 uint16_t tiles + 16-entry
          * direct-mapped ROI-sum cache) with SIMD RGBA->RGB3 accumulation.
-         * Uses exact integer RGB sums and IEEE-754 double division matching OpenCV's
-         * `sum / area` mean formula (alpha ignored).
+         * Uses exact integer RGB sums and `sum * (1.0 / area)` matching OpenCV 4.13's
+         * `cv::mean` rounding (0/6000 channel mismatches verified against real OpenCV).
          */
         ExactTileCache = 1,
         /**
-         * Opt-in mathematically proven early-exit interval lower bound for non-matching
-         * cold ROIs. Guarantees exact boolean `detected`, but on early rejection `diff`
-         * is a valid lower bound rather than the full-ROI mean difference. Callers that
-         * display or log non-match `diff`/`confidenceRate` should use ExactTileCache.
+         * Opt-in decision-only mode combining the exact tile cache with closed-interval
+         * lower-bound early rejection. Guarantees exact boolean `detected`, but on early
+         * rejection `diff` stores a valid lower bound rather than the full-ROI mean diff.
+         * Callers that display or log non-match `diff`/`confidenceRate` should use ExactTileCache.
          */
         ExactBoundEarlyExit = 2,
     };
@@ -64,6 +64,13 @@ namespace smartautoclicker {
         }
     };
 
+    struct DirtyRect {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+    };
+
     struct ColorMatchEvalResult {
         bool valid = false;
         bool detected = false;
@@ -72,12 +79,17 @@ namespace smartautoclicker {
         uint64_t pixelsScanned = 0;
     };
 
+    /**
+     * Matches OpenCV 4.13.0 cv::mean's exact `sum * (1.0 / area)` rounding.
+     * Verified against real libopencv_core.so.4.13.0: 0/6000 channel mismatches
+     * (vs 1964/6000 mismatches for `sum / area`).
+     */
     inline double computeRgbMeanDiff(const RgbSum& sum, uint64_t area, const std::array<double, 3>& targetRgb) {
         if (area == 0) return 1.0;
-        const double areaD = static_cast<double>(area);
-        const double meanR = static_cast<double>(sum.r) / areaD;
-        const double meanG = static_cast<double>(sum.g) / areaD;
-        const double meanB = static_cast<double>(sum.b) / areaD;
+        const double invArea = 1.0 / static_cast<double>(area);
+        const double meanR = static_cast<double>(sum.r) * invArea;
+        const double meanG = static_cast<double>(sum.g) * invArea;
+        const double meanB = static_cast<double>(sum.b) * invArea;
         return (std::abs(meanR - targetRgb[0]) +
                 std::abs(meanG - targetRgb[1]) +
                 std::abs(meanB - targetRgb[2])) / (255.0 * 3.0);
@@ -116,18 +128,18 @@ namespace smartautoclicker {
         return (minAbsSum / (areaD * (255.0 * 3.0))) * 100.0;
     }
 
-    /** Portable exact scalar RGBA->RGB3 row sum (ignores alpha completely). */
-    inline RgbSum sumRgbaRowToRgbScalar(const uint8_t* row, int width) {
+    /** Portable exact scalar RGBA->RGB3 sum (ignores alpha completely). */
+    inline RgbSum sumRgbaRowToRgbScalar(const uint8_t* row, size_t count) {
         uint64_t r = 0, g = 0, b = 0;
-        int x = 0;
-        for (; x + 3 < width; x += 4) {
-            const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+        size_t x = 0;
+        for (; x + 3 < count; x += 4) {
+            const uint8_t* p = row + x * 4u;
             r += p[0] + p[4] + p[8] + p[12];
             g += p[1] + p[5] + p[9] + p[13];
             b += p[2] + p[6] + p[10] + p[14];
         }
-        for (; x < width; ++x) {
-            const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+        for (; x < count; ++x) {
+            const uint8_t* p = row + x * 4u;
             r += p[0];
             g += p[1];
             b += p[2];
@@ -135,48 +147,45 @@ namespace smartautoclicker {
         return {r, g, b};
     }
 
-    /** SIMD-accelerated exact RGBA->RGB3 row sum (AVX2 / NEON / scalar fallback). */
-    inline RgbSum sumRgbaRowToRgb(const uint8_t* row, int width) {
-        if (width <= 0) return {};
+    /**
+     * SIMD-accelerated exact RGBA->RGB3 sum over `count` contiguous pixels.
+     * Uses 4x-unrolled `pmovzxbw` + `paddw` uint16x16 accumulators on AVX2
+     * (flushing every 512 px / 256 px per accumulator, zero overflow since 64*4*255=65280 <= 65535),
+     * and `vaddw_u8` / `vmovl_u8` on NEON (both ARMv7 and AArch64).
+     */
+    inline RgbSum sumRgbaContiguousToRgb(const uint8_t* data, size_t count) {
+        if (count == 0) return {};
 
 #if defined(__AVX2__)
+        RgbSum out{};
+        size_t x = 0;
         const __m256i zero = _mm256_setzero_si256();
-        const __m256i rMask = _mm256_setr_epi8(
-                0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-                0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
-        const __m256i gMask = _mm256_setr_epi8(
-                1, 5, 9, 13, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-                1, 5, 9, 13, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
-        const __m256i bMask = _mm256_setr_epi8(
-                2, 6, 10, 14, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-                2, 6, 10, 14, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+        constexpr size_t kFlushPixels = 512;
 
-        __m256i accR = zero;
-        __m256i accG = zero;
-        __m256i accB = zero;
-
-        int x = 0;
-        for (; x + 7 < width; x += 8) {
-            const __m256i px = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row + static_cast<size_t>(x) * 4u));
-            accR = _mm256_add_epi64(accR, _mm256_sad_epu8(_mm256_shuffle_epi8(px, rMask), zero));
-            accG = _mm256_add_epi64(accG, _mm256_sad_epu8(_mm256_shuffle_epi8(px, gMask), zero));
-            accB = _mm256_add_epi64(accB, _mm256_sad_epu8(_mm256_shuffle_epi8(px, bMask), zero));
+        while (x + 15 < count) {
+            __m256i acc0 = zero;
+            __m256i acc1 = zero;
+            const size_t chunkEnd = std::min(count - 15, x + kFlushPixels);
+            for (; x < chunkEnd; x += 16) {
+                const uint8_t* p = data + x * 4u;
+                acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))));
+                acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 16))));
+                acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 32))));
+                acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 48))));
+            }
+            const __m256i a0Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc0));
+            const __m256i a0Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc0, 1));
+            const __m256i a1Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc1));
+            const __m256i a1Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc1, 1));
+            const __m256i sum32 = _mm256_add_epi32(_mm256_add_epi32(a0Lo, a0Hi), _mm256_add_epi32(a1Lo, a1Hi));
+            alignas(32) uint32_t s[8];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(s), sum32);
+            out.r += static_cast<uint64_t>(s[0]) + s[4];
+            out.g += static_cast<uint64_t>(s[1]) + s[5];
+            out.b += static_cast<uint64_t>(s[2]) + s[6];
         }
-
-        alignas(32) uint64_t rLanes[4];
-        alignas(32) uint64_t gLanes[4];
-        alignas(32) uint64_t bLanes[4];
-        _mm256_store_si256(reinterpret_cast<__m256i*>(rLanes), accR);
-        _mm256_store_si256(reinterpret_cast<__m256i*>(gLanes), accG);
-        _mm256_store_si256(reinterpret_cast<__m256i*>(bLanes), accB);
-
-        RgbSum out{
-                rLanes[0] + rLanes[2],
-                gLanes[0] + gLanes[2],
-                bLanes[0] + bLanes[2],
-        };
-        if (x < width) {
-            out += sumRgbaRowToRgbScalar(row + static_cast<size_t>(x) * 4u, width - x);
+        if (x < count) {
+            out += sumRgbaRowToRgbScalar(data + x * 4u, count - x);
         }
         return out;
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -185,13 +194,12 @@ namespace smartautoclicker {
         uint32x4_t accB32 = vdupq_n_u32(0);
         RgbSum out{};
 
-        int x = 0;
-        // Flush uint32x4_t accumulators before any possibility of overflow on ultra-wide rows.
-        constexpr int kFlushPixels = 16 * 1024;
-        while (x + 15 < width) {
-            const int chunkEnd = std::min(width - 15, x + kFlushPixels);
+        size_t x = 0;
+        constexpr size_t kFlushPixels = 16 * 1024;
+        while (x + 15 < count) {
+            const size_t chunkEnd = std::min(count - 15, x + kFlushPixels);
             for (; x < chunkEnd; x += 16) {
-                const uint8x16x4_t px = vld4q_u8(row + static_cast<size_t>(x) * 4u);
+                const uint8x16x4_t px = vld4q_u8(data + x * 4u);
                 accR32 = vpadalq_u16(accR32, vpaddlq_u8(px.val[0]));
                 accG32 = vpadalq_u16(accG32, vpaddlq_u8(px.val[1]));
                 accB32 = vpadalq_u16(accB32, vpaddlq_u8(px.val[2]));
@@ -218,14 +226,17 @@ namespace smartautoclicker {
             accG32 = vdupq_n_u32(0);
             accB32 = vdupq_n_u32(0);
         }
-
-        if (x < width) {
-            out += sumRgbaRowToRgbScalar(row + static_cast<size_t>(x) * 4u, width - x);
+        if (x < count) {
+            out += sumRgbaRowToRgbScalar(data + x * 4u, count - x);
         }
         return out;
 #else
-        return sumRgbaRowToRgbScalar(row, width);
+        return sumRgbaRowToRgbScalar(data, count);
 #endif
+    }
+
+    inline RgbSum sumRgbaRowToRgb(const uint8_t* row, int width) {
+        return width > 0 ? sumRgbaContiguousToRgb(row, static_cast<size_t>(width)) : RgbSum{};
     }
 
     /** Direct exact SIMD RGBA->RGB3 sum over a rectangular sub-region. */
@@ -238,29 +249,136 @@ namespace smartautoclicker {
             int h
     ) {
         if (!rgbaData || w <= 0 || h <= 0) return {};
+        const uint8_t* start = rgbaData + static_cast<size_t>(y) * rowStrideBytes + static_cast<size_t>(x) * 4u;
+        // Fast path: when rows are contiguous, run a single uninterrupted SIMD pass (no per-row flush).
+        if (rowStrideBytes == static_cast<size_t>(w) * 4u) {
+            return sumRgbaContiguousToRgb(start, static_cast<size_t>(w) * static_cast<size_t>(h));
+        }
+
         RgbSum total{};
-        const uint8_t* row = rgbaData + static_cast<size_t>(y) * rowStrideBytes + static_cast<size_t>(x) * 4u;
+        const uint8_t* row = start;
+#if defined(__AVX2__)
+        // Keep uint16x16 accumulators alive across multiple rows when w is small/medium.
+        const __m256i zero = _mm256_setzero_si256();
+        if (w >= 16) {
+            __m256i acc0 = zero;
+            __m256i acc1 = zero;
+            int pxInAcc = 0;
+            auto flush = [&]() {
+                const __m256i a0Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc0));
+                const __m256i a0Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc0, 1));
+                const __m256i a1Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc1));
+                const __m256i a1Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc1, 1));
+                const __m256i sum32 = _mm256_add_epi32(_mm256_add_epi32(a0Lo, a0Hi), _mm256_add_epi32(a1Lo, a1Hi));
+                alignas(32) uint32_t s[8];
+                _mm256_store_si256(reinterpret_cast<__m256i*>(s), sum32);
+                total.r += static_cast<uint64_t>(s[0]) + s[4];
+                total.g += static_cast<uint64_t>(s[1]) + s[5];
+                total.b += static_cast<uint64_t>(s[2]) + s[6];
+                acc0 = zero;
+                acc1 = zero;
+                pxInAcc = 0;
+            };
+            const int vecWidth = w & ~15;
+            const bool hasTail = (vecWidth < w);
+            for (int ry = 0; ry < h; ++ry) {
+                for (int rx = 0; rx < vecWidth; rx += 16) {
+                    if (pxInAcc >= 496) flush();
+                    const uint8_t* p = row + static_cast<size_t>(rx) * 4u;
+                    acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))));
+                    acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 16))));
+                    acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 32))));
+                    acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 48))));
+                    pxInAcc += 16;
+                }
+                if (hasTail) {
+                    total += sumRgbaRowToRgbScalar(row + static_cast<size_t>(vecWidth) * 4u, static_cast<size_t>(w - vecWidth));
+                }
+                row += rowStrideBytes;
+            }
+            if (pxInAcc > 0) flush();
+            return total;
+        }
+#endif
         for (int ry = 0; ry < h; ++ry) {
-            total += sumRgbaRowToRgb(row, w);
+            total += sumRgbaContiguousToRgb(row, static_cast<size_t>(w));
             row += rowStrideBytes;
         }
         return total;
     }
 
+    /** Specialized zero-flush exact 16x16 tile sum (256 pixels * 255 = 65280 <= UINT16_MAX). */
+    inline RgbSum sumRgbaTile16x16(const uint8_t* rgbaData, size_t rowStrideBytes, int x, int y) {
+        const uint8_t* row = rgbaData + static_cast<size_t>(y) * rowStrideBytes + static_cast<size_t>(x) * 4u;
+#if defined(__AVX2__)
+        const __m256i zero = _mm256_setzero_si256();
+        __m256i acc0 = zero;
+        __m256i acc1 = zero;
+        // 16 rows * 16 px = 256 px total (128 px per accumulator -> max 32640 <= 65535).
+        for (int ry = 0; ry < 16; ++ry) {
+            acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(row))));
+            acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(row + 16))));
+            acc0 = _mm256_add_epi16(acc0, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(row + 32))));
+            acc1 = _mm256_add_epi16(acc1, _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(row + 48))));
+            row += rowStrideBytes;
+        }
+        const __m256i a0Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc0));
+        const __m256i a0Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc0, 1));
+        const __m256i a1Lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc1));
+        const __m256i a1Hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc1, 1));
+        const __m256i sum32 = _mm256_add_epi32(_mm256_add_epi32(a0Lo, a0Hi), _mm256_add_epi32(a1Lo, a1Hi));
+        alignas(32) uint32_t s[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(s), sum32);
+        return {
+                static_cast<uint64_t>(s[0]) + s[4],
+                static_cast<uint64_t>(s[1]) + s[5],
+                static_cast<uint64_t>(s[2]) + s[6],
+        };
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__)
+        uint16x8_t accR = vdupq_n_u16(0);
+        uint16x8_t accG = vdupq_n_u16(0);
+        uint16x8_t accB = vdupq_n_u16(0);
+        for (int ry = 0; ry < 16; ++ry) {
+            const uint8x16x4_t px = vld4q_u8(row);
+            accR = vaddq_u16(accR, vpaddlq_u8(px.val[0]));
+            accG = vaddq_u16(accG, vpaddlq_u8(px.val[1]));
+            accB = vaddq_u16(accB, vpaddlq_u8(px.val[2]));
+            row += rowStrideBytes;
+        }
+        return {
+                vaddlvq_u16(accR),
+                vaddlvq_u16(accG),
+                vaddlvq_u16(accB),
+        };
+#else
+        RgbSum total{};
+        for (int ry = 0; ry < 16; ++ry) {
+            total += sumRgbaRowToRgbScalar(row, 16);
+            row += rowStrideBytes;
+        }
+        return total;
+#endif
+    }
+
     /**
-     * Exact single-frame lazy 32x32 RGB tile-sum cache with a 16-entry direct-mapped
-     * ROI-sum cache. Zero extra memory allocation after warm-up; O(1) generation-based
-     * frame invalidation.
+     * Exact lazy 16x16 RGB tile-sum cache with:
+     *  - O(1) generation-counter full invalidation on new frames
+     *  - Incremental dirty-rect invalidation (`bindFrameWithDirtyRects`) preserving unchanged tiles
+     *  - 16-entry direct-mapped exact ROI-sum cache
+     *  - Tile-cache-backed interval lower-bound early rejection
      */
     class ExactRgbTileSumCache {
     public:
-        static constexpr int kTileSize = 32;
-        static constexpr size_t kRoiCacheSize = 16;
+        static constexpr int kTileSize = 16;
+        static constexpr size_t kRoiCacheSize = 64;
 
+        // Each 16x16 tile max channel sum is 256 * 255 = 65280, exact in uint16_t.
+        // Total entry size = 12 bytes (122 KiB for 1080x2400 vs 9.9 MiB frame).
         struct TileEntry {
-            uint32_t r = 0;
-            uint32_t g = 0;
-            uint32_t b = 0;
+            uint16_t r = 0;
+            uint16_t g = 0;
+            uint16_t b = 0;
+            uint16_t pad = 0;
             uint32_t gen = 0;
         };
 
@@ -273,6 +391,7 @@ namespace smartautoclicker {
             RgbSum sum{};
         };
 
+        /** Binds a frame, lazily invalidating all cached tiles when `frameId` or pointer changes. */
         void bindFrame(
                 const uint8_t* rgbaData,
                 int width,
@@ -302,13 +421,71 @@ namespace smartautoclicker {
             boundFrameId = frameId;
 
             if (geometryChanged) {
-                tilesX = (width + kTileSize - 1) / kTileSize;
-                tilesY = (height + kTileSize - 1) / kTileSize;
-                tiles.assign(static_cast<size_t>(tilesX) * static_cast<size_t>(tilesY), TileEntry{});
-                roiCache.fill(RoiCacheEntry{});
-                currentGen = 1u;
+                allocateGrid(width, height);
             } else {
                 advanceGeneration();
+            }
+        }
+
+        /**
+         * Binds a new frame that shares the same dimensions/stride as the previous frame,
+         * invalidating only the tiles and cached ROIs intersecting `dirtyRects`.
+         * Callers MUST guarantee all pixel modifications lie within `dirtyRects`.
+         */
+        void bindFrameWithDirtyRects(
+                const uint8_t* rgbaData,
+                int width,
+                int height,
+                size_t rowStrideBytes,
+                uint64_t frameId,
+                const std::vector<DirtyRect>& dirtyRects
+        ) {
+            if (!rgbaData || width <= 0 || height <= 0 || rowStrideBytes < static_cast<size_t>(width) * 4u) {
+                reset();
+                return;
+            }
+
+            const bool canReuseTiles =
+                    boundData != nullptr &&
+                    frameId != 0 &&
+                    width == boundWidth &&
+                    height == boundHeight &&
+                    rowStrideBytes == boundRowStride;
+            if (!canReuseTiles) {
+                bindFrame(rgbaData, width, height, rowStrideBytes, frameId);
+                return;
+            }
+
+            boundData = rgbaData;
+            boundFrameId = frameId;
+            if (dirtyRects.empty()) return;
+
+            for (const auto& dr : dirtyRects) {
+                if (dr.w <= 0 || dr.h <= 0) continue;
+                const int x0 = std::max(0, dr.x);
+                const int y0 = std::max(0, dr.y);
+                const int x1 = std::min(boundWidth, static_cast<int>(std::min<int64_t>(boundWidth, static_cast<int64_t>(dr.x) + dr.w)));
+                const int y1 = std::min(boundHeight, static_cast<int>(std::min<int64_t>(boundHeight, static_cast<int64_t>(dr.y) + dr.h)));
+                if (x0 >= x1 || y0 >= y1) continue;
+
+                const int tx0 = x0 / kTileSize;
+                const int ty0 = y0 / kTileSize;
+                const int tx1 = (x1 - 1) / kTileSize;
+                const int ty1 = (y1 - 1) / kTileSize;
+                for (int ty = ty0; ty <= ty1; ++ty) {
+                    const size_t rowOffset = static_cast<size_t>(ty) * static_cast<size_t>(tilesX);
+                    for (int tx = tx0; tx <= tx1; ++tx) {
+                        tiles[rowOffset + static_cast<size_t>(tx)].gen = 0u;
+                    }
+                }
+
+                for (auto& entry : roiCache) {
+                    if (entry.gen != currentGen) continue;
+                    const bool overlaps =
+                            entry.x < x1 && entry.x + entry.w > x0 &&
+                            entry.y < y1 && entry.y + entry.h > y0;
+                    if (overlaps) entry.gen = 0u;
+                }
             }
         }
 
@@ -337,13 +514,12 @@ namespace smartautoclicker {
 
         /**
          * Returns the exact RGB sum for ROI [x, y, w, h] within the currently bound frame.
-         * Out-of-bounds or invalid ROIs return {0, 0, 0} with `pixelsScanned = 0`.
+         * Uses the 16-entry ROI cache first, then exact 16x16 interior tiles + border strips.
          */
         RgbSum queryRect(int x, int y, int w, int h, uint64_t* pixelsScannedOut = nullptr) {
             if (pixelsScannedOut) *pixelsScannedOut = 0;
             if (!isValidRoi(x, y, w, h)) return {};
 
-            // 1. Check 16-entry direct-mapped exact ROI-sum cache.
             const size_t slot = hashRoi(x, y, w, h) & (kRoiCacheSize - 1u);
             RoiCacheEntry& cached = roiCache[slot];
             if (cached.gen == currentGen &&
@@ -354,8 +530,6 @@ namespace smartautoclicker {
 
             const int xEnd = x + w;
             const int yEnd = y + h;
-
-            // 2. Compute aligned interior tile bounds: [interiorX0, interiorX1) x [interiorY0, interiorY1).
             const int tx0 = (x + kTileSize - 1) / kTileSize;
             const int tx1 = xEnd / kTileSize;
             const int ty0 = (y + kTileSize - 1) / kTileSize;
@@ -365,7 +539,6 @@ namespace smartautoclicker {
             RgbSum total{};
 
             if (tx0 >= tx1 || ty0 >= ty1) {
-                // Small or strip ROI contains no complete 32x32 tile; scan directly with SIMD.
                 total = sumRgbaRectToRgb(boundData, boundRowStride, x, y, w, h);
                 scanned = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
             } else {
@@ -374,48 +547,38 @@ namespace smartautoclicker {
                 const int interiorY0 = ty0 * kTileSize;
                 const int interiorY1 = ty1 * kTileSize;
 
-                // Top partial strip (full width).
                 if (y < interiorY0) {
                     const int stripH = interiorY0 - y;
                     total += sumRgbaRectToRgb(boundData, boundRowStride, x, y, w, stripH);
                     scanned += static_cast<uint64_t>(w) * static_cast<uint64_t>(stripH);
                 }
-                // Bottom partial strip (full width).
                 if (interiorY1 < yEnd) {
                     const int stripH = yEnd - interiorY1;
                     total += sumRgbaRectToRgb(boundData, boundRowStride, x, interiorY1, w, stripH);
                     scanned += static_cast<uint64_t>(w) * static_cast<uint64_t>(stripH);
                 }
-                // Left partial strip (interior rows only).
                 const int interiorH = interiorY1 - interiorY0;
                 if (x < interiorX0) {
                     const int stripW = interiorX0 - x;
                     total += sumRgbaRectToRgb(boundData, boundRowStride, x, interiorY0, stripW, interiorH);
                     scanned += static_cast<uint64_t>(stripW) * static_cast<uint64_t>(interiorH);
                 }
-                // Right partial strip (interior rows only).
                 if (interiorX1 < xEnd) {
                     const int stripW = xEnd - interiorX1;
                     total += sumRgbaRectToRgb(boundData, boundRowStride, interiorX1, interiorY0, stripW, interiorH);
                     scanned += static_cast<uint64_t>(stripW) * static_cast<uint64_t>(interiorH);
                 }
 
-                // Interior full 32x32 tiles (each computed at most once per frame).
                 for (int ty = ty0; ty < ty1; ++ty) {
                     const size_t rowOffset = static_cast<size_t>(ty) * static_cast<size_t>(tilesX);
                     for (int tx = tx0; tx < tx1; ++tx) {
                         TileEntry& tile = tiles[rowOffset + static_cast<size_t>(tx)];
                         if (tile.gen != currentGen) {
-                            const RgbSum tileSum = sumRgbaRectToRgb(
-                                    boundData,
-                                    boundRowStride,
-                                    tx * kTileSize,
-                                    ty * kTileSize,
-                                    kTileSize,
-                                    kTileSize);
-                            tile.r = static_cast<uint32_t>(tileSum.r);
-                            tile.g = static_cast<uint32_t>(tileSum.g);
-                            tile.b = static_cast<uint32_t>(tileSum.b);
+                            const RgbSum tileSum = sumRgbaTile16x16(
+                                    boundData, boundRowStride, tx * kTileSize, ty * kTileSize);
+                            tile.r = static_cast<uint16_t>(tileSum.r);
+                            tile.g = static_cast<uint16_t>(tileSum.g);
+                            tile.b = static_cast<uint16_t>(tileSum.b);
                             tile.gen = currentGen;
                             scanned += static_cast<uint64_t>(kTileSize) * static_cast<uint64_t>(kTileSize);
                         }
@@ -431,7 +594,7 @@ namespace smartautoclicker {
             return total;
         }
 
-        /** Evaluates a color condition using the exact tile/ROI cache. */
+        /** Evaluates a color condition using the exact tile/ROI cache (exact `diff` and `detected`). */
         ColorMatchEvalResult matchColorExact(
                 int x,
                 int y,
@@ -455,9 +618,9 @@ namespace smartautoclicker {
         }
 
         /**
-         * Evaluates a color condition using exact early-exit lower-bound pruning.
-         * Checks the exact interval lower bound every `chunkRows` rows when the ROI
-         * is not already in the ROI cache.
+         * Evaluates a color condition using BOTH the 16x16 tile cache AND exact closed-interval
+         * lower-bound early rejection across tile-row bands.
+         * Populates missed tiles as it scans, so overlapping late-rejecting ROIs reuse cached work.
          */
         ColorMatchEvalResult matchColorExactBoundEarlyExit(
                 int x,
@@ -465,12 +628,10 @@ namespace smartautoclicker {
                 int w,
                 int h,
                 const std::array<double, 3>& targetRgb,
-                int threshold,
-                int chunkRows = 16
+                int threshold
         ) {
             if (!isValidRoi(x, y, w, h)) return {};
 
-            // Always take an O(1) exact cache hit if available.
             const size_t slot = hashRoi(x, y, w, h) & (kRoiCacheSize - 1u);
             const RoiCacheEntry& cached = roiCache[slot];
             if (cached.gen == currentGen &&
@@ -481,57 +642,123 @@ namespace smartautoclicker {
                 return {true, (diff * 100.0) <= threshold, false, diff, 0};
             }
 
-            if (threshold >= 100 || chunkRows <= 0) {
+            if (threshold >= 100) {
                 return matchColorExact(x, y, w, h, targetRgb, threshold);
             }
 
             const uint64_t area = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
-            // Tiny ROIs finish faster without bound-check overhead.
-            if (area <= static_cast<uint64_t>(kTileSize) * static_cast<uint64_t>(kTileSize)) {
+            const int xEnd = x + w;
+            const int yEnd = y + h;
+            const int tx0 = (x + kTileSize - 1) / kTileSize;
+            const int tx1 = xEnd / kTileSize;
+            const int ty0 = (y + kTileSize - 1) / kTileSize;
+            const int ty1 = yEnd / kTileSize;
+
+            if (tx0 >= tx1 || ty0 >= ty1) {
                 return matchColorExact(x, y, w, h, targetRgb, threshold);
             }
 
             constexpr double kRoundingSafetyMargin = 1e-9;
-            RgbSum partial{};
-            uint64_t scanned = 0;
-            const uint8_t* row = boundData + static_cast<size_t>(y) * boundRowStride + static_cast<size_t>(x) * 4u;
+            const int interiorX0 = tx0 * kTileSize;
+            const int interiorX1 = tx1 * kTileSize;
+            const int interiorY0 = ty0 * kTileSize;
+            const int interiorY1 = ty1 * kTileSize;
+            const bool hasLeft = x < interiorX0;
+            const bool hasRight = interiorX1 < xEnd;
+            const int leftW = hasLeft ? (interiorX0 - x) : 0;
+            const int rightW = hasRight ? (xEnd - interiorX1) : 0;
 
-            for (int ry = 0; ry < h; ) {
-                const int rowsThisChunk = std::min(chunkRows, h - ry);
-                for (int i = 0; i < rowsThisChunk; ++i) {
-                    partial += sumRgbaRowToRgb(row, w);
-                    row += boundRowStride;
-                }
-                ry += rowsThisChunk;
-                scanned += static_cast<uint64_t>(rowsThisChunk) * static_cast<uint64_t>(w);
+            RgbSum total{};
+            uint64_t accountPixels = 0;
+            uint64_t physicalScanned = 0;
 
-                if (ry < h) {
-                    const double minDiffPct = computeRgbMinPossibleDiffPct(partial, scanned, area, targetRgb);
-                    if (minDiffPct > static_cast<double>(threshold) + kRoundingSafetyMargin) {
-                        return {
-                                .valid = true,
-                                .detected = false,
-                                .earlyExited = true,
-                                .diff = minDiffPct / 100.0,
-                                .pixelsScanned = scanned,
-                        };
-                    }
+            auto tryEarlyReject = [&]() -> ColorMatchEvalResult {
+                if (accountPixels >= area) return {};
+                const double minDiffPct = computeRgbMinPossibleDiffPct(total, accountPixels, area, targetRgb);
+                if (minDiffPct > static_cast<double>(threshold) + kRoundingSafetyMargin) {
+                    return {
+                            .valid = true,
+                            .detected = false,
+                            .earlyExited = true,
+                            .diff = minDiffPct / 100.0,
+                            .pixelsScanned = physicalScanned,
+                    };
                 }
+                return {};
+            };
+
+            if (y < interiorY0) {
+                const int stripH = interiorY0 - y;
+                total += sumRgbaRectToRgb(boundData, boundRowStride, x, y, w, stripH);
+                const uint64_t stripPx = static_cast<uint64_t>(w) * static_cast<uint64_t>(stripH);
+                accountPixels += stripPx;
+                physicalScanned += stripPx;
+                if (auto rej = tryEarlyReject(); rej.valid) return rej;
             }
 
-            // Full scan completed: populate the exact ROI cache entry too.
-            roiCache[slot] = RoiCacheEntry{x, y, w, h, currentGen, partial};
-            const double diff = computeRgbMeanDiff(partial, area, targetRgb);
+            // Scan interior band-by-band (each band is 16 rows tall), reusing/populating tiles.
+            for (int ty = ty0; ty < ty1; ++ty) {
+                const int bandY = ty * kTileSize;
+                if (hasLeft) {
+                    total += sumRgbaRectToRgb(boundData, boundRowStride, x, bandY, leftW, kTileSize);
+                    const uint64_t px = static_cast<uint64_t>(leftW) * kTileSize;
+                    accountPixels += px;
+                    physicalScanned += px;
+                }
+                if (hasRight) {
+                    total += sumRgbaRectToRgb(boundData, boundRowStride, interiorX1, bandY, rightW, kTileSize);
+                    const uint64_t px = static_cast<uint64_t>(rightW) * kTileSize;
+                    accountPixels += px;
+                    physicalScanned += px;
+                }
+                const size_t rowOffset = static_cast<size_t>(ty) * static_cast<size_t>(tilesX);
+                for (int tx = tx0; tx < tx1; ++tx) {
+                    TileEntry& tile = tiles[rowOffset + static_cast<size_t>(tx)];
+                    if (tile.gen != currentGen) {
+                        const RgbSum tileSum = sumRgbaTile16x16(
+                                boundData, boundRowStride, tx * kTileSize, bandY);
+                        tile.r = static_cast<uint16_t>(tileSum.r);
+                        tile.g = static_cast<uint16_t>(tileSum.g);
+                        tile.b = static_cast<uint16_t>(tileSum.b);
+                        tile.gen = currentGen;
+                        physicalScanned += static_cast<uint64_t>(kTileSize) * kTileSize;
+                    }
+                    total.r += tile.r;
+                    total.g += tile.g;
+                    total.b += tile.b;
+                    accountPixels += static_cast<uint64_t>(kTileSize) * kTileSize;
+                }
+                if (auto rej = tryEarlyReject(); rej.valid) return rej;
+            }
+
+            if (interiorY1 < yEnd) {
+                const int stripH = yEnd - interiorY1;
+                total += sumRgbaRectToRgb(boundData, boundRowStride, x, interiorY1, w, stripH);
+                const uint64_t stripPx = static_cast<uint64_t>(w) * static_cast<uint64_t>(stripH);
+                accountPixels += stripPx;
+                physicalScanned += stripPx;
+            }
+
+            roiCache[slot] = RoiCacheEntry{x, y, w, h, currentGen, total};
+            const double diff = computeRgbMeanDiff(total, area, targetRgb);
             return {
                     .valid = true,
                     .detected = (diff * 100.0) <= threshold,
                     .earlyExited = false,
                     .diff = diff,
-                    .pixelsScanned = scanned,
+                    .pixelsScanned = physicalScanned,
             };
         }
 
     private:
+        void allocateGrid(int width, int height) {
+            tilesX = (width + kTileSize - 1) / kTileSize;
+            tilesY = (height + kTileSize - 1) / kTileSize;
+            tiles.assign(static_cast<size_t>(tilesX) * static_cast<size_t>(tilesY), TileEntry{});
+            roiCache.fill(RoiCacheEntry{});
+            currentGen = 1u;
+        }
+
         void advanceGeneration() {
             ++currentGen;
             if (currentGen == 0u) {

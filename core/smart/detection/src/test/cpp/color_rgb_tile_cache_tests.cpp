@@ -265,11 +265,11 @@ void testTileCacheExactParityAndEdgeCases() {
         cache.bindFrame(solid.data(), 64, 64, 64 * 4u, 99);
         const std::array<double, 3> exactBoundaryTarget{151.0, 151.0, 151.0}; // (51*3)/(255*3)*100 == 20.0 exactly
         const ColorMatchEvalResult eqExact = cache.matchColorExact(0, 0, 64, 64, exactBoundaryTarget, 20);
-        const ColorMatchEvalResult eqEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 20, 8);
+        const ColorMatchEvalResult eqEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 20);
         CHECK(eqExact.valid && eqExact.detected && eqExact.diff == 0.2);
         CHECK(eqEarly.valid && eqEarly.detected && !eqEarly.earlyExited && eqEarly.diff == 0.2);
         const ColorMatchEvalResult belowExact = cache.matchColorExact(0, 0, 64, 64, exactBoundaryTarget, 19);
-        const ColorMatchEvalResult belowEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 19, 8);
+        const ColorMatchEvalResult belowEarly = cache.matchColorExactBoundEarlyExit(0, 0, 64, 64, exactBoundaryTarget, 19);
         CHECK(belowExact.valid && !belowExact.detected);
         CHECK(belowEarly.valid && !belowEarly.detected);
     }
@@ -309,7 +309,7 @@ void testEarlyExitSoundness() {
         for (int threshold = 0; threshold <= 100; ++threshold) {
             cache.bindFrame(frame.data(), w, h, stride, frameId++);
             const RefResult ref = referenceMatchColorIntMean(frame.data(), stride, {0, 0, w, h}, target, threshold);
-            const ColorMatchEvalResult got = cache.matchColorExactBoundEarlyExit(0, 0, w, h, target, threshold, 8);
+            const ColorMatchEvalResult got = cache.matchColorExactBoundEarlyExit(0, 0, w, h, target, threshold);
             CHECK(got.valid);
             CHECK(got.detected == ref.detected);
             if (got.earlyExited) {
@@ -337,7 +337,7 @@ void testEarlyExitSoundness() {
         const int threshold = static_cast<int>(rng() % 101u);
         cache.bindFrame(randFrame.data(), w, h, stride, frameId++);
         const RefResult ref = referenceMatchColorIntMean(randFrame.data(), stride, {rx, ry, rw, rh}, target, threshold);
-        const ColorMatchEvalResult got = cache.matchColorExactBoundEarlyExit(rx, ry, rw, rh, target, threshold, 8);
+        const ColorMatchEvalResult got = cache.matchColorExactBoundEarlyExit(rx, ry, rw, rh, target, threshold);
         CHECK(got.valid);
         CHECK(got.detected == ref.detected);
         if (got.earlyExited) {

@@ -38,6 +38,8 @@ extern "C" {
     JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateTextsNative(JNIEnv *env, jobject self);
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateMetricsNative(JNIEnv *env, jobject self);
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage(JNIEnv *env, jobject self, jobject screenBitmap);
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setColorMatchModeNative(JNIEnv *env, jobject self, jint mode);
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearColorCacheNative(JNIEnv *env, jobject self);
 }
 
 static const JNINativeMethod methods[] = {
@@ -52,7 +54,9 @@ static const JNINativeMethod methods[] = {
         {"getLastOcrRecognizedTextNative", "()Ljava/lang/String;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrRecognizedTextNative},
         {"getLastOcrCandidateTextsNative", "()[Ljava/lang/String;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateTextsNative},
         {"getLastOcrCandidateMetricsNative", "()[D", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateMetricsNative},
-        {"releaseScreenImage", "(Landroid/graphics/Bitmap;)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage}
+        {"releaseScreenImage", "(Landroid/graphics/Bitmap;)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage},
+        {"setColorMatchModeNative", "(I)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setColorMatchModeNative},
+        {"clearColorCacheNative", "()V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearColorCacheNative}
 };
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {

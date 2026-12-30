@@ -27,10 +27,12 @@ using namespace smartautoclicker;
 
 
 void ColorMatcher::reset() {
+    std::lock_guard<std::mutex> lock(stateMutex);
     currentMatchingResult.reset();
 }
 
 void ColorMatcher::setMode(ColorMatchMode newMode) {
+    std::lock_guard<std::mutex> lock(stateMutex);
     if (mode == newMode) return;
     mode = newMode;
     if (mode == ColorMatchMode::Baseline) {
@@ -38,11 +40,43 @@ void ColorMatcher::setMode(ColorMatchMode newMode) {
     }
 }
 
+ColorMatchMode ColorMatcher::getMode() const {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return mode;
+}
+
 void ColorMatcher::clearCache() {
+    std::lock_guard<std::mutex> lock(stateMutex);
     tileCache.reset();
 }
 
+size_t ColorMatcher::getCacheMemoryBytes() const {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return tileCache.memoryBytes();
+}
+
+void ColorMatcher::invalidateDirtyRects(
+        const ScreenImage& screenImage,
+        const std::vector<DirtyRect>& dirtyRects
+) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (mode == ColorMatchMode::Baseline) return;
+    const cv::Mat& colorMat = screenImage.getColorMat();
+    if (colorMat.empty() || colorMat.type() != CV_8UC4) {
+        tileCache.reset();
+        return;
+    }
+    tileCache.bindFrameWithDirtyRects(
+            colorMat.data,
+            colorMat.cols,
+            colorMat.rows,
+            colorMat.step,
+            screenImage.getFrameId(),
+            dirtyRects);
+}
+
 ColorMatchingResult *ColorMatcher::getMatchingResults() {
+    std::lock_guard<std::mutex> lock(stateMutex);
     return &currentMatchingResult;
 }
 
@@ -63,6 +97,7 @@ void ColorMatcher::matchColor(
         const cv::Rect& detectionArea,
         int threshold
 ) {
+    std::lock_guard<std::mutex> lock(stateMutex);
     if (mode != ColorMatchMode::Baseline) {
         const cv::Mat& colorMat = screenImage.getColorMat();
         if (!colorMat.empty() && colorMat.type() == CV_8UC4) {

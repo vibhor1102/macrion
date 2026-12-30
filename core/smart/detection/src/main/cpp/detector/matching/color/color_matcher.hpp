@@ -18,6 +18,8 @@
 #ifndef MACRION_COLOR_MATCHER_HPP
 #define MACRION_COLOR_MATCHER_HPP
 
+#include <mutex>
+
 #include "color_matching_result.hpp"
 #include "color_rgb_tile_cache.hpp"
 #include "../../images/condition_image.hpp"
@@ -28,6 +30,7 @@ namespace smartautoclicker {
     class ColorMatcher {
 
     private:
+        mutable std::mutex stateMutex;
         ColorMatchingResult currentMatchingResult;
         ColorMatchMode mode = ColorMatchMode::Baseline;
         ExactRgbTileSumCache tileCache;
@@ -35,9 +38,12 @@ namespace smartautoclicker {
     public:
         void reset();
         void setMode(ColorMatchMode newMode);
-        [[nodiscard]] ColorMatchMode getMode() const { return mode; }
+        [[nodiscard]] ColorMatchMode getMode() const;
         void clearCache();
-        [[nodiscard]] size_t getCacheMemoryBytes() const { return tileCache.memoryBytes(); }
+        [[nodiscard]] size_t getCacheMemoryBytes() const;
+        void invalidateDirtyRects(
+                const ScreenImage& screenImage,
+                const std::vector<DirtyRect>& dirtyRects);
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
         void matchColor(
                 const ScreenImage& screenImage,
