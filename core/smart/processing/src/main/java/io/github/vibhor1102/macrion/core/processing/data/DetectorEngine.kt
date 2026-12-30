@@ -103,6 +103,12 @@ class DetectorEngine @Inject constructor(
     private var activeScreenEvents: List<ScreenEvent> = emptyList()
     /** Detect the condition images on the screen image. */
     private var imageDetector: ImageDetector? = null
+    /** Retained detector reused across pause/resume and scenario switches when warm session mode is enabled. */
+    private var warmDetector: ImageDetector? = null
+    /** Exact OCR model set currently loaded inside [imageDetector] or [warmDetector]. */
+    private var loadedOcrSignature: OcrModelSignature? = null
+    /** Scaled capture dimensions matching the templates currently cached in the retained detector. */
+    private var warmScaledScreenSize: Point? = null
     private var onProcessingReleased: (() -> Unit)? = null
 
     private val recordingLock = Any()
@@ -251,12 +257,47 @@ class DetectorEngine @Inject constructor(
             processingScope ?: return false
         }
 
-        if (displayRecorder.isCaptureAreaIncompatible()) return false
-        val detector = imageDetectorFactory()
+        val warmMode = settingsRepository.isWarmDetectionSessionEnabled()
+        val staleWarmDetector: ImageDetector?
+        val reusedDetector: ImageDetector?
+        synchronized(recordingLock) {
+            if (_state.value != DetectorState.RECORDING || isRecordingStopPending) return false
+            if (processingScope == null) return false
+            if (warmMode) {
+                reusedDetector = warmDetector
+                warmDetector = null
+                staleWarmDetector = null
+            } else {
+                reusedDetector = null
+                staleWarmDetector = warmDetector
+                warmDetector = null
+                loadedOcrSignature = null
+                warmScaledScreenSize = null
+            }
+        }
+        staleWarmDetector?.close()
+
+        if (displayRecorder.isCaptureAreaIncompatible()) {
+            if (reusedDetector != null) {
+                synchronized(recordingLock) {
+                    if (warmMode && !isRecordingStopPending && warmDetector == null) {
+                        warmDetector = reusedDetector
+                    } else {
+                        reusedDetector.close()
+                    }
+                }
+            }
+            return false
+        }
+        val detector = reusedDetector ?: imageDetectorFactory()
 
         synchronized(recordingLock) {
             if (processingScope !== scope || _state.value != DetectorState.RECORDING || isRecordingStopPending) {
                 detector?.close()
+                if (reusedDetector != null) {
+                    loadedOcrSignature = null
+                    warmScaledScreenSize = null
+                }
                 return false
             }
             if (detector == null) {
@@ -268,24 +309,47 @@ class DetectorEngine @Inject constructor(
             imageDetector = detector
             this.onProcessingReleased = onProcessingReleased
             val setupJob = scope.newProcessingJob {
-                // Setup native detector
-                detector.init()
-                currentCoroutineContext().ensureActive()
+                // Setup native detector only when freshly created.
+                if (reusedDetector == null) {
+                    detector.init()
+                    currentCoroutineContext().ensureActive()
+                }
 
-                val ocrModelsLoaded = detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)
+                val requiredOcr = resolveRequiredOcrModels(ocrModelsRepository, screenEvents)
                 currentCoroutineContext().ensureActive()
-                if (!ocrModelsLoaded) {
+                if (requiredOcr == null) {
                     attemptCaptureStep("close the detector after OCR setup failed") { detector.close() }
                     imageDetector = null
+                    loadedOcrSignature = null
+                    warmScaledScreenSize = null
                     releaseProcessingOwner()
                     synchronized(recordingLock) {
                         _state.compareAndSet(DetectorState.STARTING_DETECTION, DetectorState.ERROR_OCR_MODEL_NOT_FOUND)
                     }
                     return@newProcessingJob
                 }
+                if (!requiredOcr.isEmpty && loadedOcrSignature?.covers(requiredOcr) != true) {
+                    val ocrModelsLoaded = detector.loadTextDetectionModels(
+                        requiredOcr.detectionPath,
+                        requiredOcr.recognitionPaths,
+                    )
+                    currentCoroutineContext().ensureActive()
+                    if (!ocrModelsLoaded) {
+                        attemptCaptureStep("close the detector after OCR setup failed") { detector.close() }
+                        imageDetector = null
+                        loadedOcrSignature = null
+                        warmScaledScreenSize = null
+                        releaseProcessingOwner()
+                        synchronized(recordingLock) {
+                            _state.compareAndSet(DetectorState.STARTING_DETECTION, DetectorState.ERROR_OCR_MODEL_NOT_FOUND)
+                        }
+                        return@newProcessingJob
+                    }
+                    loadedOcrSignature = requiredOcr
+                }
 
-                // Clear image cache and compute scaling info for detection
-                bitmapRepository.clearCache()
+                // Clear image cache only when not reusing a warm detection session.
+                if (!warmMode) bitmapRepository.clearCache()
 
                 // Set the display projection to the scaled size
                 val display = displayConfigManager.displayConfig
@@ -294,7 +358,16 @@ class DetectorEngine @Inject constructor(
                     quality = scenario.detectionQuality.toDouble(),
                     screenEvents = screenEvents,
                 )
-                displayRecorder.resizeDisplay(display, scaledScreenSize)
+                if (warmMode) {
+                    displayRecorder.resizeDisplayIfNeeded(display, scaledScreenSize)
+                    if (warmScaledScreenSize != null && warmScaledScreenSize != scaledScreenSize) {
+                        detector.clearPreparedTemplates()
+                    }
+                    warmScaledScreenSize = Point(scaledScreenSize)
+                } else {
+                    displayRecorder.resizeDisplay(display, scaledScreenSize)
+                    warmScaledScreenSize = null
+                }
                 activeScreenEvents = screenEvents
                 applyCacheBudgets(detector, scaledScreenSize, screenEvents)
                 currentCoroutineContext().ensureActive()
@@ -349,6 +422,7 @@ class DetectorEngine @Inject constructor(
                         _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
                             displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible()
                     },
+                    preservePreparedTemplates = warmMode,
                 )
                 currentCoroutineContext().ensureActive()
                 scenarioProcessor?.onScenarioStart(context)
@@ -423,6 +497,8 @@ class DetectorEngine @Inject constructor(
             if (scenarioProcessor != null) {
                 applyCacheBudgets(imageDetector, scaledScreenSize, activeScreenEvents)
             }
+            warmDetector?.clearPreparedTemplates()
+            warmScaledScreenSize = null
             scenarioProcessor?.onCaptureGeometryChanged()
         }
         synchronized(recordingLock) {
@@ -472,11 +548,16 @@ class DetectorEngine @Inject constructor(
     private suspend fun finishDetectionStop() {
         Log.i(TAG, "stopDetection")
 
-        releaseProcessingResources()
-        val displayRestored = !isRecordingStopPending && attemptCaptureStep("restore capture size") {
-            displayRecorder.resizeDisplay(displayConfigManager.displayConfig)
+        val keepWarm = settingsRepository.isWarmDetectionSessionEnabled() && !isRecordingStopPending
+        releaseProcessingResources(keepDetectorWarm = keepWarm)
+        val displayRestored = if (keepWarm || isRecordingStopPending) {
+            true
+        } else {
+            attemptCaptureStep("restore capture size") {
+                displayRecorder.resizeDisplay(displayConfigManager.displayConfig)
+            }
         }
-        resetBitmapCache()
+        if (!keepWarm) resetBitmapCache()
 
         synchronized(recordingLock) {
             processingShutdownJob = null
@@ -534,11 +615,23 @@ class DetectorEngine @Inject constructor(
         }
     }
 
-    private suspend fun releaseProcessingResources() {
+    private suspend fun releaseProcessingResources(keepDetectorWarm: Boolean = false) {
         processingJob?.cancelAndJoin()
         processingJob = null
-        attemptCaptureStep("close the image detector") { imageDetector?.close() }
+        val activeDetector = imageDetector
         imageDetector = null
+        if (keepDetectorWarm && activeDetector != null && !isRecordingStopPending) {
+            warmDetector?.let { previous -> attemptCaptureStep("close previous warm detector") { previous.close() } }
+            warmDetector = activeDetector
+        } else {
+            attemptCaptureStep("close the image detector") { activeDetector?.close() }
+            if (!keepDetectorWarm) {
+                warmDetector?.let { previous -> attemptCaptureStep("close warm image detector") { previous.close() } }
+                warmDetector = null
+                loadedOcrSignature = null
+                warmScaledScreenSize = null
+            }
+        }
         attemptCaptureStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
         scenarioProcessor = null
         activeScreenEvents = emptyList()

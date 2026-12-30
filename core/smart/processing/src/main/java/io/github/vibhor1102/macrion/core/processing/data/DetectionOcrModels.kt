@@ -23,11 +23,33 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 
-/** Load the recognition models needed by this scenario before processing frames. */
-internal suspend fun ImageDetector.loadRequiredOcrModels(
+/** Resolved OCR model paths required by a scenario's text/number conditions. */
+internal data class OcrModelSignature(
+    val detectionPath: String,
+    val recognitionPaths: Map<String, String>,
+) {
+    val isEmpty: Boolean get() = recognitionPaths.isEmpty()
+
+    /** True when every alphabet and exact model path in [required] is already loaded. */
+    fun covers(required: OcrModelSignature): Boolean =
+        required.isEmpty || (
+            detectionPath == required.detectionPath &&
+                required.recognitionPaths.all { (id, path) -> recognitionPaths[id] == path }
+            )
+
+    companion object {
+        val EMPTY = OcrModelSignature(detectionPath = "", recognitionPaths = emptyMap())
+    }
+}
+
+/**
+ * Resolve the exact OCR detection/recognition model paths required by [screenEvents].
+ * Returns [OcrModelSignature.EMPTY] if the scenario has no OCR conditions, or null if any required model is missing.
+ */
+internal suspend fun resolveRequiredOcrModels(
     models: OCRModelsRepository,
     screenEvents: List<ScreenEvent>,
-): Boolean {
+): OcrModelSignature? {
     val requiredAlphabets = buildSet {
         for (event in screenEvents) {
             for (condition in event.conditions) {
@@ -39,7 +61,7 @@ internal suspend fun ImageDetector.loadRequiredOcrModels(
             }
         }
     }
-    if (requiredAlphabets.isEmpty()) return true
+    if (requiredAlphabets.isEmpty()) return OcrModelSignature.EMPTY
 
     val detectionPath = models.getDetectionModelPath()
     val recognitionPaths = buildMap {
@@ -51,10 +73,20 @@ internal suspend fun ImageDetector.loadRequiredOcrModels(
     if (detectionPath.isNullOrEmpty() || recognitionPaths.size != requiredAlphabets.size) {
         Log.e(TAG, "Can't start detection, OCR models config is invalid. " +
                 "Detection:$detectionPath; Recognition:$recognitionPaths")
-        return false
+        return null
     }
 
-    return loadTextDetectionModels(detectionPath, recognitionPaths)
+    return OcrModelSignature(detectionPath, recognitionPaths)
+}
+
+/** Load the recognition models needed by this scenario before processing frames. */
+internal suspend fun ImageDetector.loadRequiredOcrModels(
+    models: OCRModelsRepository,
+    screenEvents: List<ScreenEvent>,
+): Boolean {
+    val required = resolveRequiredOcrModels(models, screenEvents) ?: return false
+    if (required.isEmpty) return true
+    return loadTextDetectionModels(required.detectionPath, required.recognitionPaths)
 }
 
 private const val TAG = "DetectorEngine"

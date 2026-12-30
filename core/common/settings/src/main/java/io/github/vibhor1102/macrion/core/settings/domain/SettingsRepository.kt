@@ -52,6 +52,13 @@ interface SettingsRepository {
     fun isInputBlockWorkaroundEnabled(): Boolean
     fun toggleInputBlockWorkaround()
 
+    /**
+     * Opt-in (default-off) experiment: keep the active native detector, loaded OCR models,
+     * prepared template cache, scaled ImageReader, and decoded condition bitmaps warm across
+     * pause/resume, preview, and scenario switches while MediaProjection remains active.
+     */
+    fun isWarmDetectionSessionEnabled(): Boolean = false
+
     val toolbarScalePercentFlow: Flow<Int>
     fun getToolbarScalePercent(): Int
     fun setToolbarScalePercent(percent: Int)
