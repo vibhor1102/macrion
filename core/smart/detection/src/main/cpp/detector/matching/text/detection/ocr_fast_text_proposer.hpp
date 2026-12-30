@@ -24,8 +24,11 @@ struct FastTextProposerConfig {
     int maxWorkingSide = 960;
     /** Minimum horizontal gradient (|I(x+1)-I(x-1)|) to mark a vertical stroke edge. */
     int edgeThreshold = 42;
-    /** Maximum horizontal gap (in working pixels) bridged inside a single text line. */
-    int horizontalGapPx = 36;
+    /**
+     * Maximum horizontal gap (in working pixels) bridged inside a single text line.
+     * When <= 0, scales automatically with working width (clamped to [22, 36]).
+     */
+    int horizontalGapPx = 0;
     /** Minimum horizontal stroke-edge count required to reject solid borders/single bars. */
     int minHorizontalEdges = 6;
     /** Minimum edge density (edgePixels / (boxW * boxH)) to reject huge sparse frames. */
@@ -62,6 +65,7 @@ struct FastTextProposerWorkspace {
     cv::Mat stats;
     cv::Mat centroids;
     std::vector<int> rowEdges;
+    std::vector<cv::Rect> splitBoxes;
 };
 
 /**
@@ -89,13 +93,14 @@ inline FastTextProposerOutput proposeFastTextLines(
     const int srcW = rgbImage.cols;
     const int srcH = rgbImage.rows;
     const int longest = std::max(srcW, srcH);
+    const int maxSide = std::max(4, cfg.maxWorkingSide);
 
     // Choose integer stride when possible for fast fused sampling; otherwise compute target size.
     int workW = srcW;
     int workH = srcH;
     int stride = 1;
-    if (longest > cfg.maxWorkingSide) {
-        stride = (longest + cfg.maxWorkingSide - 1) / cfg.maxWorkingSide;
+    if (longest > maxSide) {
+        stride = (longest + maxSide - 1) / maxSide;
         workW = std::max(4, srcW / stride);
         workH = std::max(4, srcH / stride);
     }
@@ -112,7 +117,9 @@ inline FastTextProposerOutput proposeFastTextLines(
     // stroke-edge detection (works for both dark-on-light and light-on-dark themes while
     // ignoring horizontal borders/gradients), and 1D row-wise run-length smearing.
     const int thr = cfg.edgeThreshold;
-    const int gap = std::max(1, cfg.horizontalGapPx);
+    const int gap = (cfg.horizontalGapPx > 0)
+            ? cfg.horizontalGapPx
+            : std::clamp(workW / 28, 22, 36);
     int64_t totalEdges = 0;
 
     for (int y = 0; y < workH; ++y) {
@@ -139,19 +146,21 @@ inline FastTextProposerOutput proposeFastTextLines(
         sRow[0] = 0;
         sRow[workW - 1] = 0;
 
-        int lastEdgeX = -100000;
+        bool hasLastEdge = false;
+        int lastEdgeX = 0;
         for (int x = 1; x < workW - 1; ++x) {
             const int dx = std::abs(static_cast<int>(gRow[x + 1]) - static_cast<int>(gRow[x - 1]));
             if (dx >= thr) {
                 eRow[x] = 1;
                 ++totalEdges;
-                if (x - lastEdgeX <= gap) {
+                if (hasLastEdge && x - lastEdgeX <= gap) {
                     const int fillStart = std::max(0, lastEdgeX);
                     std::fill(sRow + fillStart, sRow + x + 1, static_cast<uint8_t>(255));
                 } else {
                     sRow[x] = 255;
                 }
                 lastEdgeX = x;
+                hasLastEdge = true;
             } else {
                 eRow[x] = 0;
                 sRow[x] = 0;
@@ -200,8 +209,21 @@ inline FastTextProposerOutput proposeFastTextLines(
             } else if (!active && start >= 0) {
                 const int subH = ry - start;
                 if (subH >= cfg.minLineHeight) {
-                    emitted.emplace_back(bx, by + start, bw, subH);
-                    ++subCount;
+                    int subMinX = bx + bw;
+                    int subMaxX = bx - 1;
+                    for (int sy = by + start; sy < by + ry; ++sy) {
+                        const uint8_t* eRow = ws.edgeMask.data() + static_cast<size_t>(sy) * workW;
+                        for (int sx = bx; sx < bx + bw; ++sx) {
+                            if (eRow[sx]) {
+                                if (sx < subMinX) subMinX = sx;
+                                if (sx > subMaxX) subMaxX = sx;
+                            }
+                        }
+                    }
+                    if (subMaxX >= subMinX) {
+                        emitted.emplace_back(subMinX, by + start, subMaxX - subMinX + 1, subH);
+                        ++subCount;
+                    }
                 }
                 start = -1;
             }
@@ -267,19 +289,22 @@ inline FastTextProposerOutput proposeFastTextLines(
             continue;
         }
 
-        std::vector<cv::Rect> split;
-        splitStackedComponent(tx, ty, tw, th, split);
-        for (const auto& sb : split) {
+        ws.splitBoxes.clear();
+        splitStackedComponent(tx, ty, tw, th, ws.splitBoxes);
+        for (const auto& sb : ws.splitBoxes) {
             if (sb.height < cfg.minLineHeight || sb.width < cfg.minLineWidth) continue;
             totalProposedArea += static_cast<int64_t>(sb.width) * static_cast<int64_t>(sb.height);
             workBoxes.push_back(sb);
         }
     }
 
+    if (hadOversizedBlob) {
+        out.status = FastTextProposerStatus::ClutteredFallback;
+        return out;
+    }
+
     if (workBoxes.empty()) {
-        out.status = hadOversizedBlob
-                ? FastTextProposerStatus::ClutteredFallback
-                : FastTextProposerStatus::EmptyFallback;
+        out.status = FastTextProposerStatus::EmptyFallback;
         return out;
     }
 

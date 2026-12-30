@@ -54,7 +54,9 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
         lastProposerStatus = proposed.status;
         if (fastPathMode == TextDetectorFastPathMode::FastProposerOnly ||
             proposed.status == FastTextProposerStatus::Ok) {
-            return formatResults(rgbScreenCrop, proposed.boxes);
+            auto results = formatResults(rgbScreenCrop, proposed.boxes);
+            saveCrops(results);
+            return results;
         }
         // Hybrid fallback: fall through to DBNet below when proposer signals empty/cluttered.
     }

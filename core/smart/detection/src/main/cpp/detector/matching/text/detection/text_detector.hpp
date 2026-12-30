@@ -102,7 +102,7 @@ namespace smartautoclicker {
         /** NCNN text detector.*/
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
 
-        /** Opt-in fast-path state (default-OFF: Baseline). */
+        /** Opt-in fast-path state (default-OFF: Baseline). Not thread-safe across concurrent calls. */
         TextDetectorFastPathMode fastPathMode = TextDetectorFastPathMode::Baseline;
         FastTextProposerConfig fastProposerConfig{};
         FastTextProposerStatus lastProposerStatus = FastTextProposerStatus::Ok;

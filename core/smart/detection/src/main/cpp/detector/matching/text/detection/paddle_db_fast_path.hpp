@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include <net.h>
@@ -24,7 +26,6 @@ namespace smartautoclicker {
 struct PaddleDbFastWorkspace {
     cv::Mat resized;
     cv::Mat rawBinary;
-    cv::Mat morphTemp;
     cv::Mat binary;
     cv::Mat maskScratch;
     std::vector<cv::Point> shiftedContour;
@@ -54,6 +55,9 @@ inline ncnn::Mat paddleDbBuildNormalizedInput(
         const cv::Mat& rgbScreenCrop,
         const PaddleDbCenteredLayout& layout,
         PaddleDbFastWorkspace& ws) {
+    if (rgbScreenCrop.empty() || rgbScreenCrop.type() != CV_8UC3) {
+        throw std::invalid_argument("paddleDbBuildNormalizedInput requires a non-empty CV_8UC3 image");
+    }
     const cv::Size resizedSize(layout.resizedWidth, layout.resizedHeight);
     const cv::Mat* src = &rgbScreenCrop;
     if (rgbScreenCrop.cols != layout.resizedWidth || rgbScreenCrop.rows != layout.resizedHeight) {
@@ -192,7 +196,7 @@ inline bool paddleDbContourPassesMaxScore(
 
     // Fast-reject: if the unmasked ROI max is already below minScore,
     // the polygon-masked max cannot possibly pass.
-    float unmaskedMax = -1e30f;
+    float unmaskedMax = -std::numeric_limits<float>::infinity();
     for (int y = 0; y < scoreROI.rows; ++y) {
         const float* row = scoreROI.ptr<float>(y);
         for (int x = 0; x < scoreROI.cols; ++x) {
@@ -208,8 +212,9 @@ inline bool paddleDbContourPassesMaxScore(
     for (const auto& p : contour) {
         ws.shiftedContour.emplace_back(p.x - expandedBox.x, p.y - expandedBox.y);
     }
-    const std::vector<std::vector<cv::Point>> poly = {ws.shiftedContour};
-    cv::fillPoly(ws.maskScratch, poly, cv::Scalar(255));
+    const cv::Point* polyPts = ws.shiftedContour.data();
+    const int nPolyPts = static_cast<int>(ws.shiftedContour.size());
+    cv::fillPoly(ws.maskScratch, &polyPts, &nPolyPts, 1, cv::Scalar(255));
 
     for (int y = 0; y < scoreROI.rows; ++y) {
         const float* s = scoreROI.ptr<float>(y);
@@ -239,8 +244,9 @@ inline void paddleDbCollectRawPointsInContour(
     for (const auto& p : contour) {
         ws.shiftedContour.emplace_back(p.x - contourBounds.x, p.y - contourBounds.y);
     }
-    const std::vector<std::vector<cv::Point>> poly = {ws.shiftedContour};
-    cv::fillPoly(ws.maskScratch, poly, cv::Scalar(255));
+    const cv::Point* polyPts = ws.shiftedContour.data();
+    const int nPolyPts = static_cast<int>(ws.shiftedContour.size());
+    cv::fillPoly(ws.maskScratch, &polyPts, &nPolyPts, 1, cv::Scalar(255));
 
     const cv::Mat rawROI = rawBinary(contourBounds);
     for (int y = 0; y < contourBounds.height; ++y) {
