@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -21,9 +22,15 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
-internal class ScreenshotStorage @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+internal class ScreenshotStorage internal constructor(
+    private val context: Context,
+    /** Experimental default-off 64 KiB buffering around ContentResolver/file JPEG writes. */
+    private val bufferedWriteEnabled: Boolean = false,
 ) {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+    ) : this(context = context, bufferedWriteEnabled = false)
+
     private val resolver get() = context.contentResolver
 
     fun save(bitmap: Bitmap, folderUri: String?) {
@@ -111,7 +118,10 @@ internal class ScreenshotStorage @Inject constructor(
     }
 
     private fun compressJpeg(bitmap: Bitmap, output: OutputStream) {
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) throw IOException("Could not encode screenshot")
+        val target = if (bufferedWriteEnabled) BufferedOutputStream(output, JPEG_WRITE_BUFFER_BYTES) else output
+        val encoded = bitmap.compress(Bitmap.CompressFormat.JPEG, 90, target)
+        if (!encoded) throw IOException("Could not encode screenshot")
+        if (bufferedWriteEnabled) target.flush()
     }
 
     private inline fun removeFailedScreenshot(remove: () -> Boolean) {
@@ -124,4 +134,5 @@ internal class ScreenshotStorage @Inject constructor(
 }
 
 private const val JPEG_MIME_TYPE = "image/jpeg"
+private const val JPEG_WRITE_BUFFER_BYTES = 64 * 1024
 private const val TAG = "ScreenshotStorage"

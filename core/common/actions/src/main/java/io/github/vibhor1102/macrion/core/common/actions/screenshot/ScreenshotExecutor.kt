@@ -26,28 +26,69 @@ import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class ScreenshotExecutor @Inject constructor(
+internal class ScreenshotExecutor internal constructor(
     private val storage: ScreenshotStorage,
-    @param:Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
+    ioDispatcher: CoroutineDispatcher,
     private val displayRecorder: DisplayRecorder,
     private val settingsRepository: SettingsRepository,
+    /**
+     * Experimental default-off pipelined write mode. When enabled, rate limiting, slot backpressure,
+     * and frame copying remain synchronous while JPEG encoding and storage IPC run asynchronously.
+     */
+    private val asyncSaveEnabled: Boolean = false,
+    private val onAsyncSaveFailed: ((folderUri: String?, error: Exception) -> Unit)? = null,
 ) {
+    @Inject constructor(
+        storage: ScreenshotStorage,
+        @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
+        displayRecorder: DisplayRecorder,
+        settingsRepository: SettingsRepository,
+    ) : this(
+        storage = storage,
+        ioDispatcher = ioDispatcher,
+        displayRecorder = displayRecorder,
+        settingsRepository = settingsRepository,
+        asyncSaveEnabled = false,
+        onAsyncSaveFailed = null,
+    )
+
     private val saveScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val captureSlots = Semaphore(MAX_IN_FLIGHT_CAPTURES)
     private val captureTimestamps = ArrayDeque<Long>()
+    private val inFlightSaves: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+
+    private val _asyncSavesAccepted = AtomicLong(0L)
+    private val _asyncSavesSucceeded = AtomicLong(0L)
+    private val _asyncSavesFailed = AtomicLong(0L)
+
+    internal val asyncSavesAccepted: Long get() = _asyncSavesAccepted.get()
+    internal val asyncSavesSucceeded: Long get() = _asyncSavesSucceeded.get()
+    internal val asyncSavesFailed: Long get() = _asyncSavesFailed.get()
 
     fun resetState() {
         synchronized(captureTimestamps) {
             captureTimestamps.clear()
+        }
+    }
+
+    /** Wait for all accepted background screenshot saves to finish encoding and writing. */
+    internal suspend fun awaitPendingSaves() {
+        while (inFlightSaves.isNotEmpty()) {
+            inFlightSaves.toList().joinAll()
         }
     }
 
@@ -69,8 +110,12 @@ internal class ScreenshotExecutor @Inject constructor(
             }
 
             // Playback can stop while a provider is still writing the captured image.
-            val saving = saveScope.async { saveScreenshot(screenshot, folderUri) }
+            val saving = saveScope.async(start = CoroutineStart.LAZY) {
+                saveScreenshot(screenshot, folderUri, reportAsyncFailure = asyncSaveEnabled)
+            }
+            inFlightSaves.add(saving)
             saving.invokeOnCompletion {
+                inFlightSaves.remove(saving)
                 try {
                     screenshot.recycle()
                 } finally {
@@ -78,20 +123,32 @@ internal class ScreenshotExecutor @Inject constructor(
                 }
             }
             saveOwnsSlot = true
+            if (asyncSaveEnabled) _asyncSavesAccepted.incrementAndGet()
+            saving.start()
+            if (asyncSaveEnabled) return ScreenshotCaptureResult.SAVED
             return saving.await()
         } finally {
             if (!saveOwnsSlot) captureSlots.release()
         }
     }
 
-    private fun saveScreenshot(screenshot: Bitmap, folderUri: String?): ScreenshotCaptureResult =
+    private fun saveScreenshot(
+        screenshot: Bitmap,
+        folderUri: String?,
+        reportAsyncFailure: Boolean,
+    ): ScreenshotCaptureResult =
         try {
             storage.save(screenshot, folderUri)
+            if (reportAsyncFailure) _asyncSavesSucceeded.incrementAndGet()
             ScreenshotCaptureResult.SAVED
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             Log.e(TAG, "Failed to save screenshot", error)
+            if (reportAsyncFailure) {
+                _asyncSavesFailed.incrementAndGet()
+                onAsyncSaveFailed?.invoke(folderUri, error)
+            }
             ScreenshotCaptureResult.FAILED
         }
 
