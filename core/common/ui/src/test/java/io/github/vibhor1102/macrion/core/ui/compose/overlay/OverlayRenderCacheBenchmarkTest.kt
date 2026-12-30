@@ -173,21 +173,39 @@ class OverlayRenderCacheBenchmarkTest {
         }
         warmupCache.clear()
 
-        // Interleaved baseline measurement.
-        val baselineStartNs = System.nanoTime()
-        for (i in 0 until measuredFrames) {
-            val p = (i % 60) / 60f
-            val s = 0.75f + 0.25f * p
-            drawScope.draw(density, LayoutDirection.Ltr, canvas, size) {
-                drawScene(previews, badges, p, s, cache = null)
+        // Interleaved alternating rounds (10 rounds x 60 frames = 600 frames per path) with stats disabled.
+        val rounds = 10
+        val framesPerRound = 60
+        check(rounds * framesPerRound == measuredFrames)
+        val timedCache = OverlayDrawFrameCache(stats = null)
+        var baselineTotalNs = 0L
+        var cachedTotalNs = 0L
+        for (round in 0 until rounds) {
+            val baseStart = System.nanoTime()
+            for (i in 0 until framesPerRound) {
+                val p = i / 60f
+                val s = 0.75f + 0.25f * p
+                drawScope.draw(density, LayoutDirection.Ltr, canvas, size) {
+                    drawScene(previews, badges, p, s, cache = null)
+                }
             }
-        }
-        val baselineTotalNs = System.nanoTime() - baselineStartNs
+            baselineTotalNs += System.nanoTime() - baseStart
 
-        // Cached measurement with op counters.
+            val cacheStart = System.nanoTime()
+            for (i in 0 until framesPerRound) {
+                val p = i / 60f
+                val s = 0.75f + 0.25f * p
+                drawScope.draw(density, LayoutDirection.Ltr, canvas, size) {
+                    drawScene(previews, badges, p, s, cache = timedCache)
+                }
+            }
+            cachedTotalNs += System.nanoTime() - cacheStart
+        }
+        timedCache.clear()
+
+        // Separate untimed pass with op counters to verify exact reduction ratios.
         val stats = OverlayRenderStats()
         val cache = OverlayDrawFrameCache(stats)
-        val cachedStartNs = System.nanoTime()
         for (i in 0 until measuredFrames) {
             val p = (i % 60) / 60f
             val s = 0.75f + 0.25f * p
@@ -195,7 +213,6 @@ class OverlayRenderCacheBenchmarkTest {
                 drawScene(previews, badges, p, s, cache = cache)
             }
         }
-        val cachedTotalNs = System.nanoTime() - cachedStartNs
 
         val baselinePerFrameUs = baselineTotalNs / 1_000.0 / measuredFrames
         val cachedPerFrameUs = cachedTotalNs / 1_000.0 / measuredFrames
@@ -212,7 +229,7 @@ class OverlayRenderCacheBenchmarkTest {
         assertTrue("Expected >0 glow hits", stats.glowHits > stats.glowBuilds * 100L)
 
         println(
-            "OverlayRenderCache BENCHMARK (600 frames, native Skia host): " +
+            "OverlayRenderCache BENCHMARK (600 frames, 10 interleaved rounds, native Skia host): " +
                 "baseline=${"%.1f".format(baselinePerFrameUs)}us/frame, " +
                 "cached=${"%.1f".format(cachedPerFrameUs)}us/frame, " +
                 "speedup=${"%.2f".format(speedup)}x | " +

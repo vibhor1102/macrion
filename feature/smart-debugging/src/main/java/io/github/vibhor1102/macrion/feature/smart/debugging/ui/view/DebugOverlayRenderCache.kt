@@ -22,16 +22,12 @@ object DebugOverlayCacheConfig {
 
 /** Optional counters for unit tests and controlled equal-work benchmarks. */
 internal class DebugOverlayCacheStats {
-    var resultUpdatesApplied: Long = 0L
-    var resultUpdatesSkipped: Long = 0L
     var labelMeasureCalls: Long = 0L
     var labelCacheHits: Long = 0L
     var preDrawRectUpdates: Long = 0L
     var preDrawRectSkips: Long = 0L
 
     fun reset() {
-        resultUpdatesApplied = 0L
-        resultUpdatesSkipped = 0L
         labelMeasureCalls = 0L
         labelCacheHits = 0L
         preDrawRectUpdates = 0L
@@ -118,6 +114,10 @@ internal class ZeroAllocScreenRectTracker(
     private var lastTop = 0
     private var lastRight = 0
     private var lastBottom = 0
+
+    fun reset() {
+        hasValue = false
+    }
 
     fun updateIfChanged(
         hostView: View,

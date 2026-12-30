@@ -204,13 +204,15 @@ class TryImageConditionOverlayMenu(
                 )
                 val hostView = LocalView.current
                 DisposableEffect(hostView) {
-                    val tracker = ZeroAllocScreenRectTracker()
+                    var tracker: ZeroAllocScreenRectTracker? = null
                     val listener = ViewTreeObserver.OnPreDrawListener {
                         if (DebugOverlayCacheConfig.enabled) {
-                            tracker.updateIfChanged(hostView, readoutBoundsInRoot) { next ->
+                            val activeTracker = tracker ?: ZeroAllocScreenRectTracker().also { tracker = it }
+                            activeTracker.updateIfChanged(hostView, readoutBoundsInRoot) { next ->
                                 readoutScreenRect = next
                             }
                         } else {
+                            tracker?.reset()
                             val next = computeOcrReadoutScreenRect(hostView, readoutBoundsInRoot)
                             if (next != readoutScreenRect) {
                                 readoutScreenRect = next

@@ -15,9 +15,10 @@ import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import io.github.vibhor1102.macrion.core.base.gesture.SwipePath
+import io.github.vibhor1102.macrion.core.base.gesture.SwipeNode
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
@@ -75,12 +76,17 @@ internal class CompiledSwipeGeometry(
     }
 }
 
+private data class SwipePathSnapshot(
+    val isCurved: Boolean,
+    val nodes: List<SwipeNode>,
+)
+
 private data class SwipeGeometryKey(
     val fromX: Float,
     val fromY: Float,
     val toX: Float,
     val toY: Float,
-    val path: SwipePath?,
+    val path: SwipePathSnapshot?,
     val previewTrace: List<SwipePoint>?,
 )
 
@@ -120,10 +126,12 @@ internal class OverlayDrawFrameCache(
     private val radialGlowCache = boundedLruMap<RadialGlowKey, Brush>(MAX_GLOW_ENTRIES)
     private val verticalGradientCache = boundedLruMap<VerticalGradientKey, Brush>(MAX_GRADIENT_ENTRIES)
     private val badgeMetricsCache = boundedLruMap<BadgeTextMetricsKey, BadgeTextMetrics>(MAX_BADGE_METRIC_ENTRIES)
-    private val imageBitmapCache = WeakHashMap<Bitmap, ImageBitmap>()
+    private val imageBitmapCache = WeakHashMap<Bitmap, WeakReference<ImageBitmap>>()
 
     private var focusedBadgePaint: AndroidPaint? = null
     private var unfocusedBadgePaint: AndroidPaint? = null
+    private var focusedMeasurePaint: AndroidPaint? = null
+    private var unfocusedMeasurePaint: AndroidPaint? = null
     private var cachedTextConditionPaint: AndroidPaint? = null
     private var cachedTextConditionBounds: AndroidRect? = null
 
@@ -140,8 +148,8 @@ internal class OverlayDrawFrameCache(
             fromY = from.y,
             toX = to.x,
             toY = to.y,
-            path = description.path,
-            previewTrace = description.previewTrace?.takeIf { it.size >= 2 },
+            path = description.path?.let { SwipePathSnapshot(it.isCurved, it.nodes.toList()) },
+            previewTrace = description.previewTrace?.takeIf { it.size >= 2 }?.toList(),
         )
         swipeCache[key]?.let {
             stats?.let { s -> s.swipeHits++ }
@@ -205,17 +213,26 @@ internal class OverlayDrawFrameCache(
 
     fun getOrWrapImageBitmap(bitmap: Bitmap): ImageBitmap {
         if (!bitmap.isRecycled) {
-            imageBitmapCache[bitmap]?.let {
+            imageBitmapCache[bitmap]?.get()?.let {
                 stats?.let { s -> s.imageBitmapHits++ }
                 return it
             }
         }
         if (imageBitmapCache.size >= MAX_IMAGE_BITMAP_ENTRIES) {
-            imageBitmapCache.clear()
+            val iterator = imageBitmapCache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.value.get() == null || entry.key.isRecycled) {
+                    iterator.remove()
+                }
+            }
+            if (imageBitmapCache.size >= MAX_IMAGE_BITMAP_ENTRIES) {
+                imageBitmapCache.clear()
+            }
         }
         val wrapped = bitmap.asImageBitmap()
         if (!bitmap.isRecycled) {
-            imageBitmapCache[bitmap] = wrapped
+            imageBitmapCache[bitmap] = WeakReference(wrapped)
         }
         stats?.let { s -> s.imageBitmapWraps++ }
         return wrapped
@@ -232,6 +249,13 @@ internal class OverlayDrawFrameCache(
         return paint
     }
 
+    private fun getMeasureBadgePaint(isFocused: Boolean): AndroidPaint =
+        if (isFocused) {
+            focusedMeasurePaint ?: createBadgePaint(bold = true, countLookup = false).also { focusedMeasurePaint = it }
+        } else {
+            unfocusedMeasurePaint ?: createBadgePaint(bold = false, countLookup = false).also { unfocusedMeasurePaint = it }
+        }
+
     fun getOrMeasureBadgeText(
         order: Int,
         isFocused: Boolean,
@@ -245,7 +269,8 @@ internal class OverlayDrawFrameCache(
         }
 
         val text = order.toString()
-        val paint = getBadgePaint(isFocused, android.graphics.Color.WHITE, baseTextSizePx)
+        val paint = getMeasureBadgePaint(isFocused)
+        paint.textSize = baseTextSizePx
         val measuredWidth = paint.measureText(text)
         val finalSize = if (measuredWidth > availableWidthPx && measuredWidth > 0f) {
             baseTextSizePx * (availableWidthPx / measuredWidth)
@@ -288,13 +313,15 @@ internal class OverlayDrawFrameCache(
         conditionHolePath.reset()
         focusedBadgePaint = null
         unfocusedBadgePaint = null
+        focusedMeasurePaint = null
+        unfocusedMeasurePaint = null
         cachedTextConditionPaint = null
         cachedTextConditionBounds = null
     }
 
-    private fun createBadgePaint(bold: Boolean): AndroidPaint {
+    private fun createBadgePaint(bold: Boolean, countLookup: Boolean = true): AndroidPaint {
         val typeface = if (bold) cachedBoldTypeface else cachedNormalTypeface
-        stats?.let { s -> s.typefaceLookups++ }
+        if (countLookup) stats?.let { s -> s.typefaceLookups++ }
         return AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
             textAlign = AndroidPaint.Align.CENTER
             this.typeface = typeface

@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
@@ -115,7 +116,6 @@ class DebugOverlayRenderCacheBenchmarkTest {
         val stats = DebugOverlayCacheStats()
         val cache = OcrCandidateLabelCache(maxEntries = 64, stats = stats)
         val style = DebugOverlayView.CandidateLabelTextStyle
-        var baselineMeasures = 0L
         val layoutStub = mockk<TextLayoutResult>()
 
         val measurer = mockk<TextMeasurer>()
@@ -149,38 +149,51 @@ class DebugOverlayRenderCacheBenchmarkTest {
             )
         }
 
-        // Baseline: measure all 10 candidates on every frame.
-        val baselineMappedStart = System.nanoTime()
+        // Baseline A: measure all 10 candidates whenever a result arrives (no snapshot skip, no label cache).
+        var unskippedBaselineMeasures = 0L
         var lastBaseline: List<DebugOverlayView.DisplayedResult> = emptyList()
         for (result in frameResults) {
             val mapped = DebugOverlayView.mapResultsForDisplay(listOf(result))
             lastBaseline = mapped
             for (candidate in mapped.single().ocrCandidates) {
-                val confPct = (candidate.recognitionConfidence * 100.0).toInt().coerceIn(0, 100)
+                val confPct = (candidate.recognitionConfidence * 100.0).roundToInt().coerceIn(0, 100)
                 measurer.measure(
                     text = "\"${candidate.text}\" · $confPct%",
                     style = style,
                     maxLines = 1,
                     constraints = Constraints(maxWidth = 600),
                 )
-                baselineMeasures++
+                unskippedBaselineMeasures++
             }
         }
-        val baselineNs = System.nanoTime() - baselineMappedStart
 
-        // Cached: structural equality skip + LRU label cache.
-        val cachedMappedStart = System.nanoTime()
-        var lastCached: List<DebugOverlayView.DisplayedResult> = emptyList()
-        var cachedSkips = 0L
-        var cachedApplies = 0L
+        // Baseline B: Compose mutableStateOf already skips equal frames; no label cache on changed frames.
+        var snapshotSkipBaselineMeasures = 0L
+        var lastSnapshotBaseline: List<DebugOverlayView.DisplayedResult> = emptyList()
+        var stateTransitions = 0L
         for (result in frameResults) {
             val mapped = DebugOverlayView.mapResultsForDisplay(listOf(result))
-            if (mapped == lastCached) {
-                cachedSkips++
-                continue
+            if (mapped == lastSnapshotBaseline) continue
+            lastSnapshotBaseline = mapped
+            stateTransitions++
+            for (candidate in mapped.single().ocrCandidates) {
+                val confPct = (candidate.recognitionConfidence * 100.0).roundToInt().coerceIn(0, 100)
+                measurer.measure(
+                    text = "\"${candidate.text}\" · $confPct%",
+                    style = style,
+                    maxLines = 1,
+                    constraints = Constraints(maxWidth = 600),
+                )
+                snapshotSkipBaselineMeasures++
             }
+        }
+
+        // Cached: Compose structural-equality skip + bounded LRU label cache.
+        var lastCached: List<DebugOverlayView.DisplayedResult> = emptyList()
+        for (result in frameResults) {
+            val mapped = DebugOverlayView.mapResultsForDisplay(listOf(result))
+            if (mapped == lastCached) continue
             lastCached = mapped
-            cachedApplies++
             for (candidate in mapped.single().ocrCandidates) {
                 cache.getOrMeasure(
                     textMeasurer = measurer,
@@ -191,22 +204,24 @@ class DebugOverlayRenderCacheBenchmarkTest {
                 )
             }
         }
-        val cachedNs = System.nanoTime() - cachedMappedStart
 
         assertEquals(lastBaseline, lastCached)
-        assertEquals(3_000L, baselineMeasures)
-        assertEquals(10L, cachedApplies)
-        assertEquals(290L, cachedSkips)
+        assertEquals(lastSnapshotBaseline, lastCached)
+        assertEquals(3_000L, unskippedBaselineMeasures)
+        assertEquals(10L, stateTransitions)
+        assertEquals(100L, snapshotSkipBaselineMeasures)
         assertEquals(11L, stats.labelMeasureCalls)
-        assertTrue("Expected >100x fewer measure calls", baselineMeasures > stats.labelMeasureCalls * 100L)
+        assertTrue("Expected >8x fewer measure calls vs snapshot-skip baseline", snapshotSkipBaselineMeasures > stats.labelMeasureCalls * 8L)
 
         println(
-            "DebugOverlayRenderCache BENCHMARK (300 live OCR frames, 10 candidates): " +
-                "baselineMeasures=$baselineMeasures, cachedMeasures=${stats.labelMeasureCalls} " +
-                "(${baselineMeasures / stats.labelMeasureCalls}x fewer), " +
-                "labelCacheHits=${stats.labelCacheHits}, " +
-                "redrawsApplied=$cachedApplies/300, redrawsSkipped=$cachedSkips/300, " +
-                "baselineHostUs=${baselineNs / 1000}, cachedHostUs=${cachedNs / 1000}",
+            "DebugOverlayRenderCache BENCHMARK (300 live OCR frames, 10 candidates, op-count only — no mock timing): " +
+                "stateTransitions=$stateTransitions/300, " +
+                "unskippedBaselineMeasures=$unskippedBaselineMeasures, " +
+                "snapshotSkipBaselineMeasures=$snapshotSkipBaselineMeasures, " +
+                "cachedMeasures=${stats.labelMeasureCalls} " +
+                "(${snapshotSkipBaselineMeasures / stats.labelMeasureCalls}x fewer vs snapshot-skip baseline, " +
+                "${unskippedBaselineMeasures / stats.labelMeasureCalls}x fewer vs unskipped), " +
+                "labelCacheHits=${stats.labelCacheHits}",
         )
     }
 }

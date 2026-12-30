@@ -190,8 +190,10 @@ fun ItemBriefCanvas(
 
     val cacheEnabled = OverlayRenderCacheConfig.enabled
     val drawCache = remember(cacheEnabled) { if (cacheEnabled) OverlayDrawFrameCache() else null }
-    DisposableEffect(drawCache) {
-        onDispose { drawCache?.clear() }
+    if (drawCache != null) {
+        DisposableEffect(drawCache) {
+            onDispose { drawCache.clear() }
+        }
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
