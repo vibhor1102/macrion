@@ -32,15 +32,33 @@ bool Detector::loadModels(const std::string& detectionModelPath, const std::map<
 }
 
 void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag) {
-    screenImage->processNewData(std::move(screenColorMat), metricsTag);
+    if (screenImage->processNewData(std::move(screenColorMat), metricsTag)) {
+        const cv::Rect roi = screenImage->getRoi();
+        if (roi.width != lastScreenWidth || roi.height != lastScreenHeight) {
+            lastScreenWidth = roi.width;
+            lastScreenHeight = roi.height;
+            lastMatchAnchors.clear();
+        }
+    }
+}
+
+void Detector::setExperimentalPyramidEnabled(bool enabled) {
+    templateMatcher->setExperimentalPyramidEnabled(enabled);
+    if (!enabled) lastMatchAnchors.clear();
+}
+
+bool Detector::isExperimentalPyramidEnabled() const {
+    return templateMatcher->isExperimentalPyramidEnabled();
 }
 
 void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
     preparedTemplates.setMaxBytes(maxBytes);
+    lastMatchAnchors.clear();
 }
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
+    lastMatchAnchors.clear();
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -74,7 +92,8 @@ TemplateMatchingResult* Detector::detectPreparedImage(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            &lastMatchAnchors[cacheKey]);
 
     return templateMatcher->getMatchingResults();
 }
@@ -88,6 +107,7 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         int threshold
 ) {
     templateMatcher->reset();
+    lastMatchAnchors.erase(cacheKey);
     if (!conditionMat || conditionMat->empty() || targetConditionWidth <= 0 || targetConditionHeight <= 0) {
         return templateMatcher->getMatchingResults();
     }
@@ -112,7 +132,8 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            &lastMatchAnchors[cacheKey]);
 
     return templateMatcher->getMatchingResults();
 }

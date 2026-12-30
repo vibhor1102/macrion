@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "pyramid_template_search.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,7 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        bool experimentalPyramidEnabled = true;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -43,6 +45,9 @@ namespace smartautoclicker {
 
     public:
         void reset();
+        void setExperimentalPyramidEnabled(bool enabled) { experimentalPyramidEnabled = enabled; }
+        [[nodiscard]] bool isExperimentalPyramidEnabled() const { return experimentalPyramidEnabled; }
+
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
                 const cv::Rect& conditionRoi,
@@ -52,6 +57,12 @@ namespace smartautoclicker {
                 const ConditionImage& condition,
                 const cv::Rect& detectionArea,
                 int threshold);
+        void matchTemplate(
+                const ScreenImage& screenImage,
+                const ConditionImage& condition,
+                const cv::Rect& detectionArea,
+                int threshold,
+                exp::LastMatchAnchor* anchor);
 
         TemplateMatchingResult* getMatchingResults();
 

@@ -22,6 +22,7 @@ import androidx.annotation.VisibleForTesting
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.display.recorder.FrameTileGrid
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -127,15 +128,21 @@ internal class ScenarioProcessor(
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
-    suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null)
+    suspend fun process(screenFrame: Bitmap) = process(screenFrame, frameGeneration = null, tileGrid = null)
 
     /**
      * Evaluate trigger and screen events for one captured frame.
      *
      * When [frameGeneration] matches the previous call and geometry/state were not invalidated, unchanged
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
+     * When an immutable [tileGrid] snapshot is also provided, per-condition dirty-tile reuse skips re-evaluating
+     * unchanged ROIs across frames.
      */
-    suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+    suspend fun process(
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+        tileGrid: FrameTileGrid? = null,
+    ) {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
@@ -146,7 +153,7 @@ internal class ScenarioProcessor(
             processingState.snapshotPendingBroadcasts()
             if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
             if (canDispatchGesture?.invoke() == false) return
-            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration, tileGrid)
             actionExecutor.onScenarioLoopFinished()
         } finally {
             progressListener?.onFrameProcessingCompleted()
@@ -178,8 +185,12 @@ internal class ScenarioProcessor(
         }
     }
 
-    private suspend fun processScreenEvents(screenFrame: Bitmap, frameGeneration: Long?) {
-        conditionsVerifier.setFrameGeneration(frameGeneration)
+    private suspend fun processScreenEvents(
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+        tileGrid: FrameTileGrid?,
+    ) {
+        conditionsVerifier.setFrameGeneration(frameGeneration, tileGrid)
         pendingScreenFrame = screenFrame
         activeScreenBitmap = null
 

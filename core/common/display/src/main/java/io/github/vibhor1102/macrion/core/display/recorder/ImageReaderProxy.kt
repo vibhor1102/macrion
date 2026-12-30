@@ -34,12 +34,29 @@ internal class ImageReaderProxy @Inject constructor(
     private val bitmapRepository: BitmapRepository,
 ) {
 
+    /** Controls experimental 64x64 exact compare-and-copy tile-version tracking. */
+    var experimentalTileGridEnabled: Boolean = true
+
     /** Allow access to [Image] rendered into the surface view of the [VirtualDisplay] */
     private var imageReader: ImageReader? = null
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
     /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
     private var frameGeneration: Long = 0L
+
+    /** Native TileVersionGrid handle owned by this proxy. Destroyed on [close]. */
+    private var tileGridHandle: Long = 0L
+    /** Identity of the last recorder bitmap populated by the tile grid (detects LRU eviction/reset). */
+    private var lastRecorderBitmap: Bitmap? = null
+    /** Epoch incremented on resize, close, bitmap identity change, or fallback to invalidate stale caches. */
+    private var gridEpoch: Long = 0L
+    private var gridWidth: Int = 0
+    private var gridHeight: Int = 0
+    private var gridMaxVersion: Long = 0L
+    private var scratchRowMaxVersion: LongArray? = null
+    private var scratchTileVersion: LongArray? = null
+    /** Immutable snapshot of the tile grid matching [lastFrame], or null when unavailable/disabled. */
+    private var lastTileGrid: FrameTileGrid? = null
 
     /**
      * Reusable ARGB frame buffer for the pure-JVM fallback when native direct-buffer copy is
@@ -56,6 +73,7 @@ internal class ImageReaderProxy @Inject constructor(
         imageReader = replacement
         fallbackArgbPixels = null
         lastFrame = null
+        resetTileGridState()
         frameGeneration++
         previous?.close()
     }
@@ -66,14 +84,29 @@ internal class ImageReaderProxy @Inject constructor(
         lastFrame = null
         frameGeneration++
         fallbackArgbPixels = null
+        resetTileGridState()
+        val handle = tileGridHandle
+        tileGridHandle = 0L
+        NativeFrameCopy.destroyGrid(handle)
         reader?.close()
+    }
+
+    private fun resetTileGridState() {
+        lastRecorderBitmap = null
+        lastTileGrid = null
+        gridWidth = 0
+        gridHeight = 0
+        gridMaxVersion = 0L
+        gridEpoch++
+        scratchRowMaxVersion = null
+        scratchTileVersion = null
     }
 
     fun getLastFrame(): Bitmap? = readLastFrame(reuseRecorderBitmap = true)
 
     fun getLastFrameWithGeneration(): CapturedFrame? {
         val bitmap = readLastFrame(reuseRecorderBitmap = true) ?: return null
-        return CapturedFrame(bitmap = bitmap, generation = frameGeneration)
+        return CapturedFrame(bitmap = bitmap, generation = frameGeneration, tileGrid = lastTileGrid)
     }
 
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
@@ -85,25 +118,33 @@ internal class ImageReaderProxy @Inject constructor(
             return null
         }
 
+        val nextGeneration = frameGeneration + 1L
         var unclaimedScreenshot: Bitmap? = null
         try {
             val frame = reader.acquireLatestImage()?.use { image ->
-                image.toBitmap(reuseRecorderBitmap).also {
+                image.toBitmap(reuseRecorderBitmap, nextGeneration).also {
                     if (!reuseRecorderBitmap) unclaimedScreenshot = it
                 }
             } ?: return lastFrame
 
             // A frame is usable only after its Image has been closed successfully.
             lastFrame = frame
-            frameGeneration++
+            frameGeneration = nextGeneration
+            if (!reuseRecorderBitmap) {
+                // Screenshot replaced lastFrame with a one-off bitmap; do not pair it with a stale grid.
+                lastTileGrid = null
+                lastRecorderBitmap = null
+            }
             unclaimedScreenshot = null
             return frame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            resetTileGridState()
             Log.e(TAG, "Unsupported screen format", error)
             return null
         } catch (error: RuntimeException) {
             lastFrame = null
+            resetTileGridState()
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {
@@ -111,7 +152,7 @@ internal class ImageReaderProxy @Inject constructor(
         }
     }
 
-    private fun Image.toBitmap(reuseRecorderBitmap: Boolean): Bitmap {
+    private fun Image.toBitmap(reuseRecorderBitmap: Boolean, nextGeneration: Long): Bitmap {
         val plane = planes[0]
         val rawBuffer = plane.buffer
         val rawOffset = rawBuffer.position()
@@ -128,10 +169,21 @@ internal class ImageReaderProxy @Inject constructor(
             else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             require(bitmap.width == width && bitmap.height == height)
-            copyFramePixels(bitmap, rawBuffer, rawOffset, pixels, rowBytes, rowStride, pixelStride)
+            copyFramePixels(
+                bitmap = bitmap,
+                rawBuffer = rawBuffer,
+                rawOffset = rawOffset,
+                pixels = pixels,
+                rowBytes = rowBytes,
+                rowStride = rowStride,
+                pixelStride = pixelStride,
+                reuseRecorderBitmap = reuseRecorderBitmap,
+                nextGeneration = nextGeneration,
+            )
             return bitmap
         } catch (error: Throwable) {
             if (!reuseRecorderBitmap) bitmap.recycle()
+            if (reuseRecorderBitmap) resetTileGridState()
             throw error
         }
     }
@@ -144,7 +196,19 @@ internal class ImageReaderProxy @Inject constructor(
         rowBytes: Long,
         rowStride: Int,
         pixelStride: Int,
+        reuseRecorderBitmap: Boolean,
+        nextGeneration: Long,
     ) {
+        if (reuseRecorderBitmap && experimentalTileGridEnabled && pixelStride == BYTES_PER_PIXEL) {
+            if (tryCopyWithTileGrid(bitmap, rawBuffer, rawOffset, rowStride, pixelStride, nextGeneration)) {
+                return
+            }
+            resetTileGridState()
+        } else if (reuseRecorderBitmap) {
+            lastTileGrid = null
+            lastRecorderBitmap = null
+        }
+
         if (pixelStride == BYTES_PER_PIXEL && rowStride.toLong() == rowBytes) {
             try {
                 bitmap.copyPixelsFromBuffer(pixels.duplicate())
@@ -159,6 +223,76 @@ internal class ImageReaderProxy @Inject constructor(
         }
 
         copyRgbaRowsWithSetPixels(pixels, rowStride, pixelStride, bitmap)
+    }
+
+    private fun tryCopyWithTileGrid(
+        bitmap: Bitmap,
+        rawBuffer: ByteBuffer,
+        rawOffset: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        nextGeneration: Long,
+    ): Boolean {
+        val width = bitmap.width
+        val height = bitmap.height
+        val gridW = (width + FrameTileGrid.TILE_SIZE - 1) / FrameTileGrid.TILE_SIZE
+        val gridH = (height + FrameTileGrid.TILE_SIZE - 1) / FrameTileGrid.TILE_SIZE
+        if (gridW <= 0 || gridW > FrameTileGrid.MAX_GRID_W || gridH <= 0) return false
+
+        if (tileGridHandle == 0L) {
+            tileGridHandle = NativeFrameCopy.createGrid()
+            if (tileGridHandle == 0L) return false
+        }
+
+        val needReset = bitmap !== lastRecorderBitmap || gridWidth != width || gridHeight != height
+        val rowArray = if (needReset || scratchRowMaxVersion?.size != gridH) {
+            LongArray(gridH).also { scratchRowMaxVersion = it }
+        } else {
+            scratchRowMaxVersion!!
+        }
+        val tileArray = if (needReset || scratchTileVersion?.size != gridW * gridH) {
+            LongArray(gridW * gridH).also { scratchTileVersion = it }
+        } else {
+            scratchTileVersion!!
+        }
+        val nextEpoch = if (needReset) gridEpoch + 1L else gridEpoch
+
+        val dirtyTiles = NativeFrameCopy.tryCopyWithGrid(
+            handle = tileGridHandle,
+            buffer = rawBuffer,
+            offset = rawOffset,
+            rowStride = rowStride,
+            pixelStride = pixelStride,
+            bitmap = bitmap,
+            frameGen = nextGeneration,
+            resetGrid = needReset,
+            outRowMaxVersion = rowArray,
+            outTileVersion = tileArray,
+        )
+        if (dirtyTiles < 0) return false
+
+        gridEpoch = nextEpoch
+        lastRecorderBitmap = bitmap
+        gridWidth = width
+        gridHeight = height
+        if (dirtyTiles > 0 || lastTileGrid == null) {
+            gridMaxVersion = nextGeneration
+            lastTileGrid = FrameTileGrid(
+                width = width,
+                height = height,
+                gridW = gridW,
+                gridH = gridH,
+                epoch = nextEpoch,
+                frameGeneration = nextGeneration,
+                frameMaxVersion = gridMaxVersion,
+                dirtyTiles = dirtyTiles,
+                rowMaxVersion = rowArray.clone(),
+                tileVersion = tileArray.clone(),
+            )
+        } else {
+            lastTileGrid = lastTileGrid!!.withFrameGeneration(nextGeneration)
+        }
+        return true
     }
 
     private fun copyRgbaRowsWithSetPixels(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, bitmap: Bitmap) {
