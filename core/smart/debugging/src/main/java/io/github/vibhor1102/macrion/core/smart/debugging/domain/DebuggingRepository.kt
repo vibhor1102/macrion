@@ -65,7 +65,8 @@ internal interface IndexedDebugStateRepository {
         selection: DebugReportOccurrenceSelection,
     ): Flow<List<DebugEventOccurrenceCounterState>>?
 
+    /** Returns null when indexed state queries are disabled, or when the emitted state requires fallback. */
     fun getOccurrenceEventState(
         selection: DebugReportOccurrenceSelection,
-    ): Flow<List<DebugEventOccurrenceEventState>>?
+    ): Flow<List<DebugEventOccurrenceEventState>?>?
 }

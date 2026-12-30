@@ -101,30 +101,17 @@ internal class DebuggingRepositoryImpl @Inject constructor(
     ): Flow<List<DebugEventOccurrenceCounterState>>? {
         if (!debugReportDataSource.isIndexedStorageEnabled) return null
         return readReportRevisions {
-            val overview = debugReportDataSource.readOverview() ?: return@readReportRevisions emptyList()
-            if (overview.scenarioId != selection.scenarioId ||
-                debugReportDataSource.reportRevision.value != selection.reportRevision
-            ) {
-                return@readReportRevisions emptyList()
-            }
-            debugReportDataSource.queryCounterStateAt(selection.index).orEmpty()
+            debugReportDataSource.queryCounterStateForSelection(selection).orEmpty()
         }.currentReports().map { it.orEmpty() }
     }
 
     override fun getOccurrenceEventState(
         selection: DebugReportOccurrenceSelection,
-    ): Flow<List<DebugEventOccurrenceEventState>>? {
+    ): Flow<List<DebugEventOccurrenceEventState>?>? {
         if (!debugReportDataSource.isIndexedStorageEnabled) return null
         return readReportRevisions {
-            val overview = debugReportDataSource.readOverview() ?: return@readReportRevisions emptyList()
-            val initialEvents = overview.initialEvents ?: return@readReportRevisions emptyList()
-            if (overview.scenarioId != selection.scenarioId ||
-                debugReportDataSource.reportRevision.value != selection.reportRevision
-            ) {
-                return@readReportRevisions emptyList()
-            }
-            debugReportDataSource.queryEventStateAt(selection.index, initialEvents).orEmpty()
-        }.currentReports().map { it.orEmpty() }
+            debugReportDataSource.queryEventStateForSelection(selection)
+        }.currentReports().map { it }
     }
 
     private fun <T> readReportRevisions(read: suspend () -> T?): Flow<Pair<Long, T?>> =

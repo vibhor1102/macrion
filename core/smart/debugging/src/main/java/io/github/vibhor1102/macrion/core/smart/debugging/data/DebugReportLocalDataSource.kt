@@ -609,8 +609,51 @@ internal class DebugReportLocalDataSource internal constructor(
         }
     }
 
-    internal fun closeSession() {
-        closeCachedReader()
+    suspend fun queryCounterStateForSelection(
+        selection: io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection,
+    ): List<DebugEventOccurrenceCounterState>? {
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { overview, reader ->
+                if (overview.scenarioId != selection.scenarioId || _reportRevision.value != selection.reportRevision) {
+                    return@readWithActiveFormat emptyList()
+                }
+                if (reader.readOccurrenceWindow(selection.index, 1, context).firstOrNull() != selection.occurrence) {
+                    return@readWithActiveFormat emptyList()
+                }
+                reader.queryCounterStateAt(selection.index, overview = overview, context = context)
+            },
+            legacy = { _, _ -> null },
+        )
+    }
+
+    /**
+     * Atomically verifies revision, scenarioId, initialEvents presence, and exact occurrence match
+     * before returning event state. Returns null when initialEvents is absent (requiring caller fallback).
+     */
+    suspend fun queryEventStateForSelection(
+        selection: io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection,
+    ): List<DebugEventOccurrenceEventState>? {
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { overview, reader ->
+                if (overview.scenarioId != selection.scenarioId || _reportRevision.value != selection.reportRevision) {
+                    return@readWithActiveFormat emptyList()
+                }
+                val initialEvents = overview.initialEvents ?: return@readWithActiveFormat null
+                if (reader.readOccurrenceWindow(selection.index, 1, context).firstOrNull() != selection.occurrence) {
+                    return@readWithActiveFormat emptyList()
+                }
+                reader.queryEventStateAt(selection.index, initialEvents, context)
+            },
+            legacy = { _, _ -> null },
+        )
+    }
+
+    internal suspend fun closeSession() {
+        filesMutex.withLock {
+            closeCachedReader()
+        }
     }
 
     private fun closeUnfinishedMessages() {

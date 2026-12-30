@@ -43,8 +43,21 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> {
-        (debuggingRepository as? IndexedDebugStateRepository)?.getOccurrenceEventState(selection)?.let { return it }
-        return debuggingRepository.getLastReportActivity().flatMapLatest { report ->
+        (debuggingRepository as? IndexedDebugStateRepository)?.getOccurrenceEventState(selection)?.let { indexedFlow ->
+            return indexedFlow.flatMapLatest { state ->
+                if (state != null) {
+                    flowOf(state)
+                } else {
+                    legacyEventStateFlow(selection)
+                }
+            }
+        }
+        return legacyEventStateFlow(selection)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun legacyEventStateFlow(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> =
+        debuggingRepository.getLastReportActivity().flatMapLatest { report ->
             if (report == null || !report.contains(selection)) return@flatMapLatest flowOf(emptyList())
 
             val initialEvents = report.overview.initialEvents
@@ -56,7 +69,6 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
                     .map { events -> events?.let { report.replayEventStates(selection.index, it) }.orEmpty() }
             }
         }
-    }
 
     private suspend fun DebugReportActivity.replayEventStates(
         occurrenceIndex: Int,
