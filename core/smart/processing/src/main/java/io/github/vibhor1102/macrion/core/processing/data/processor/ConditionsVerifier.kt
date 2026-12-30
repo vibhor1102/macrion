@@ -54,6 +54,7 @@ internal class ConditionsVerifier(
     private val progressListener: SmartProcessingListener? = null,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val onBeforeScreenDetection: (() -> Unit)? = null,
+    private val phaseObservationCache: VisualObservationCache? = null,
 ) {
 
     /** List of results for the last call to verifyConditions. */
@@ -68,7 +69,11 @@ internal class ConditionsVerifier(
     /** Set when the current condition reused a cached recognition result instead of invoking native detection. */
     private var lastConditionReusedCache: Boolean = false
 
+    private var currentEventConsumesPosition: Boolean = false
+    private val exactThresholdOnly: Boolean = progressListener != null || debugReportTimingListener != null
+
     fun setFrameGeneration(frameGeneration: Long?) {
+        phaseObservationCache?.clear()
         if (frameGeneration == null || frameGeneration != cachedFrameGeneration) {
             clearScreenResults()
             cachedFrameGeneration = frameGeneration
@@ -82,13 +87,23 @@ internal class ConditionsVerifier(
         }
     }
 
+    fun invalidateAllObservationCache() {
+        phaseObservationCache?.clear()
+    }
+
     fun clearScreenResults() {
         cachedFrameGeneration = null
         cachedScreenResults.clear()
         cachedNumberDetections.clear()
+        phaseObservationCache?.clear()
     }
 
-    suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
+    suspend fun verifyConditions(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        eventConsumesPosition: Boolean = false,
+    ): ConditionsResults {
+        currentEventConsumesPosition = eventConsumesPosition
         verificationResults.reset()
         val verificationStartedAtMs = SystemClock.elapsedRealtime()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
@@ -188,12 +203,31 @@ internal class ConditionsVerifier(
         val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Color
             ?: return condition.toInvalidConditionResult()
 
+        val obsKey = phaseObservationCache?.let {
+            val area = scaling.detectionArea
+            VisualObservationKey.ColorKey(condition.color, area.left, area.top, area.right, area.bottom)
+        }
+        if (obsKey != null) {
+            phaseObservationCache.getColor(
+                key = obsKey,
+                targetThreshold = condition.threshold,
+                exactThresholdOnly = exactThresholdOnly,
+            )?.let { derived ->
+                lastConditionReusedCache = true
+                val result = derived.toConditionResult(condition)
+                if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+                return result
+            }
+        }
+
         onBeforeScreenDetection?.invoke()
-        val result = imageDetector.detectColor(
+        val detection = imageDetector.detectColor(
             conditionColor = condition.color,
             detectionArea = scaling.detectionArea,
             threshold = condition.threshold,
-        ).toConditionResult(condition)
+        )
+        if (obsKey != null) phaseObservationCache.putColor(obsKey, condition.threshold, detection)
+        val result = detection.toConditionResult(condition)
         if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
         return result
     }
@@ -213,6 +247,34 @@ internal class ConditionsVerifier(
             return DetectionResult().toConditionResult(condition)
         }
 
+        val obsKey = phaseObservationCache?.let {
+            val area = scaling.detectionArea
+            VisualObservationKey.ImageKey(
+                path = condition.path,
+                condWidth = condition.area.width(),
+                condHeight = condition.area.height(),
+                scaledWidth = width,
+                scaledHeight = height,
+                left = area.left,
+                top = area.top,
+                right = area.right,
+                bottom = area.bottom,
+            )
+        }
+        if (obsKey != null) {
+            phaseObservationCache.getImage(
+                key = obsKey,
+                targetThreshold = condition.threshold,
+                requiresExactPosition = currentEventConsumesPosition && condition.shouldBeDetected,
+                exactThresholdOnly = exactThresholdOnly,
+            )?.let { derived ->
+                lastConditionReusedCache = true
+                val result = derived.toConditionResult(condition)
+                if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+                return result
+            }
+        }
+
         val cacheKey = if (imageDetector.supportsPreparedTemplateCache()) {
             "${condition.path}|${condition.area.width()}x${condition.area.height()}|${width}x${height}"
         } else null
@@ -226,6 +288,7 @@ internal class ConditionsVerifier(
                 detectionArea = scaling.detectionArea,
                 threshold = condition.threshold,
             )?.let { preparedMatch ->
+                if (obsKey != null) phaseObservationCache.putImage(obsKey, condition.threshold, preparedMatch)
                 val result = preparedMatch.toConditionResult(condition)
                 if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
                 return result
@@ -253,6 +316,7 @@ internal class ConditionsVerifier(
                 threshold = condition.threshold,
             )
         }
+        if (obsKey != null) phaseObservationCache.putImage(obsKey, condition.threshold, detection)
         val result = detection.toConditionResult(condition)
         if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
         return result
@@ -264,12 +328,24 @@ internal class ConditionsVerifier(
         } ?: run {
             val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
                 ?: return condition.toInvalidConditionResult()
+            val obsKey = phaseObservationCache?.let {
+                val area = scaling.detectionArea
+                VisualObservationKey.NumberKey(area.left, area.top, area.right, area.bottom, condition.threshold, condition.numberFormatType)
+            }
+            if (obsKey != null) {
+                phaseObservationCache.getNumber(obsKey)?.let { cachedRaw ->
+                    lastConditionReusedCache = true
+                    if (cachedFrameGeneration != null) cachedNumberDetections[condition.id] = cachedRaw
+                    return@run cachedRaw
+                }
+            }
             onBeforeScreenDetection?.invoke()
             imageDetector.detectNumber(
                 detectionArea = scaling.detectionArea,
                 threshold = condition.threshold,
                 numberFormatType = condition.numberFormatType.toDetectionNumberFormatType(),
             ).also { fresh ->
+                if (obsKey != null) phaseObservationCache.putNumber(obsKey, fresh)
                 if (cachedFrameGeneration != null) cachedNumberDetections[condition.id] = fresh
             }
         }
@@ -289,13 +365,37 @@ internal class ConditionsVerifier(
         val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Text
             ?: return condition.toInvalidConditionResult()
 
+        val effectiveThreshold = 100 - condition.threshold.coerceIn(0, 100)
+        val obsKey = phaseObservationCache?.let {
+            val area = scaling.detectionArea
+            VisualObservationKey.TextKey(
+                text = condition.text,
+                recognitionModelId = condition.alphabet.name,
+                left = area.left,
+                top = area.top,
+                right = area.right,
+                bottom = area.bottom,
+                threshold = effectiveThreshold,
+            )
+        }
+        if (obsKey != null) {
+            phaseObservationCache.getText(obsKey)?.let { cachedRaw ->
+                lastConditionReusedCache = true
+                val result = cachedRaw.toConditionResult(condition)
+                if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+                return result
+            }
+        }
+
         onBeforeScreenDetection?.invoke()
-        val result = imageDetector.detectText(
+        val detection = imageDetector.detectText(
             conditionText = condition.text,
             recognitionModelId = condition.alphabet.name,
             detectionArea = scaling.detectionArea,
-            threshold = 100 - condition.threshold.coerceIn(0, 100),
-        ).toConditionResult(condition)
+            threshold = effectiveThreshold,
+        )
+        if (obsKey != null) phaseObservationCache.putText(obsKey, detection)
+        val result = detection.toConditionResult(condition)
         if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
         return result
     }
