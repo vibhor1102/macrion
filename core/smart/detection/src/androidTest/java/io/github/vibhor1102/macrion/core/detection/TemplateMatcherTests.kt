@@ -320,7 +320,7 @@ class TemplateMatcherTests {
                 threshold = TEST_DETECTION_THRESHOLD_STANDARD,
             )
         } finally {
-            testedDetector.releaseScreenBitmap()
+            testedDetector.releaseScreenBitmap(screenBitmap)
         }
 
         // Then
@@ -483,7 +483,7 @@ class TemplateMatcherTests {
                     threshold = TEST_DETECTION_THRESHOLD_ALL,
                 )
             } finally {
-                releaseScreenBitmap()
+                releaseScreenBitmap(screenBitmap)
             }
 
             TestResults(
