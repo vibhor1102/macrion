@@ -56,7 +56,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
-        const std::vector<TextDetectorResult>& detectionResults)
+        const std::vector<TextDetectorResult>& detectionResults,
+        cv::Point roiOrigin)
 {
     lastStats = {};
     std::vector<TextRecognizerResult> results;
@@ -100,10 +101,34 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 throw std::runtime_error("OCR recognition returned an invalid probability tensor");
             }
             ++lastStats.dynamicCrops;
+            // Compute strip X using the actual canvas width (targetWidth) so RTL offsets are exact.
+            auto rawTokens = decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output);
+            if (isDynamic && targetWidth != PADDLE_CTC_INPUT_WIDTH && output.h > 0) {
+                const float stepW = static_cast<float>(targetWidth) / static_cast<float>(output.h);
+                const float xOffset = isRtl ? static_cast<float>(targetWidth - window.width) : 0.f;
+                size_t tokIdx = 0;
+                int prevIdx = 0;
+                const auto& dict = recognizer.getDictionary();
+                for (int t = 0; t < output.h && tokIdx < rawTokens.size(); ++t) {
+                    const float* row = output.row(t);
+                    int best = 0;
+                    float bestScore = -1.f;
+                    for (int c = 0; c < output.w; ++c) {
+                        if (row[c] > bestScore) { bestScore = row[c]; best = c; }
+                    }
+                    if (best == 0) { prevIdx = 0; continue; }
+                    if (best == prevIdx) continue;
+                    prevIdx = best;
+                    if (rawTokens[tokIdx].text == dict[best]) {
+                        rawTokens[tokIdx].centerX = static_cast<float>(window.startX) + (static_cast<float>(t) + 0.5f) * stepW - xOffset;
+                        ++tokIdx;
+                    }
+                }
+            }
             windowResults.push_back(PaddleCtcWindowTokens{
                     window.startX,
                     window.width,
-                    decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output),
+                    std::move(rawTokens),
             });
         }
 
@@ -130,8 +155,6 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
 
     if (fastPathMode == TextRecognizerFastPathMode::SvtrPackWithIsolatedFallback && !isRtl) {
         const size_t n = detectionResults.size();
-        std::vector<int> naturalWidths(n, 0);
-        std::vector<bool> packable(n, false);
         std::vector<SvtrPackCropRequest> requests;
         std::vector<bool> handled(n, false);
         std::vector<std::optional<TextRecognizerResult>> outByIdx(n);
@@ -143,10 +166,8 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 continue;
             }
             const int nw = paddleCtcNaturalWidth(crop.cols, crop.rows);
-            naturalWidths[i] = nw;
             if (nw > 0 && nw <= svtrPackConfig.maxPackableCropWidth) {
-                packable[i] = true;
-                requests.push_back(SvtrPackCropRequest{static_cast<int>(i), nw, false});
+                requests.push_back(SvtrPackCropRequest{static_cast<int>(i), nw, true});
             }
         }
 
@@ -201,13 +222,16 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             }
 
             const auto packedTokens = decodePackedTokens(recognizer.getDictionary(), PADDLE_CTC_INPUT_WIDTH, output);
-            const auto slotResults = ocrDemuxSvtrPackedTokens(batch, packedTokens, svtrPackConfig);
+            // Conservatively require every packed slot to emit at least one token; any empty slot
+            // falls back to isolated SvtrDynamic so cross-crop attention cannot silently suppress weak text.
+            std::vector<bool> expectNonEmpty(batch.slots.size(), true);
+            const auto slotResults = ocrDemuxSvtrPackedTokens(batch, packedTokens, svtrPackConfig, expectNonEmpty);
             for (const auto& sr : slotResults) {
                 const size_t idx = static_cast<size_t>(sr.cropIndex);
                 if (sr.accepted && !sr.needsIsolatedFallback) {
                     handled[idx] = true;
-                    ++lastStats.packedCropsAccepted;
                     if (paddleCtcIsNonBlankRecognition(sr.text, sr.confidence)) {
+                        ++lastStats.packedCropsAccepted;
                         outByIdx[idx] = TextRecognizerResult{
                                 detectionResults[idx].boundingBox, sr.text, sr.confidence};
                     }
@@ -270,6 +294,8 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             if (incBackbone != nullptr) {
                 OcrIncrementalBackbone::CacheKey key;
                 key.modelId = recognitionModelId;
+                key.roiX = roiOrigin.x;
+                key.roiY = roiOrigin.y;
                 key.boxX = detectionResult.boundingBox.x;
                 key.boxY = detectionResult.boundingBox.y;
                 key.boxW = detectionResult.boundingBox.width;

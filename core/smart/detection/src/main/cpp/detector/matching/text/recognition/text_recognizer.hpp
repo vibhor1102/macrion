@@ -81,7 +81,8 @@ namespace smartautoclicker {
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
-                const std::vector<TextDetectorResult>& detectionResults);
+                const std::vector<TextDetectorResult>& detectionResults,
+                cv::Point roiOrigin = {0, 0});
 
         /** Opt-in fast-path selector (defaults to Baseline). */
         void setFastPathMode(TextRecognizerFastPathMode mode) { fastPathMode = mode; }

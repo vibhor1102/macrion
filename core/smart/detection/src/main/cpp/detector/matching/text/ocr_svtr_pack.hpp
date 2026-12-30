@@ -204,10 +204,14 @@ inline std::vector<SvtrPackSlotResult> ocrDemuxSvtrPackedTokens(
             }
         }
         if (!assigned && tok.confidence >= cfg.gutterBleedThreshold) {
-            // Token fell inside a gutter between two slots -> conservatively invalidate both neighbors.
-            for (size_t i = 0; i < n; ++i) {
-                const auto& s = batch.slots[i];
-                if (i + 1 < n) {
+            // Token fell in leading/trailing padding or a gutter between two slots -> conservatively invalidate neighbor(s).
+            if (tok.centerX < static_cast<float>(batch.slots.front().startX) - cfg.boundaryMarginPx) {
+                fallback[0] = true;
+            } else if (tok.centerX > static_cast<float>(batch.slots.back().startX + batch.slots.back().width) + cfg.boundaryMarginPx) {
+                fallback[n - 1] = true;
+            } else {
+                for (size_t i = 0; i + 1 < n; ++i) {
+                    const auto& s = batch.slots[i];
                     const float gLo = static_cast<float>(s.startX + s.width) + cfg.boundaryMarginPx;
                     const float gHi = static_cast<float>(batch.slots[i + 1].startX) - cfg.boundaryMarginPx;
                     if (tok.centerX > gLo && tok.centerX < gHi) {

@@ -30,9 +30,13 @@ bool AlphabetRecognizer::loadModel(const std::string& modelId, const std::string
     ncnnRecognizer->opt.lightmode = true;
     modelIdentifier = modelId;
     modelDir = modelPath;
-    dynamicRecognizer.reset();
-    dynamicInitAttempted = false;
-    dynamicInitSucceeded = false;
+    {
+        if (!dynamicInitMutex) dynamicInitMutex = std::make_unique<std::mutex>();
+        std::lock_guard<std::mutex> lock(*dynamicInitMutex);
+        dynamicRecognizer.reset();
+        dynamicInitAttempted = false;
+        dynamicInitSucceeded = false;
+    }
 
     if (!loadModelParams(modelPath) || !loadDictionary(modelPath + "/dict.txt")) {
         LOGE("AlphabetRecognizer", "Initialization failed for %s", modelPath.c_str());
@@ -75,13 +79,16 @@ ncnn::Extractor AlphabetRecognizer::create_extractor() const {
 }
 
 ncnn::Extractor AlphabetRecognizer::create_dynamic_extractor(bool& outIsDynamic) const {
+    std::lock_guard<std::mutex> lock(*dynamicInitMutex);
     if (!dynamicInitAttempted) {
         dynamicInitAttempted = true;
         dynamicInitSucceeded = false;
         const std::string paramPath = modelDir + "/rec.ncnn.param";
         const std::string binPath = modelDir + "/rec.ncnn.bin";
         std::ifstream pf(paramPath);
-        if (pf.is_open()) {
+        if (!pf.is_open()) {
+            LOGE("AlphabetRecognizer", "Failed to open dynamic SVTR param file: %s", paramPath.c_str());
+        } else {
             std::ostringstream ss;
             ss << pf.rdbuf();
             const auto patch = ocrPatchSvtrParamForWidth(ss.str(), -1);
@@ -90,8 +97,13 @@ ncnn::Extractor AlphabetRecognizer::create_dynamic_extractor(bool& outIsDynamic)
                 net->opt.num_threads = 4;
                 net->opt.use_packing_layout = true;
                 net->opt.lightmode = true;
-                if (net->load_param_mem(patch.paramText.c_str()) == 0 &&
-                    net->load_model(binPath.c_str()) == 0) {
+                if (net->load_param_mem(patch.paramText.c_str()) != 0) {
+                    LOGE("AlphabetRecognizer", "Failed to load patched dynamic SVTR param for %s",
+                         modelIdentifier.c_str());
+                } else if (net->load_model(binPath.c_str()) != 0) {
+                    LOGE("AlphabetRecognizer", "Failed to load dynamic SVTR weights from %s",
+                         binPath.c_str());
+                } else {
                     dynamicRecognizer = std::move(net);
                     dynamicInitSucceeded = true;
                     LOGI("TextRecognizer", "Loaded dynamic-width SVTR net for %s (patched %d layers)",

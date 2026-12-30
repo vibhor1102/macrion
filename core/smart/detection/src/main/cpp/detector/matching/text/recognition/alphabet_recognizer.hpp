@@ -19,6 +19,7 @@
 #define MACRION_ALPHABET_RECOGNIZER_HPP
 
 #include <memory>
+#include <mutex>
 #include <net.h>
 #include <string>
 
@@ -48,6 +49,7 @@ namespace smartautoclicker {
         /** NCNN text recognizer network. */
         std::unique_ptr<ncnn::Net> ncnnRecognizer = std::make_unique<ncnn::Net>();
         /** Lazily loaded #132 dynamic-width SVTR network (never allocated in default Baseline mode). */
+        mutable std::unique_ptr<std::mutex> dynamicInitMutex = std::make_unique<std::mutex>();
         mutable std::unique_ptr<ncnn::Net> dynamicRecognizer;
         mutable bool dynamicInitAttempted = false;
         mutable bool dynamicInitSucceeded = false;
