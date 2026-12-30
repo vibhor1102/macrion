@@ -155,7 +155,7 @@ class DisplayRecorder @Inject internal constructor(
         Log.i(TAG, "Start screen record with display size $displaySize")
 
         val geometry = ReaderGeometry(Point(displaySize), sourceDisplay.rotation, session.content.revision)
-        imageReaderProxy.resize(displaySize)
+        synchronized(listenerLock) { imageReaderProxy.resize(displaySize) }
         try {
             val createdDisplay = mediaProjectionProxy.createVirtualDisplay(
                 displaySize = displaySize,
@@ -174,7 +174,7 @@ class DisplayRecorder @Inject internal constructor(
         } finally {
             if (virtualDisplay == null) {
                 try {
-                    imageReaderProxy.close()
+                    synchronized(listenerLock) { imageReaderProxy.close() }
                 } catch (error: RuntimeException) {
                     Log.w(TAG, "Failed to close the reader after virtual display setup failed", error)
                 }
@@ -198,7 +198,7 @@ class DisplayRecorder @Inject internal constructor(
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
 
-        imageReaderProxy.resize(displaySize)
+        synchronized(listenerLock) { imageReaderProxy.resize(displaySize) }
         vDisplay.surface = imageReaderProxy.surface
         vDisplay.resize(
             displaySize.x,
@@ -238,11 +238,50 @@ class DisplayRecorder @Inject internal constructor(
         false
     }
 
+    /** Synchronizes listener registration, reader resize, and close across IO and main threads. */
+    private val listenerLock = Any()
+
+    /** Register an optional lock-free callback fired when a new screen frame arrives in the reader. */
+    fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
+        synchronized(listenerLock) {
+            imageReaderProxy.setOnFrameAvailableListener(listener)
+        }
+    }
+
     /** @return the last image of the screen, or null if none is available yet. */
     suspend fun acquireLatestBitmap(): Bitmap? = mutex.withLock { acquireLatestBitmapLocked() }
 
     /** @return the last image of the screen with its monotonic generation id, or null if unavailable. */
     suspend fun acquireLatestFrame(): CapturedFrame? = mutex.withLock { acquireLatestFrameLocked() }
+
+    /**
+     * Synchronously borrow the latest direct RGBA_8888 Image plane for non-suspending native
+     * evaluation without copying into a Bitmap.
+     *
+     * Safety invariants:
+     * - [borrow] is strictly non-suspending: the open Image can never be held across coroutine
+     *   suspensions or ActionExecutor calls (preserving `maxImages = 2` starvation safety).
+     * - `ImageReaderProxy.withLatestImagePlane` closes the Image inside `finally` before returning
+     *   and before releasing [mutex].
+     * - If [borrow] returns `null` or [needsSameImageFallback] returns `true`, returns
+     *   [FrameBorrowOutcome.Fallback] converted from that exact same open Image.
+     */
+    suspend fun <T> withBorrowedFrame(
+        needsSameImageFallback: (T) -> Boolean = { false },
+        retainBitmapForReplay: (T) -> Boolean = { false },
+        borrow: (
+            buffer: java.nio.ByteBuffer,
+            offset: Int,
+            width: Int,
+            height: Int,
+            rowStride: Int,
+            pixelStride: Int,
+        ) -> T?,
+    ): FrameBorrowOutcome<T> = mutex.withLock {
+        if (!isCaptureGeometryReady()) return@withLock FrameBorrowOutcome.NoFrame
+        val outcome = imageReaderProxy.withLatestImagePlane(needsSameImageFallback, retainBitmapForReplay, borrow)
+        if (!isCaptureGeometryReady()) FrameBorrowOutcome.NoFrame else outcome
+    }
 
     private fun acquireLatestBitmapLocked(): Bitmap? = acquireLatestFrameLocked()?.bitmap
 
@@ -295,7 +334,7 @@ class DisplayRecorder @Inject internal constructor(
         try {
             display?.release()
         } finally {
-            imageReaderProxy.close()
+            synchronized(listenerLock) { imageReaderProxy.close() }
         }
     }
 

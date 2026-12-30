@@ -121,6 +121,55 @@ interface ImageDetector : AutoCloseable {
     /** Release the resources of the screen image set with [setScreenBitmap]. */
     fun releaseScreenBitmap(screenBitmap: Bitmap)
 
+    /**
+     * Bind a direct RGBA_8888 ImageReader plane buffer without copying into a Bitmap.
+     * Caller must invoke [clearScreenImage] in `finally` before closing the underlying Image.
+     */
+    fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean = false
+
+    /** Clears a non-owning direct-buffer binding before its backing Image is closed. */
+    fun clearScreenImage() {}
+
+    /** Configure the opt-in OHPC template search mode (0 = Disabled, 1 = ExactParity, 2 = FastRuntime). */
+    fun setOhpcSearchMode(mode: Int) {}
+
+    /** Enable or disable selective ROI dirty-tile tracking on the native detector. */
+    fun setSelectiveRoiTrackingEnabled(enabled: Boolean) {}
+
+    /** Force a specific screen ROI dirty in the selective ROI tracker. */
+    fun invalidateTrackedRoi(roi: Rect) {}
+
+    /** Reset all selective ROI tile history (e.g., on scenario start or geometry change). */
+    fun resetSelectiveRoiTracker() {}
+
+    /** Register a template cache key once and receive a compact integer handle for batch calls. */
+    fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int = -1
+
+    /** Clear registered batch template key handles. */
+    fun clearTemplateKeys() {}
+
+    /** Register a text query once and receive a compact integer handle for batch calls. */
+    fun registerTextQuery(conditionText: String, recognitionModelId: String): Int = -1
+
+    /** Clear registered batch text query handles. */
+    fun clearTextQueries() {}
+
+    /**
+     * Evaluate a flat primitive batch of IMAGE (cached), COLOR, NUMBER, and TEXT (registered)
+     * conditions in one JNI crossing.
+     * Descriptor stride is 10 ints; result stride is 8 doubles.
+     * Returns the number of slots inspected.
+     */
+    fun evaluateConditionsBatch(op: Int, descriptors: IntArray, count: Int, outResults: DoubleArray): Int = 0
+
     /** True if this detector supports caching preprocessed condition templates natively. */
     fun supportsPreparedTemplateCache(): Boolean = false
 

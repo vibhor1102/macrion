@@ -44,6 +44,25 @@ void ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* m
     ++frameId;
 }
 
+bool ScreenImage::processBorrowedData(std::unique_ptr<cv::Mat> borrowedData, const char* metricsTag) {
+    if (!borrowedData || borrowedData->empty() || requiresCorrection(metricsTag)) return false;
+
+    this->colorMat = std::move(*borrowedData);
+    grayValid = false;
+    hsvValid = false;
+    ++frameId;
+    return true;
+}
+
+void ScreenImage::clearData() {
+    colorMat.release();
+    grayMat.release();
+    hsvMat.release();
+    grayValid = false;
+    hsvValid = false;
+    ++frameId;
+}
+
 cv::Mat ScreenImage::cropColor(const cv::Rect &roi) const {
     if (this->colorMat.empty()) return {};
     return cropMat(this->colorMat, roi);

@@ -83,6 +83,74 @@ class NativeDetector private constructor() : ImageDetector {
         setScreenImage(screenBitmap, metadata)
     }
 
+    override fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean {
+        if (isClosed || !buffer.isDirect || width <= 0 || height <= 0 || pixelStride != 4) return false
+        val ok = setScreenBufferNative(buffer, offset, width, height, rowStride, pixelStride, metadata)
+        if (ok) {
+            screenDimensions.x = width
+            screenDimensions.y = height
+        }
+        return ok
+    }
+
+    override fun clearScreenImage() {
+        if (isClosed) return
+        clearScreenImageNative()
+    }
+
+    override fun setOhpcSearchMode(mode: Int) {
+        if (isClosed) return
+        setOhpcSearchModeNative(mode)
+    }
+
+    override fun setSelectiveRoiTrackingEnabled(enabled: Boolean) {
+        if (isClosed) return
+        setSelectiveRoiTrackingEnabledNative(enabled)
+    }
+
+    override fun invalidateTrackedRoi(roi: Rect) {
+        if (isClosed) return
+        invalidateTrackedRoiNative(roi.left, roi.top, roi.width(), roi.height())
+    }
+
+    override fun resetSelectiveRoiTracker() {
+        if (isClosed) return
+        resetSelectiveRoiTrackerNative()
+    }
+
+    override fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int {
+        if (isClosed) return -1
+        return registerTemplateKeyNative(cacheKey, expectedWidth, expectedHeight)
+    }
+
+    override fun clearTemplateKeys() {
+        if (isClosed) return
+        clearTemplateKeysNative()
+    }
+
+    override fun registerTextQuery(conditionText: String, recognitionModelId: String): Int {
+        if (isClosed) return -1
+        return registerTextQueryNative(conditionText, recognitionModelId)
+    }
+
+    override fun clearTextQueries() {
+        if (isClosed) return
+        clearTextQueriesNative()
+    }
+
+    override fun evaluateConditionsBatch(op: Int, descriptors: IntArray, count: Int, outResults: DoubleArray): Int {
+        if (isClosed || count <= 0) return 0
+        return evaluateConditionsBatchNative(op, descriptors, count, outResults)
+    }
+
     override fun supportsPreparedTemplateCache(): Boolean = true
 
     override fun setTemplateCacheMaxBytes(maxBytes: Long) {
@@ -391,6 +459,48 @@ class NativeDetector private constructor() : ImageDetector {
 
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
+
+    private external fun setScreenBufferNative(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean
+
+    private external fun clearScreenImageNative()
+
+    private external fun setOhpcSearchModeNative(mode: Int)
+
+    private external fun setSelectiveRoiTrackingEnabledNative(enabled: Boolean)
+
+    private external fun invalidateTrackedRoiNative(x: Int, y: Int, width: Int, height: Int)
+
+    private external fun resetSelectiveRoiTrackerNative()
+
+    private external fun registerTemplateKeyNative(
+        cacheKey: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+    ): Int
+
+    private external fun clearTemplateKeysNative()
+
+    private external fun registerTextQueryNative(
+        conditionText: String,
+        recognitionModelId: String,
+    ): Int
+
+    private external fun clearTextQueriesNative()
+
+    private external fun evaluateConditionsBatchNative(
+        conditionOperator: Int,
+        descriptors: IntArray,
+        count: Int,
+        outResults: DoubleArray,
+    ): Int
 
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
