@@ -11,6 +11,7 @@ add_library(
         SHARED
         frame_copy.cpp
         frame_copy_kernel.hpp
+        tile_version_grid.hpp
 )
 
 target_compile_features(macrion_display_copy PRIVATE cxx_std_17)

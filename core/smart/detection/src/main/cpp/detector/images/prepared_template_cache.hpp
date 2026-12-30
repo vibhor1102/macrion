@@ -2,12 +2,24 @@
 #define MACRION_PREPARED_TEMPLATE_CACHE_HPP
 
 #include <cstddef>
+#include <functional>
 #include <list>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
 namespace smartautoclicker {
+
+    struct TransparentStringHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view sv) const noexcept {
+            return std::hash<std::string_view>{}(sv);
+        }
+        size_t operator()(const std::string& s) const noexcept {
+            return std::hash<std::string_view>{}(s);
+        }
+    };
 
     /**
      * Bounded LRU cache for prepared condition templates, keyed by a session-scoped string.
@@ -41,7 +53,7 @@ namespace smartautoclicker {
             currentBytes_ = 0;
         }
 
-        const T* get(const std::string& key) {
+        const T* get(std::string_view key) {
             auto it = index_.find(key);
             if (it == index_.end()) return nullptr;
             entries_.splice(entries_.begin(), entries_, it->second);
@@ -51,7 +63,7 @@ namespace smartautoclicker {
         bool put(const std::string& key, T value, size_t byteSize) {
             if (maxBytes_ == 0 || byteSize > maxBytes_) return false;
 
-            auto existing = index_.find(key);
+            auto existing = index_.find(std::string_view{key});
             if (existing != index_.end()) {
                 currentBytes_ -= existing->second->byteSize;
                 entries_.erase(existing->second);
@@ -62,7 +74,7 @@ namespace smartautoclicker {
             if (currentBytes_ + byteSize > maxBytes_) return false;
 
             entries_.push_front(Entry{key, std::move(value), byteSize});
-            index_[entries_.front().key] = entries_.begin();
+            index_[std::string_view{entries_.front().key}] = entries_.begin();
             currentBytes_ += byteSize;
             return true;
         }
@@ -73,7 +85,7 @@ namespace smartautoclicker {
                    (currentBytes_ > maxBytes_ || incomingBytes > maxBytes_ - currentBytes_)) {
                 const auto& lru = entries_.back();
                 currentBytes_ -= lru.byteSize;
-                index_.erase(lru.key);
+                index_.erase(std::string_view{lru.key});
                 entries_.pop_back();
             }
         }
@@ -81,7 +93,8 @@ namespace smartautoclicker {
         size_t maxBytes_ = 0;
         size_t currentBytes_ = 0;
         std::list<Entry> entries_;
-        std::unordered_map<std::string, typename std::list<Entry>::iterator> index_;
+        // Keys point into stable std::list<Entry>::key storage for zero-alloc C++17 lookup.
+        std::unordered_map<std::string_view, typename std::list<Entry>::iterator> index_;
     };
 
 } // namespace smartautoclicker
