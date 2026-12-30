@@ -32,11 +32,9 @@ import io.github.vibhor1102.macrion.core.common.actions.utils.getPauseDurationMs
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
@@ -54,12 +52,10 @@ class DumbActionExecutor @Inject constructor(
 
     suspend fun onScenarioLoopFinished() {
         if (unblockGestureScheduler?.shouldTrigger() == true) {
-            withContext(Dispatchers.Main) {
-                Log.i(TAG, "Injecting unblock gesture")
-                androidExecutor.dispatchGesture(
-                    GestureDescription.Builder().buildUnblockGesture()
-                )
-            }
+            Log.i(TAG, "Injecting unblock gesture")
+            androidExecutor.dispatchGesture(
+                GestureDescription.Builder().buildUnblockGesture()
+            )
         }
     }
 
@@ -129,9 +125,7 @@ class DumbActionExecutor @Inject constructor(
 
     private suspend fun executeRepeatableGesture(gesture: GestureDescription, repeatable: Repeatable, tailDelay: Long = 0L) {
         repeatable.repeat {
-            withContext(Dispatchers.Main) {
-                androidExecutor.dispatchGesture(gesture)
-            }
+            androidExecutor.dispatchGesture(gesture)
             if (tailDelay > 0L) delay(tailDelay)
         }
     }
