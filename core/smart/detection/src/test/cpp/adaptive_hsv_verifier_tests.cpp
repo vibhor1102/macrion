@@ -149,6 +149,56 @@ void test_hue_wraparound_and_crossover_boundaries() {
             runBaselineExact(rgba.data(), w * 4, w, h, tw, th, crossRanks.data(), rw, rw, rh, targetWrap, 2, false, 0.8),
             overLimit.match,
             "crossover dense");
+
+    // Dense hue wraparound across threshold extremes (0, 100, -1, 101) and out-of-range/NaN target.
+    std::vector<float> denseRanks(static_cast<size_t>(rw) * rh, 0.9f);
+    for (int thExtreme : {0, 100, -1, 101}) {
+        auto rBase = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rw, rh, targetWrap, thExtreme, false, 0.8);
+        auto rAct = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rh, rw, targetWrap, thExtreme, false, 0.8, ws, 4);
+        assertSame(rBase, rAct.match, "dense threshold extreme");
+    }
+    const std::array<double, 3> target180 = {180.0, 255.0, 255.0};
+    assertSame(
+            runBaselineExact(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rw, rh, target180, 2, false, 0.8),
+            findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rh, rw, target180, 2, false, 0.8, ws, 4).match,
+            "dense hue=180");
+    const std::array<double, 3> targetNan = {std::numeric_limits<double>::quiet_NaN(), 255.0, 255.0};
+    assertSame(
+            runBaselineExact(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rw, rh, targetNan, 2, false, 0.8),
+            findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, denseRanks.data(), rw, rh, rw, targetNan, 2, false, 0.8, ws, 4).match,
+            "dense target NaN");
+}
+
+void test_out_of_order_row_max_tie_break() {
+    AdaptiveHsvWorkspace ws;
+    const int w = 24, h = 24, tw = 4, th = 4;
+    const int rw = w - tw + 1, rh = h - th + 1;
+    // Entire image is valid red except decoy block at (12, 15).
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4, 0);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            size_t o = (static_cast<size_t>(y) * w + x) * 4;
+            const bool isDecoy = (x >= 12 && x < 16 && y >= 15 && y < 19);
+            rgba[o] = isDecoy ? 0 : 255;
+            rgba[o + 1] = isDecoy ? 255 : 0;
+            rgba[o + 2] = 0;
+            rgba[o + 3] = 255;
+        }
+    }
+    const std::array<double, 3> redHsv = {0.0, 255.0, 255.0};
+    std::vector<float> ranks(static_cast<size_t>(rw) * rh, 0.1f);
+    // Earlier row y=3 has valid tied rank 0.85f at x=4.
+    ranks[static_cast<size_t>(3) * rw + 4] = 0.85f;
+    // Later row y=15 has a higher peak (0.95f) at decoy (12, 15) that FAILS HSV,
+    // plus a tied valid 0.85f at (2, 15). Force dense path with sparseLimit=1.
+    ranks[static_cast<size_t>(15) * rw + 12] = 0.95f;
+    ranks[static_cast<size_t>(15) * rw + 2] = 0.85f;
+    for (int x = 0; x < 8; ++x) ranks[static_cast<size_t>(15) * rw + x] = 0.85f;
+
+    auto ref = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, redHsv, 5, false, 0.8);
+    auto act = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, redHsv, 5, false, 0.8, ws, 1);
+    assertSame(ref, act.match, "out-of-order row-max tie-break");
+    assert(act.match.found && act.match.bestX == 4 && act.match.bestY == 3);
 }
 
 void test_workspace_reuse_and_dead_gap_savings() {
@@ -331,6 +381,7 @@ int main() {
     test_empty_and_invalid_inputs();
     test_special_floats_and_double_boundary();
     test_hue_wraparound_and_crossover_boundaries();
+    test_out_of_order_row_max_tie_break();
     test_workspace_reuse_and_dead_gap_savings();
     test_differential_fuzz_sparse_dense_and_gaps();
     test_huge_template_fallback_no_ring();

@@ -223,7 +223,7 @@ namespace smartautoclicker {
 
 #if defined(MACRION_HSV_USE_NEON)
         inline unsigned int neonMask4(uint32x4_t cond) {
-            static constexpr uint32_t kBits[4] = {1u, 2u, 4u, 8u};
+            alignas(16) static constexpr uint32_t kBits[4] = {1u, 2u, 4u, 8u};
             const uint32x4_t bits = vld1q_u32(kBits);
             return vaddvq_u32(vandq_u32(cond, bits));
         }
@@ -913,6 +913,20 @@ namespace smartautoclicker {
                 }
                 for (int i = 0; i < step; ++i) {
                     const PlanarRow row = getHsvRow(colSumsY + templateHeight + i);
+                    detail::addPlaneU64(row.h, imageWidth, ws.colH64.data());
+                    detail::addPlaneU64(row.s, imageWidth, ws.colS64.data());
+                    detail::addPlaneU64(row.v, imageWidth, ws.colV64.data());
+                }
+            } else if (targetY < colSumsY && (colSumsY - targetY) * 2 < templateHeight) {
+                const int step = colSumsY - targetY;
+                for (int i = 0; i < step; ++i) {
+                    const PlanarRow row = getHsvRow(targetY + templateHeight + i);
+                    detail::subPlaneU64(row.h, imageWidth, ws.colH64.data());
+                    detail::subPlaneU64(row.s, imageWidth, ws.colS64.data());
+                    detail::subPlaneU64(row.v, imageWidth, ws.colV64.data());
+                }
+                for (int i = 0; i < step; ++i) {
+                    const PlanarRow row = getHsvRow(targetY + i);
                     detail::addPlaneU64(row.h, imageWidth, ws.colH64.data());
                     detail::addPlaneU64(row.s, imageWidth, ws.colS64.data());
                     detail::addPlaneU64(row.v, imageWidth, ws.colV64.data());
