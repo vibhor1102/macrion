@@ -22,8 +22,11 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.DebugEngine
 
@@ -50,7 +53,7 @@ internal class DebuggingRepositoryImpl @Inject constructor(
     private val debugEngine: DebugEngine,
     private val debugConfigurationDataSource: DebugConfigurationLocalDataSource,
     private val debugReportDataSource: DebugReportLocalDataSource,
-) : DebuggingRepository {
+) : DebuggingRepository, IndexedDebugStateRepository {
 
 
     override val isLiveDebugging: Flow<Boolean> = debugEngine.isDebuggingSession.map { isDebuggingSession ->
@@ -92,6 +95,24 @@ internal class DebuggingRepositoryImpl @Inject constructor(
 
     override fun getLastReportActivity(): Flow<DebugReportActivity?> =
         sharedReportActivity.currentReports()
+
+    override fun getOccurrenceCounterState(
+        selection: DebugReportOccurrenceSelection,
+    ): Flow<List<DebugEventOccurrenceCounterState>>? {
+        if (!debugReportDataSource.isIndexedStorageEnabled) return null
+        return readReportRevisions {
+            debugReportDataSource.queryCounterStateForSelection(selection).orEmpty()
+        }.currentReports().map { it.orEmpty() }
+    }
+
+    override fun getOccurrenceEventState(
+        selection: DebugReportOccurrenceSelection,
+    ): Flow<List<DebugEventOccurrenceEventState>?>? {
+        if (!debugReportDataSource.isIndexedStorageEnabled) return null
+        return readReportRevisions {
+            debugReportDataSource.queryEventStateForSelection(selection)
+        }.currentReports().map { it }
+    }
 
     private fun <T> readReportRevisions(read: suspend () -> T?): Flow<Pair<Long, T?>> =
         debugReportDataSource.reportRevision

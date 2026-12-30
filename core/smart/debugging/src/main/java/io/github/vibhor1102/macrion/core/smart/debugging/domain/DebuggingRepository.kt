@@ -16,8 +16,11 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.domain
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,4 +54,19 @@ interface DebuggingRepository {
 
     /** Read the overview and aggregate condition timings together. */
     fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?>
+}
+
+/**
+ * Optional internal capability implemented by [DebuggingRepositoryImpl] for indexed debug report
+ * state queries without changing [DebuggingRepository] or breaking existing mocks.
+ */
+internal interface IndexedDebugStateRepository {
+    fun getOccurrenceCounterState(
+        selection: DebugReportOccurrenceSelection,
+    ): Flow<List<DebugEventOccurrenceCounterState>>?
+
+    /** Returns null when indexed state queries are disabled, or when the emitted state requires fallback. */
+    fun getOccurrenceEventState(
+        selection: DebugReportOccurrenceSelection,
+    ): Flow<List<DebugEventOccurrenceEventState>?>?
 }

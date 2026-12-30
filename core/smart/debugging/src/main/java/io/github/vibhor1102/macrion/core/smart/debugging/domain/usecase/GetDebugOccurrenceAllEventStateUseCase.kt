@@ -20,6 +20,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.IndexedDebugStateRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
@@ -41,7 +42,21 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
     private val debuggingRepository: DebuggingRepository,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
-    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> =
+    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> {
+        (debuggingRepository as? IndexedDebugStateRepository)?.getOccurrenceEventState(selection)?.let { indexedFlow ->
+            return indexedFlow.flatMapLatest { state ->
+                if (state != null) {
+                    flowOf(state)
+                } else {
+                    legacyEventStateFlow(selection)
+                }
+            }
+        }
+        return legacyEventStateFlow(selection)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun legacyEventStateFlow(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> =
         debuggingRepository.getLastReportActivity().flatMapLatest { report ->
             if (report == null || !report.contains(selection)) return@flatMapLatest flowOf(emptyList())
 
