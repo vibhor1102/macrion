@@ -19,6 +19,7 @@
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "template_matcher.hpp"
+#include "flat_sqdiff_search.hpp"
 #include "hsv_window_search.hpp"
 #include <algorithm>
 #include <cmath>
@@ -83,13 +84,61 @@ void TemplateMatcher::matchTemplate(
             CV_32F);
 
     bool flatTemplate;
+    bool uniformRgba = false;
+    std::array<uint8_t, 4> constantRgba{};
     if (condition.hasPreparedMetadata()) {
         flatTemplate = condition.isPreparedFlat();
+        uniformRgba = condition.isPreparedUniformRgba();
+        constantRgba = condition.getPreparedConstantRgba();
     } else {
         cv::Scalar mean, deviation;
         cv::meanStdDev(conditionGray, mean, deviation);
         flatTemplate = deviation[0] == 0.0;
+        if (flatTemplate) {
+            const cv::Mat& condColor = condition.getColorMat();
+            uniformRgba = isUniformRgba(condColor.data, condColor.step, condColor.cols, condColor.rows, constantRgba);
+        }
     }
+
+    // Exact fast path for uniform RGBA flat templates: single scalar error integral +
+    // row-sliding L1-resident window sums + exact float32/tie/HSV parity, zero CV_32F allocation.
+    // Iso-luminance non-uniform RGBA templates fall through to OpenCV's general 4-channel TM_SQDIFF.
+    if (flatTemplate && uniformRgba) {
+        const cv::Mat colorCrop = screenImage.cropColor(detectionArea);
+        if (!colorCrop.empty()) {
+            const auto color = condition.hasPreparedMetadata() ? condition.getPreparedHsvMean() : condition.getHsvMean();
+            const std::array<double, 3> conditionHsv = {color.val[0], color.val[1], color.val[2]};
+            const int effThreshold = std::max(threshold, 1);
+            const FlatSqdiffSearchResult search = findBestFlatTemplateMatchWithHsvFn(
+                    colorCrop.data,
+                    colorCrop.step,
+                    colorCrop.cols,
+                    colorCrop.rows,
+                    conditionGray.cols,
+                    conditionGray.rows,
+                    constantRgba,
+                    conditionHsv,
+                    effThreshold,
+                    flatSqdiffScratch,
+                    [&](int x, int y, int tw, int th) -> std::array<double, 3> {
+                        const cv::Rect candidateArea(detectionArea.tl() + cv::Point(x, y), cv::Size(tw, th));
+                        cv::Mat roiRgb;
+                        cv::Mat roiHsv;
+                        cv::cvtColor(screenImage.cropColor(candidateArea), roiRgb, cv::COLOR_RGBA2RGB);
+                        cv::cvtColor(roiRgb, roiHsv, cv::COLOR_RGB2HSV);
+                        const auto mean = cv::mean(roiHsv);
+                        return {mean[0], mean[1], mean[2]};
+                    });
+            if (search.found) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(detectionArea.tl() + cv::Point(search.bestX, search.bestY), conditionGray.size()),
+                        1.0);
+                currentMatchingResult.markResultAsDetected();
+            }
+            return;
+        }
+    }
+
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,

@@ -19,7 +19,9 @@
 #ifndef MACRION_CONDITION_IMAGE_HPP
 #define MACRION_CONDITION_IMAGE_HPP
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include "detection_image.hpp"
 
 namespace smartautoclicker {
@@ -35,6 +37,8 @@ namespace smartautoclicker {
         cv::Mat colorMat;
         cv::Scalar hsvMean;
         bool flatTemplate = false;
+        bool uniformRgba = false;
+        std::array<uint8_t, 4> constantRgba{};
         int width = 0;
         int height = 0;
         size_t byteSize = 0;
@@ -54,6 +58,8 @@ namespace smartautoclicker {
 
         [[nodiscard]] bool hasPreparedMetadata() const { return preparedMetadataValid; }
         [[nodiscard]] bool isPreparedFlat() const { return preparedFlatTemplate; }
+        [[nodiscard]] bool isPreparedUniformRgba() const { return preparedUniformRgba; }
+        [[nodiscard]] std::array<uint8_t, 4> getPreparedConstantRgba() const { return preparedConstantRgba; }
         [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
         [[nodiscard]] cv::Rect getEffectiveRoi() const;
 
@@ -61,6 +67,8 @@ namespace smartautoclicker {
         cv::Mat resizedColorMat;
         bool preparedMetadataValid = false;
         bool preparedFlatTemplate = false;
+        bool preparedUniformRgba = false;
+        std::array<uint8_t, 4> preparedConstantRgba{};
         cv::Scalar preparedHsvMean;
     };
 }
