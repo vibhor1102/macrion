@@ -117,4 +117,7 @@ dependencies {
 
     implementation(project(":core:common:base"))
     implementation(project(":core:common:bitmaps"))
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
