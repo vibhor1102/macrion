@@ -38,6 +38,11 @@ extern "C" {
     JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateTextsNative(JNIEnv *env, jobject self);
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateMetricsNative(JNIEnv *env, jobject self);
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage(JNIEnv *env, jobject self, jobject screenBitmap);
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setOcrRuntimeFlagsNative(JNIEnv *env, jobject self, jint flags);
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_resetOcrRuntimeStatsNative(JNIEnv *env, jobject self);
+    JNIEXPORT jlongArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getOcrRuntimeStatsNative(JNIEnv *env, jobject self);
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearOcrCachesNative(JNIEnv *env, jobject self);
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextBatchNative(JNIEnv *env, jobject self, jintArray isNumber, jobjectArray texts, jobjectArray modelIds, jintArray rects, jintArray thresholds, jintArray numberFormats, jdoubleArray outMetrics);
 }
 
 static const JNINativeMethod methods[] = {
@@ -52,7 +57,12 @@ static const JNINativeMethod methods[] = {
         {"getLastOcrRecognizedTextNative", "()Ljava/lang/String;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrRecognizedTextNative},
         {"getLastOcrCandidateTextsNative", "()[Ljava/lang/String;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateTextsNative},
         {"getLastOcrCandidateMetricsNative", "()[D", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateMetricsNative},
-        {"releaseScreenImage", "(Landroid/graphics/Bitmap;)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage}
+        {"releaseScreenImage", "(Landroid/graphics/Bitmap;)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage},
+        {"setOcrRuntimeFlagsNative", "(I)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setOcrRuntimeFlagsNative},
+        {"resetOcrRuntimeStatsNative", "()V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_resetOcrRuntimeStatsNative},
+        {"getOcrRuntimeStatsNative", "()[J", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getOcrRuntimeStatsNative},
+        {"clearOcrCachesNative", "()V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearOcrCachesNative},
+        {"detectTextBatchNative", "([I[Ljava/lang/String;[Ljava/lang/String;[I[I[I[D)[Ljava/lang/String;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextBatchNative}
 };
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
