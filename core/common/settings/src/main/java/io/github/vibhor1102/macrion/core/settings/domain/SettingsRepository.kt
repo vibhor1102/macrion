@@ -52,6 +52,12 @@ interface SettingsRepository {
     fun isInputBlockWorkaroundEnabled(): Boolean
     fun toggleInputBlockWorkaround()
 
+    /**
+     * Experimental content-addressed disk cache for precompiled native detection templates.
+     * Strictly default-off until promoted.
+     */
+    fun isPrecompiledTemplateCacheEnabled(): Boolean = false
+
     val toolbarScalePercentFlow: Flow<Int>
     fun getToolbarScalePercent(): Int
     fun setToolbarScalePercent(percent: Int)

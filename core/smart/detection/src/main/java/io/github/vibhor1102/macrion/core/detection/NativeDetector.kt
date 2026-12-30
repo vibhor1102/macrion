@@ -95,6 +95,58 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun configurePrecompiledTemplateCache(
+        cacheDir: String,
+        maxDiskBytes: Long,
+        maxEntryBytes: Long,
+    ) {
+        if (isClosed) return
+        configurePrecompiledTemplateCacheNative(
+            cacheDir,
+            maxDiskBytes.coerceAtLeast(0L),
+            maxEntryBytes.coerceAtLeast(0L),
+        )
+    }
+
+    override fun disablePrecompiledTemplateCache() {
+        if (isClosed) return
+        disablePrecompiledTemplateCacheNative()
+    }
+
+    override fun clearPrecompiledTemplateCache() {
+        if (isClosed) return
+        clearPrecompiledTemplateCacheNative()
+    }
+
+    override fun detectPrecompiledImage(
+        cacheKey: String,
+        sourceSha256Hex: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+    ): DetectionResult? {
+        if (isClosed) return null
+        return try {
+            val raw = detectPrecompiledImageNative(
+                cacheKey,
+                sourceSha256Hex,
+                conditionWidth,
+                conditionHeight,
+                detectionArea.left,
+                detectionArea.top,
+                detectionArea.width(),
+                detectionArea.height(),
+                threshold,
+            ) ?: return null
+            raw.toDetectionResult()
+        } catch (ex: Exception) {
+            ex.throwWithContext(crashContext(DetectionCrashContext.Operation.IMAGE, detectionArea, threshold).copy(
+                scaledWidth = conditionWidth, scaledHeight = conditionHeight,
+            ))
+        }
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -129,20 +181,48 @@ class NativeDetector private constructor() : ImageDetector {
         conditionHeight: Int,
         detectionArea: Rect,
         threshold: Int,
+    ): DetectionResult = prepareAndDetectImage(
+        cacheKey, conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold, null,
+    )
+
+    override fun prepareAndDetectImage(
+        cacheKey: String,
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        threshold: Int,
+        sourceSha256Hex: String?,
     ): DetectionResult {
         if (isClosed) return DetectionResult()
         return try {
-            prepareAndDetectImageNative(
-                cacheKey,
-                conditionBitmap,
-                conditionWidth,
-                conditionHeight,
-                detectionArea.left,
-                detectionArea.top,
-                detectionArea.width(),
-                detectionArea.height(),
-                threshold,
-            ).toDetectionResult()
+            val raw = if (!sourceSha256Hex.isNullOrEmpty()) {
+                prepareAndDetectImageWithDigestNative(
+                    cacheKey,
+                    sourceSha256Hex,
+                    conditionBitmap,
+                    conditionWidth,
+                    conditionHeight,
+                    detectionArea.left,
+                    detectionArea.top,
+                    detectionArea.width(),
+                    detectionArea.height(),
+                    threshold,
+                )
+            } else {
+                prepareAndDetectImageNative(
+                    cacheKey,
+                    conditionBitmap,
+                    conditionWidth,
+                    conditionHeight,
+                    detectionArea.left,
+                    detectionArea.top,
+                    detectionArea.width(),
+                    detectionArea.height(),
+                    threshold,
+                )
+            }
+            raw.toDetectionResult()
         } catch (ex: Exception) {
             ex.throwWithContext(crashContext(DetectionCrashContext.Operation.IMAGE, detectionArea, threshold).copy(
                 originalWidth = conditionBitmap.width, originalHeight = conditionBitmap.height,
@@ -396,8 +476,43 @@ class NativeDetector private constructor() : ImageDetector {
 
     private external fun clearPreparedTemplatesNative()
 
+    private external fun configurePrecompiledTemplateCacheNative(
+        cacheDir: String,
+        maxDiskBytes: Long,
+        maxEntryBytes: Long,
+    )
+
+    private external fun disablePrecompiledTemplateCacheNative()
+
+    private external fun clearPrecompiledTemplateCacheNative()
+
+    private external fun detectPrecompiledImageNative(
+        cacheKey: String,
+        sourceSha256Hex: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        threshold: Int,
+    ): DoubleArray?
+
     private external fun detectPreparedImageNative(
         cacheKey: String,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        threshold: Int,
+    ): DoubleArray?
+
+    private external fun prepareAndDetectImageWithDigestNative(
+        cacheKey: String,
+        sourceSha256Hex: String,
+        conditionBitmap: Bitmap,
         conditionWidth: Int,
         conditionHeight: Int,
         x: Int,

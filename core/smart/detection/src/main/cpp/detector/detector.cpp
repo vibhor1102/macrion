@@ -43,12 +43,74 @@ void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
 }
 
+void Detector::configurePrecompiledTemplateCache(
+        const std::string& cacheDir,
+        size_t maxDiskBytes,
+        size_t maxEntryBytes
+) {
+    precompiledStore.configure(cacheDir, maxDiskBytes, maxEntryBytes);
+}
+
+void Detector::disablePrecompiledTemplateCache() {
+    precompiledStore.disable();
+}
+
+void Detector::clearPrecompiledTemplateCache() {
+    precompiledStore.clearAll();
+}
+
 size_t Detector::getPreparedTemplateCacheBytes() const {
     return preparedTemplates.currentBytes();
 }
 
 size_t Detector::getPreparedTemplateCacheCount() const {
     return preparedTemplates.size();
+}
+
+TemplateMatchingResult* Detector::detectPrecompiledImage(
+        const std::string& cacheKey,
+        const std::string& sourceSha256Hex,
+        int targetConditionWidth,
+        int targetConditionHeight,
+        const cv::Rect& roi,
+        int threshold
+) {
+    if (!precompiledStore.isEnabled()) return nullptr;
+
+    std::array<uint8_t, PrecompiledTemplateStore::kSha256Size> digest{};
+    if (!PrecompiledTemplateStore::parseHexSha256(sourceSha256Hex, digest)) {
+        return nullptr;
+    }
+
+    auto loaded = precompiledStore.load(digest, targetConditionWidth, targetConditionHeight);
+    if (loaded.status != PrecompiledTemplateStore::LoadStatus::kHit) {
+        if (loaded.status == PrecompiledTemplateStore::LoadStatus::kCorruptOrInvalid ||
+            loaded.status == PrecompiledTemplateStore::LoadStatus::kDigestMismatch ||
+            loaded.status == PrecompiledTemplateStore::LoadStatus::kDimensionMismatch ||
+            loaded.status == PrecompiledTemplateStore::LoadStatus::kStaleVersionOrAlgo ||
+            loaded.status == PrecompiledTemplateStore::LoadStatus::kIoError) {
+            LOGW("Detector", "Precompiled template rejected (status=%d) for %dx%d; falling back to PNG decode",
+                 static_cast<int>(loaded.status), targetConditionWidth, targetConditionHeight);
+        }
+        return nullptr;
+    }
+
+    templateMatcher->reset();
+    conditionImage->loadPrepared(loaded.data);
+    const size_t entryBytes = loaded.data.byteSize;
+    preparedTemplates.put(cacheKey, std::move(loaded.data), entryBytes);
+
+    if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
+        return templateMatcher->getMatchingResults();
+    }
+
+    templateMatcher->matchTemplate(
+            *screenImage,
+            *conditionImage,
+            roi,
+            threshold);
+
+    return templateMatcher->getMatchingResults();
 }
 
 TemplateMatchingResult* Detector::detectPreparedImage(
@@ -85,7 +147,8 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         int targetConditionWidth,
         int targetConditionHeight,
         const cv::Rect& roi,
-        int threshold
+        int threshold,
+        const std::string& sourceSha256Hex
 ) {
     templateMatcher->reset();
     if (!conditionMat || conditionMat->empty() || targetConditionWidth <= 0 || targetConditionHeight <= 0) {
@@ -98,6 +161,16 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
             targetConditionHeight);
     if (prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
+    }
+
+    if (precompiledStore.isEnabled() && !sourceSha256Hex.empty()) {
+        std::array<uint8_t, PrecompiledTemplateStore::kSha256Size> digest{};
+        if (PrecompiledTemplateStore::parseHexSha256(sourceSha256Hex, digest)) {
+            if (!precompiledStore.store(digest, prepared)) {
+                LOGD("Detector", "Skipped persisting precompiled template for %dx%d",
+                     targetConditionWidth, targetConditionHeight);
+            }
+        }
     }
 
     conditionImage->loadPrepared(prepared);

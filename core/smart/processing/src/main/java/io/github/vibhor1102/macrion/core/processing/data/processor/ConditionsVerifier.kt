@@ -51,6 +51,7 @@ internal class ConditionsVerifier(
     private val imageDetector: ImageDetector,
     private val scalingManager: ScalingManager,
     private val bitmapSupplier: suspend (String, Int, Int) -> Bitmap?,
+    private val conditionDigestSupplier: (suspend (String) -> String?)? = null,
     private val progressListener: SmartProcessingListener? = null,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val onBeforeScreenDetection: (() -> Unit)? = null,
@@ -232,6 +233,26 @@ internal class ConditionsVerifier(
             }
         }
 
+        var sourceDigest: String? = null
+        if (cacheKey != null && conditionDigestSupplier != null) {
+            sourceDigest = conditionDigestSupplier.invoke(condition.path)
+            if (sourceDigest != null) {
+                onBeforeScreenDetection?.invoke()
+                imageDetector.detectPrecompiledImage(
+                    cacheKey = cacheKey,
+                    sourceSha256Hex = sourceDigest,
+                    conditionWidth = width,
+                    conditionHeight = height,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )?.let { precompiledMatch ->
+                    val result = precompiledMatch.toConditionResult(condition)
+                    if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
+                    return result
+                }
+            }
+        }
+
         val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
 
         onBeforeScreenDetection?.invoke()
@@ -243,6 +264,7 @@ internal class ConditionsVerifier(
                 conditionHeight = height,
                 detectionArea = scaling.detectionArea,
                 threshold = condition.threshold,
+                sourceSha256Hex = sourceDigest,
             )
         } else {
             imageDetector.detectImage(
