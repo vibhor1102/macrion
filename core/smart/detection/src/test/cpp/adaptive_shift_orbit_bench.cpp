@@ -101,17 +101,16 @@ void runCase(
         cv::minMaxLoc(res, nullptr, &mv, nullptr, &ml);
     }
 
-    // Matched Baseline: OpenCV 4.13.0 (RGBA->GRAY once per frame + matchTemplate + minMaxLoc per tpl)
+    // Matched Baseline: OpenCV 4.13.0 (RGBA->GRAY once per frame + matchTemplate + minMaxLoc per tpl; reusable buffers)
+    cv::Mat cvGrayBuf, cvResBuf;
     auto t0 = Clock::now();
     for (int f = 0; f < nFrames; ++f) {
-        cv::Mat g;
-        cv::cvtColor(screens[f], g, cv::COLOR_RGBA2GRAY);
+        cv::cvtColor(screens[f], cvGrayBuf, cv::COLOR_RGBA2GRAY);
         for (const auto& t : tplsGray) {
-            cv::Mat res;
-            cv::matchTemplate(g, t, res, cv::TM_CCOEFF_NORMED);
+            cv::matchTemplate(cvGrayBuf, t, cvResBuf, cv::TM_CCOEFF_NORMED);
             double mv;
             cv::Point ml;
-            cv::minMaxLoc(res, nullptr, &mv, nullptr, &ml);
+            cv::minMaxLoc(cvResBuf, nullptr, &mv, nullptr, &ml);
         }
     }
     auto t1 = Clock::now();

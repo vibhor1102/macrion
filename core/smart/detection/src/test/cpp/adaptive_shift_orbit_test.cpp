@@ -72,7 +72,13 @@ OpenCvGroundTruth runOpenCv(const cv::Mat& gray, const cv::Mat& tplGray, int thr
     return {std::isfinite(maxVal) && maxVal > tau, maxVal, maxLoc.x, maxLoc.y};
 }
 
-void verifyParity(const char* name, const cv::Mat& rgba, const cv::Mat& tplGray, int thresholdPct, AsHocMode mode) {
+void verifyParity(
+        const char* name,
+        const cv::Mat& rgba,
+        const cv::Mat& tplGray,
+        int thresholdPct,
+        AsHocMode mode,
+        int expectFallback = -1 /* -1 = allow either, 0 = must NOT fallback, 1 = MUST fallback */) {
     cv::Mat gray;
     cv::cvtColor(rgba, gray, cv::COLOR_RGBA2GRAY);
     const auto gt = runOpenCv(gray, tplGray, thresholdPct);
@@ -82,6 +88,13 @@ void verifyParity(const char* name, const cv::Mat& rgba, const cv::Mat& tplGray,
     const auto ct = AdaptiveShiftOrbitEngine::compileTemplate(tplGray);
     const AsHocMatchResult r = AdaptiveShiftOrbitEngine::match(frame, ct, thresholdPct, mode);
 
+    if (expectFallback == 1) {
+        check(r.usedFallback, name, "expected explicit fallback");
+        return;
+    }
+    if (expectFallback == 0) {
+        check(!r.usedFallback, name, "unexpected silent fallback");
+    }
     if (r.usedFallback) {
         // Explicit fallback to OpenCV is always safe and preserves exact parity.
         check(true, name);
@@ -227,7 +240,77 @@ int main() {
         cv::cvtColor(view, viewGray, cv::COLOR_RGBA2GRAY);
         cv::Mat tpl = viewGray(cv::Rect(133, 97, 44, 44)).clone();
         verifyParity("noncontig-exact", view, tpl, 15, AsHocMode::ExactFull);
-        verifyParity("noncontig-dec", view, tpl, 15, AsHocMode::DecisionOnly);
+        verifyParity("noncontig-dec", view, tpl, 15, AsHocMode::DecisionOnly, 0);
+    }
+
+    // 8. Regression: ubxs/ubys must span block coordinates (not collapse to right-edge slivers)
+    {
+        cv::Mat icon(64, 64, CV_8UC1, cv::Scalar(40));
+        cv::rectangle(icon, cv::Rect(0, 0, 64, 32), cv::Scalar(200), -1);
+        cv::circle(icon, cv::Point(32, 32), 20, cv::Scalar(240), -1);
+        const auto ct = AdaptiveShiftOrbitEngine::compileTemplate(icon);
+        check(ct.usable, "split-usable");
+        check(ct.ubxs[1] < ct.uBW - 4, "split-ubxs-not-collapsed",
+              "ubxs[1]=" + std::to_string(ct.ubxs[1]) + " uBW=" + std::to_string(ct.uBW));
+        check(ct.ubys[1] < ct.uBH - 4, "split-ubys-not-collapsed",
+              "ubys[1]=" + std::to_string(ct.ubys[1]) + " uBH=" + std::to_string(ct.uBH));
+    }
+
+    // 9. Regression: Bright-background large templates (stress float32 variance cancellation)
+    {
+        for (int sz : {128, 192, 256}) {
+            cv::Mat bright(sz + 80, sz + 80, CV_8UC4, cv::Scalar(245, 245, 245, 255));
+            cv::rectangle(bright, cv::Rect(27, 33, sz / 2, sz / 2), cv::Scalar(210, 215, 220, 255), -1);
+            cv::circle(bright, cv::Point(27 + sz / 2, 33 + sz / 2), sz / 5, cv::Scalar(250, 230, 230, 255), -1);
+            cv::Mat bGray;
+            cv::cvtColor(bright, bGray, cv::COLOR_RGBA2GRAY);
+            cv::Mat tpl = bGray(cv::Rect(27, 33, sz, sz)).clone();
+            verifyParity("bright-large-exact", bright, tpl, 15, AsHocMode::ExactFull);
+            verifyParity("bright-large-dec", bright, tpl, 15, AsHocMode::DecisionOnly);
+        }
+    }
+
+    // 10. Regression: High-contrast 0/255 checkerboard (stress intervalEps magnitude scaling)
+    {
+        cv::Mat screen(256, 256, CV_8UC4, cv::Scalar(128, 128, 128, 255));
+        cv::Mat checker(64, 64, CV_8UC4);
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                uint8_t v = (((x / 4) + (y / 4)) & 1) ? 255 : 0;
+                checker.at<cv::Vec4b>(y, x) = cv::Vec4b(v, v, v, 255);
+            }
+        }
+        checker.copyTo(screen(cv::Rect(73, 91, 64, 64)));
+        cv::Mat cGray;
+        cv::cvtColor(checker, cGray, cv::COLOR_RGBA2GRAY);
+        verifyParity("checker-exact", screen, cGray, 10, AsHocMode::ExactFull);
+        verifyParity("checker-dec", screen, cGray, 10, AsHocMode::DecisionOnly);
+    }
+
+    // 11. Edge cases: exact-fit 12x12 frame, oversized template, threshold 0 and 99
+    {
+        cv::Mat small(12, 12, CV_8UC4);
+        cv::RNG(31).fill(small, cv::RNG::UNIFORM, 0, 255);
+        cv::Mat sGray;
+        cv::cvtColor(small, sGray, cv::COLOR_RGBA2GRAY);
+        verifyParity("exactfit-12x12", small, sGray, 10, AsHocMode::ExactFull);
+
+        // Oversized template (must return not-found cleanly without UB)
+        AdaptiveShiftOrbitEngine::FrameData sf;
+        AdaptiveShiftOrbitEngine::buildFrame(small, 1, sf);
+        cv::Mat bigTpl(32, 32, CV_8UC1);
+        cv::RNG(32).fill(bigTpl, cv::RNG::UNIFORM, 0, 255);
+        const auto ctBig = AdaptiveShiftOrbitEngine::compileTemplate(bigTpl);
+        const auto rBig = AdaptiveShiftOrbitEngine::match(sf, ctBig, 20, AsHocMode::DecisionOnly);
+        check(!rBig.found, "oversized-tpl-not-found");
+
+        // thresholdPct = 0 and 99
+        cv::Mat screen = makeUiScreen(320, 240, 61);
+        cv::Mat scGray;
+        cv::cvtColor(screen, scGray, cv::COLOR_RGBA2GRAY);
+        cv::Mat tpl = scGray(cv::Rect(41, 53, 48, 48)).clone();
+        verifyParity("thr0-dec", screen, tpl, 0, AsHocMode::DecisionOnly);
+        verifyParity("thr99-dec", screen, tpl, 99, AsHocMode::DecisionOnly);
     }
 
     std::printf("ASOHC Differential Tests: %d checks, %d failures\n", gChecks, gFailures);

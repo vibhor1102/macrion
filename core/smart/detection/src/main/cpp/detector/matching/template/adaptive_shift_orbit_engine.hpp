@@ -171,6 +171,7 @@ public:
         // Stage 1a: 4x4 block-interval envelope (unit-norm template)
         std::vector<float> pDense;
         std::vector<float> nDense;
+        double intervalEps = 1e-3; // magnitude-scaled float32 summation error bound
 
         // Stage 1b: 4x4-block-aligned adaptive grid in union box U_pad = (uBW*4) x (uBH*4)
         std::array<int, kGridX + 1> ubxs{}; // in 4x4 block units [0..uBW]
@@ -368,20 +369,30 @@ public:
             }
         }
 
-        // Stage 1a: 4x4 block-interval envelope
+        // Stage 1a: 4x4 block-interval envelope (accumulated in double for precision)
         const int nTplBlocks = ct.tbW * ct.tbH;
-        ct.pDense.assign(static_cast<size_t>(nTplBlocks), 0.0f);
-        ct.nDense.assign(static_cast<size_t>(nTplBlocks), 0.0f);
+        std::vector<double> pD(static_cast<size_t>(nTplBlocks), 0.0);
+        std::vector<double> nD(static_cast<size_t>(nTplBlocks), 0.0);
         for (int v = 0; v < th; ++v) {
             const int bv = v >> 2;
             for (int u = 0; u < tw; ++u) {
                 const int bu = u >> 2;
                 const double val = tUnit[static_cast<size_t>(v) * tw + u];
                 const int bIdx = bv * ct.tbW + bu;
-                if (val > 0.0) ct.pDense[bIdx] += static_cast<float>(val);
-                else ct.nDense[bIdx] += static_cast<float>(val);
+                if (val > 0.0) pD[bIdx] += val;
+                else nD[bIdx] += val;
             }
         }
+        ct.pDense.resize(static_cast<size_t>(nTplBlocks));
+        ct.nDense.resize(static_cast<size_t>(nTplBlocks));
+        double sumAbsPN = 0.0;
+        for (int i = 0; i < nTplBlocks; ++i) {
+            ct.pDense[i] = static_cast<float>(pD[i]);
+            ct.nDense[i] = static_cast<float>(nD[i]);
+            sumAbsPN += std::abs(pD[i]) + std::abs(nD[i]);
+        }
+        // Conservative magnitude-scaled float32 rounding bound for passesIntervalEnvelope
+        ct.intervalEps = 1.0e-5 * sumAbsPN * 255.0 + 1.0e-3;
 
         // Stage 1b: 4x4-block-aligned adaptive 4x4 grid in padded union box U_pad (hits L3-resident sum4/sqsum4!)
         std::array<int, kGridX + 1> uxsRaw{};
@@ -632,14 +643,13 @@ public:
         // Stage 1: L3-resident 4x4-block macro-block loop (touches ONLY 1.56 MiB sum4/sqsum4!)
         const int maxMY = bH4 - tpl.uBH;
         const int maxMX = bW4 - tpl.uBW;
+#if defined(__AVX2__)
         const float tauPruneF = static_cast<float>(std::max(0.0, tau - 3.0e-4));
         const float maxRadiusF = tpl.maxRadius;
         const float maxRF = tpl.maxR;
         const float invAreaUF = static_cast<float>(tpl.invAreaU);
         const float invAreaCF = static_cast<float>(tpl.invAreaC);
         const float minRelContF = static_cast<float>(kMinWindowRelContrast);
-        const bool intervalFirst = tpl.preferIntervalFirst;
-
         float uAreaF[kCells];
         float uInvSqrtF[kCells];
         float aBarF[kCells];
@@ -648,6 +658,8 @@ public:
             uInvSqrtF[m] = static_cast<float>(tpl.uInvSqrtArea[m]);
             aBarF[m] = tpl.aBar[m];
         }
+#endif
+        const bool intervalFirst = tpl.preferIntervalFirst;
 
         const int uxs0 = tpl.ubxs[0], uxs1 = tpl.ubxs[1], uxs2 = tpl.ubxs[2], uxs3 = tpl.ubxs[3], uxs4 = tpl.ubxs[4];
         const int cOffX = tpl.cBX;
@@ -656,7 +668,6 @@ public:
         const uint32_t* sum4Base = frame.sum4.data();
         const uint64_t* sq4Base = frame.sqsum4.data();
 
-        std::array<float, kCells> cVecF{};
         std::array<int, kShifts> survivingShifts{};
         const auto tMacroStart = Clock::now();
 
@@ -707,9 +718,14 @@ public:
                 }
                 const __m256 fSumC = _mm256_cvtepi32_ps(sumC_i);
                 const __m256 fSqC = _mm256_load_ps(sqC_arr);
-                const __m256 varC = _mm256_max_ps(vZero, _mm256_fnmadd_ps(_mm256_mul_ps(fSumC, fSumC), vInvAreaC, fSqC));
+                const __m256 vVarMargin = _mm256_set1_ps(1.0e-5f);
+                const __m256 vOne = _mm256_set1_ps(1.0f);
+                const __m256 varCRaw = _mm256_fnmadd_ps(_mm256_mul_ps(fSumC, fSumC), vInvAreaC, fSqC);
+                // Conservative float32 cancellation guard: lower-bound varC so bright/large templates never under-estimate rhs
+                const __m256 epsC = _mm256_fmadd_ps(vVarMargin, fSqC, vOne);
+                const __m256 varC = _mm256_max_ps(vZero, _mm256_sub_ps(varCRaw, epsC));
                 const __m256 flatMask = _mm256_or_ps(_mm256_cmp_ps(fSqC, vZero, _CMP_LE_OQ),
-                                                    _mm256_cmp_ps(varC, _mm256_mul_ps(vMinRel, fSqC), _CMP_LT_OQ));
+                                                    _mm256_cmp_ps(varCRaw, _mm256_mul_ps(vMinRel, fSqC), _CMP_LT_OQ));
 
                 const __m256 rhsV = _mm256_mul_ps(vTau, _mm256_sqrt_ps(varC));
 
@@ -721,7 +737,9 @@ public:
                 const __m256 fSumU = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_sub_epi32(su_11, su_01), _mm256_sub_epi32(su_10, su_00)));
                 const __m256 muU = _mm256_mul_ps(fSumU, vInvAreaU);
                 const __m256 fSqU = _mm256_load_ps(sqU_arr);
-                const __m256 varU = _mm256_max_ps(vZero, _mm256_fnmadd_ps(fSumU, muU, fSqU));
+                const __m256 epsU = _mm256_fmadd_ps(vVarMargin, fSqU, vOne);
+                // Conservative upper bound on varU to absorb float32 cancellation on bright backgrounds
+                const __m256 varU = _mm256_add_ps(_mm256_max_ps(vZero, _mm256_fnmadd_ps(fSumU, muU, fSqU)), epsU);
 
                 // 5x5 shared corner loads (8 macro-blocks simultaneously, zero gathers!)
                 const uint32_t* rows[5] = {sr0, sr1, sr2, sr3, sr4};
@@ -755,10 +773,12 @@ public:
                     p0[0] = p1[0]; p0[1] = p1[1]; p0[2] = p1[2]; p0[3] = p1[3]; p0[4] = p1[4];
                 }
 
-                const __m256 rPerp = _mm256_sqrt_ps(_mm256_max_ps(vZero, _mm256_sub_ps(varU, cNorm2)));
+                // Upper bound on residual norm rPerp (adds margin for cNorm2 rounding)
+                const __m256 rPerp = _mm256_sqrt_ps(_mm256_max_ps(vZero, _mm256_add_ps(_mm256_sub_ps(varU, cNorm2), epsU)));
                 const __m256 ubBall = _mm256_fmadd_ps(vMaxRad, _mm256_sqrt_ps(cNorm2),
                                                       _mm256_fmadd_ps(rPerp, vMaxR, dotBar));
-                const __m256 passMask = _mm256_or_ps(flatMask, _mm256_cmp_ps(ubBall, rhsV, _CMP_GE_OQ));
+                // _CMP_NLT_UQ is NaN-safe (matches scalar `if (ubBall < rhsF)` which keeps NaN)
+                const __m256 passMask = _mm256_or_ps(flatMask, _mm256_cmp_ps(ubBall, rhsV, _CMP_NLT_UQ));
                 int mask = _mm256_movemask_ps(passMask);
                 if (mask == 0) continue;
 
@@ -789,15 +809,16 @@ public:
                         continue;
                     }
 
-                    // Recompute exact 16-shift orbit for this single surviving macro-block
+                    // Recompute exact 16-shift orbit in double for this single surviving macro-block
                     const uint32_t sumU_s = (sr4[lx + uEndX] - sr0[lx + uEndX]) - (sr4[lx] - sr0[lx]);
                     const uint64_t sqU_s = (qur1[lx + uEndX] - qur0[lx + uEndX]) - (qur1[lx] - qur0[lx]);
-                    const float fSumU_s = static_cast<float>(sumU_s);
-                    const float muU_s = fSumU_s * invAreaUF;
-                    const float varU_s = std::max(0.0f, static_cast<float>(sqU_s) - fSumU_s * muU_s);
+                    const double dSumU_s = static_cast<double>(sumU_s);
+                    const double muU_s = dSumU_s * tpl.invAreaU;
+                    const double varU_s = std::max(0.0, static_cast<double>(sqU_s) - dSumU_s * muU_s);
                     uint32_t sp0[5], sp1[5];
                     for (int i = 0; i < 5; ++i) sp0[i] = rows[0][lx + tpl.ubxs[i]];
-                    float cN2 = 0.0f;
+                    double cVecD[kCells];
+                    double cN2 = 0.0;
                     for (int gy = 0; gy < kGridY; ++gy) {
                         const uint32_t* nr = rows[gy + 1];
                         for (int i = 0; i < 5; ++i) sp1[i] = nr[lx + tpl.ubxs[i]];
@@ -805,20 +826,22 @@ public:
                         for (int gx = 0; gx < kGridX; ++gx) {
                             const int m = base + gx;
                             const uint32_t csU = (sp1[gx + 1] - sp0[gx + 1]) - (sp1[gx] - sp0[gx]);
-                            const float cv = (static_cast<float>(csU) - uAreaF[m] * muU_s) * uInvSqrtF[m];
-                            cVecF[m] = cv;
+                            const double cv = (static_cast<double>(csU) - tpl.uCellArea[m] * muU_s) * tpl.uInvSqrtArea[m];
+                            cVecD[m] = cv;
                             cN2 += cv * cv;
                         }
                         for (int i = 0; i < 5; ++i) sp0[i] = sp1[i];
                     }
-                    const float rPerp_s = std::sqrt(std::max(0.0f, varU_s - cN2));
+                    const double rPerp_s = std::sqrt(std::max(0.0, varU_s - cN2));
 
                     int nSurv = 0;
                     for (int s = 0; s < kShifts; ++s) {
                         const auto& rowA = tpl.A[s];
-                        float dot = 0.0f;
-                        for (int m = 0; m < kCells; ++m) dot += cVecF[m] * rowA[m];
-                        if (dot + rPerp_s * tpl.rShift[s] >= rhsF) survivingShifts[nSurv++] = s;
+                        double dot = 0.0;
+                        for (int m = 0; m < kCells; ++m) dot += cVecD[m] * static_cast<double>(rowA[m]);
+                        if (dot + rPerp_s * static_cast<double>(tpl.rShift[s]) >= static_cast<double>(rhsF)) {
+                            survivingShifts[nSurv++] = s;
+                        }
                     }
                     if (nSurv > 0) {
                         out.stats.macroSurvived++;
@@ -839,11 +862,11 @@ public:
 
                 const uint32_t sumC = (cr1[mx + cEndX] - cr0[mx + cEndX]) - (cr1[mx + cOffX] - cr0[mx + cOffX]);
                 const uint64_t sqC = (qcr1[mx + cEndX] - qcr0[mx + cEndX]) - (qcr1[mx + cOffX] - qcr0[mx + cOffX]);
-                const float fSumC = static_cast<float>(sumC);
-                const float fSqC = static_cast<float>(sqC);
-                const float varC = std::max(0.0f, fSqC - (fSumC * fSumC) * invAreaCF);
+                const double dSumC = static_cast<double>(sumC);
+                const double dSqC = static_cast<double>(sqC);
+                const double varC = std::max(0.0, dSqC - (dSumC * dSumC) * tpl.invAreaC);
 
-                if (fSqC <= 0.0f || varC < minRelContF * fSqC) {
+                if (dSqC <= 0.0 || varC < kMinWindowRelContrast * dSqC) {
                     for (int dy = 0; dy < kStride; ++dy) {
                         for (int dx = 0; dx < kStride; ++dx) {
                             if (refineAndVerify(x0 + dx, y0 + dy)) {
@@ -855,25 +878,26 @@ public:
                     continue;
                 }
 
-                const float rhsF = tauPruneF * std::sqrt(varC);
+                const double rhs = tauPrune * std::sqrt(varC);
 
-                if (intervalFirst && !passesIntervalEnvelope(frame, tpl, mx, my, static_cast<double>(rhsF))) {
+                if (intervalFirst && !passesIntervalEnvelope(frame, tpl, mx, my, rhs)) {
                     continue;
                 }
 
-                // Exact integer corner subtraction from L3-resident sum4/sqsum4!
+                // Exact double-precision corner subtraction from L3-resident sum4/sqsum4
                 const uint32_t sumU = (sr4[mx + uEndX] - sr0[mx + uEndX]) - (sr4[mx] - sr0[mx]);
                 const uint64_t sqU = (qur1[mx + uEndX] - qur0[mx + uEndX]) - (qur1[mx] - qur0[mx]);
-                const float fSumU = static_cast<float>(sumU);
-                const float muU = fSumU * invAreaUF;
-                const float varU = std::max(0.0f, static_cast<float>(sqU) - fSumU * muU);
+                const double dSumU = static_cast<double>(sumU);
+                const double muU = dSumU * tpl.invAreaU;
+                const double varU = std::max(0.0, static_cast<double>(sqU) - dSumU * muU);
 
                 const uint32_t* rows[5] = {sr0, sr1, sr2, sr3, sr4};
                 uint32_t p0[5], p1[5];
                 p0[0] = rows[0][mx + uxs0]; p0[1] = rows[0][mx + uxs1]; p0[2] = rows[0][mx + uxs2]; p0[3] = rows[0][mx + uxs3]; p0[4] = rows[0][mx + uxs4];
 
-                float cNorm2 = 0.0f;
-                float dotBar = 0.0f;
+                double cVecD[kCells];
+                double cNorm2 = 0.0;
+                double dotBar = 0.0;
                 for (int gy = 0; gy < kGridY; ++gy) {
                     const uint32_t* nr = rows[gy + 1];
                     p1[0] = nr[mx + uxs0]; p1[1] = nr[mx + uxs1]; p1[2] = nr[mx + uxs2]; p1[3] = nr[mx + uxs3]; p1[4] = nr[mx + uxs4];
@@ -881,32 +905,33 @@ public:
                     for (int gx = 0; gx < kGridX; ++gx) {
                         const int m = base + gx;
                         const uint32_t csU = (p1[gx + 1] - p0[gx + 1]) - (p1[gx] - p0[gx]);
-                        const float cv = (static_cast<float>(csU) - uAreaF[m] * muU) * uInvSqrtF[m];
-                        cVecF[m] = cv;
+                        const double cv = (static_cast<double>(csU) - tpl.uCellArea[m] * muU) * tpl.uInvSqrtArea[m];
+                        cVecD[m] = cv;
                         cNorm2 += cv * cv;
-                        dotBar += cv * aBarF[m];
+                        dotBar += cv * static_cast<double>(tpl.aBar[m]);
                     }
                     p0[0] = p1[0]; p0[1] = p1[1]; p0[2] = p1[2]; p0[3] = p1[3]; p0[4] = p1[4];
                 }
 
-                const float rPerp = std::sqrt(std::max(0.0f, varU - cNorm2));
-                const float ubBall = dotBar + maxRadiusF * std::sqrt(cNorm2) + rPerp * maxRF;
-                if (ubBall < rhsF) {
+                const double rPerp = std::sqrt(std::max(0.0, varU - cNorm2));
+                const double ubBall = dotBar + static_cast<double>(tpl.maxRadius) * std::sqrt(cNorm2) +
+                                      rPerp * static_cast<double>(tpl.maxR);
+                if (ubBall < rhs) {
                     continue;
                 }
 
-                if (!intervalFirst && !passesIntervalEnvelope(frame, tpl, mx, my, static_cast<double>(rhsF))) {
+                if (!intervalFirst && !passesIntervalEnvelope(frame, tpl, mx, my, rhs)) {
                     continue;
                 }
 
                 int nSurv = 0;
                 for (int s = 0; s < kShifts; ++s) {
                     const auto& rowA = tpl.A[s];
-                    float dot = 0.0f;
+                    double dot = 0.0;
                     for (int m = 0; m < kCells; ++m) {
-                        dot += cVecF[m] * rowA[m];
+                        dot += cVecD[m] * static_cast<double>(rowA[m]);
                     }
-                    if (dot + rPerp * tpl.rShift[s] >= rhsF) {
+                    if (dot + rPerp * static_cast<double>(tpl.rShift[s]) >= rhs) {
                         survivingShifts[nSurv++] = s;
                     }
                 }
@@ -985,8 +1010,10 @@ private:
             const double total = cdf[len];
             for (int g = 1; g < G; ++g) {
                 const double target = total * (static_cast<double>(g) / static_cast<double>(G));
-                int pos = static_cast<int>(std::lower_bound(cdf.begin(), cdf.end(), target) - cdf.begin());
-                pos = std::max(splits[g - 1] + 1, std::min(pos + 1, maxLen - (G - g)));
+                const int rawPos = static_cast<int>(std::lower_bound(cdf.begin(), cdf.end(), target) - cdf.begin());
+                int pos = static_cast<int>(std::llround(
+                        static_cast<double>(rawPos) * static_cast<double>(maxLen) / static_cast<double>(len)));
+                pos = std::max(splits[g - 1] + 1, std::min(pos, maxLen - (G - g)));
                 splits[g] = pos;
             }
         };
@@ -1132,7 +1159,7 @@ private:
             s = _mm_hadd_ps(s, s);
             s = _mm_hadd_ps(s, s);
             ub += _mm_cvtss_f32(s);
-            return static_cast<double>(ub) + 1e-3 >= rhs;
+            return static_cast<double>(ub) + tpl.intervalEps >= rhs;
         }
 #endif
         for (int bv = 0; bv < tpl.tbH; ++bv) {
@@ -1144,7 +1171,7 @@ private:
                 ub += pRow[bu] * static_cast<float>(maxRow[bu]) + nRow[bu] * static_cast<float>(minRow[bu]);
             }
         }
-        return static_cast<double>(ub) + 1e-3 >= rhs;
+        return static_cast<double>(ub) + tpl.intervalEps >= rhs;
     }
 
     static inline double exactDotZeroMean(
@@ -1155,27 +1182,26 @@ private:
         const int tw = tpl.w;
         const int th = tpl.h;
 #if defined(__AVX2__)
-        __m256 vAcc = _mm256_setzero_ps();
+        __m256d vAcc = _mm256_setzero_pd();
         double tail = 0.0;
         for (int v = 0; v < th; ++v) {
             const uint8_t* gRow = gray + static_cast<size_t>(y0 + v) * stride + x0;
-            const float* tRow = tpl.tZeroMeanF.data() + static_cast<size_t>(v) * tw;
+            const double* tRow = tpl.tZeroMeanD.data() + static_cast<size_t>(v) * tw;
             int u = 0;
-            for (; u + 8 <= tw; u += 8) {
-                const __m256 gF = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(gRow + u))));
-                const __m256 tF = _mm256_loadu_ps(tRow + u);
-                vAcc = _mm256_fmadd_ps(gF, tF, vAcc);
+            for (; u + 4 <= tw; u += 4) {
+                const __m128i g8 = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(
+                        *reinterpret_cast<const int32_t*>(gRow + u)));
+                const __m256d gD = _mm256_cvtepi32_pd(g8);
+                const __m256d tD = _mm256_loadu_pd(tRow + u);
+                vAcc = _mm256_fmadd_pd(gD, tD, vAcc);
             }
             for (; u < tw; ++u) {
-                tail += static_cast<double>(gRow[u]) * tpl.tZeroMeanD[static_cast<size_t>(v) * tw + u];
+                tail += static_cast<double>(gRow[u]) * tRow[u];
             }
         }
-        const __m128 lo = _mm256_castps256_ps128(vAcc);
-        const __m128 hi = _mm256_extractf128_ps(vAcc, 1);
-        __m128 s = _mm_add_ps(lo, hi);
-        s = _mm_hadd_ps(s, s);
-        s = _mm_hadd_ps(s, s);
-        return static_cast<double>(_mm_cvtss_f32(s)) + tail;
+        alignas(32) double tmp[4];
+        _mm256_store_pd(tmp, vAcc);
+        return (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]) + tail;
 #else
         double acc = 0.0;
         for (int v = 0; v < th; ++v) {
