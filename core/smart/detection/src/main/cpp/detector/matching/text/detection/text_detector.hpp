@@ -17,10 +17,14 @@
 #ifndef MACRION_TEXT_DETECTOR_HPP
 #define MACRION_TEXT_DETECTOR_HPP
 
+#include <memory>
 #include <opencv2/core/types.hpp>
+#include <string>
 #include <utility>
+#include <vector>
 #include <net.h>
 
+#include "ocr_backend_policy.hpp"
 #include "text_detector_result.hpp"
 #include "../../../images/screen_image.hpp"
 
@@ -43,6 +47,22 @@ namespace smartautoclicker {
          * @param modelPath The path to the folder containing the detection models.
          */
         bool init(const std::string& modelPath);
+
+        /**
+         * Opt in to adaptive Vulkan dispatch for DBNet inference.
+         * Leaves CPU as the default unless config.vulkanOptIn is true and
+         * ncnn was built with NCNN_VULKAN=1 on a supported non-software GPU.
+         *
+         * Precondition when NCNN_VULKAN=1: the caller owns the process-wide
+         * ncnn::create_gpu_instance() / ncnn::destroy_gpu_instance() lifecycle.
+         * Reconfiguring resets prior session telemetry and unloads the cached
+         * Vulkan detector.
+         */
+        bool configureVulkan(const OcrBackendConfig& config);
+
+        [[nodiscard]] const OcrAdaptiveDispatcher& backendDispatcher() const {
+            return backendDispatcher_;
+        }
 
 
         /**
@@ -73,9 +93,24 @@ namespace smartautoclicker {
 
         /** NCNN text detector.*/
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
+        std::string modelDirPath;
+        mutable OcrAdaptiveDispatcher backendDispatcher_;
+#if defined(NCNN_VULKAN) && NCNN_VULKAN
+        enum class VulkanOutputStatus {
+            Ok,
+            InvalidShape,
+            NonFinite,
+        };
+        mutable std::unique_ptr<ncnn::Net> ncnnVulkanDetector;
+        mutable OcrPrecision vulkanLoadedPrecision = OcrPrecision::Fp32;
+        mutable int vulkanDeviceIndex = -1;
+        bool ensureVulkanDetector(OcrPrecision precision) const;
+        static VulkanOutputStatus validateVulkanOutput(const ncnn::Mat& output);
+#endif
 
         /**
-         * Performs the neural network inference.
+         * Performs the neural network inference. Single-thread-per-instance
+         * ownership is required when adaptive Vulkan dispatch is enabled.
          * @param paddedRgb The normalized and padded input image.
          * @param output The raw output tensor from the network.
          */
