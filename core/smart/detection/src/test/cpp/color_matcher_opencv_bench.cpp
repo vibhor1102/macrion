@@ -201,6 +201,28 @@ void verifyDirtyRectInvalidationParity() {
         CHECK(tile.getMatchingResults()->isDetected() == base.getMatchingResults()->isDetected());
         CHECK(tile.getMatchingResults()->getResultConfidence() == base.getMatchingResults()->getResultConfidence());
     }
+    // Also test double-buffered capture: distinct backing buffer + new frameId, same geometry/stride.
+    cv::Mat frame2 = frame.clone();
+    const std::vector<DirtyRect> dirty2 = {{48, 64, 96, 80}};
+    frame2(cv::Rect(dirty2[0].x, dirty2[0].y, dirty2[0].w, dirty2[0].h)).setTo(cv::Scalar(12, 230, 34, 255));
+    ScreenImage si2;
+    si2.processNewData(std::make_unique<cv::Mat>(frame2), "io.github.vibhor1102.macrion");
+    si2.processNewData(std::make_unique<cv::Mat>(frame2), "io.github.vibhor1102.macrion"); // bump frameId
+    tile.invalidateDirtyRects(si2, dirty2);
+    for (int i = 0; i < 50; ++i) {
+        const int rw = 16 + static_cast<int>(rng() % 200u);
+        const int rh = 16 + static_cast<int>(rng() % 200u);
+        const int rx = static_cast<int>(rng() % static_cast<uint32_t>(W - rw + 1));
+        const int ry = static_cast<int>(rng() % static_cast<uint32_t>(H - rh + 1));
+        const cv::Rect roi(rx, ry, rw, rh);
+        const cv::Scalar target(rng() & 0xFF, rng() & 0xFF, rng() & 0xFF);
+        base.reset();
+        tile.reset();
+        base.matchColor(si2, target, roi, 25);
+        tile.matchColor(si2, target, roi, 25);
+        CHECK(tile.getMatchingResults()->isDetected() == base.getMatchingResults()->isDetected());
+        CHECK(tile.getMatchingResults()->getResultConfidence() == base.getMatchingResults()->getResultConfidence());
+    }
 }
 
 void verifyConcurrentSafety() {
@@ -210,12 +232,12 @@ void verifyConcurrentSafety() {
 
     ColorMatcher matcher;
     matcher.setMode(ColorMatchMode::ExactTileCache);
-    std::atomic<bool> stop{false};
 
+    std::atomic<int> readCount{0};
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t) {
         threads.emplace_back([&, t]() {
-            for (int i = 0; i < 500 && !stop.load(std::memory_order_relaxed); ++i) {
+            for (int i = 0; i < 500; ++i) {
                 if (t == 0 && (i % 10 == 0)) {
                     const ColorMatchMode modes[] = {
                             ColorMatchMode::Baseline,
@@ -228,11 +250,16 @@ void verifyConcurrentSafety() {
                 } else {
                     matcher.reset();
                     matcher.matchColor(si, cv::Scalar(128, 128, 128), cv::Rect(i % 64, (i * 3) % 64, 128, 128), 20);
+                    const ColorMatchingResult snap = matcher.getMatchingResultsSnapshot();
+                    (void)snap.isDetected();
+                    (void)snap.getResultConfidence();
+                    readCount.fetch_add(1, std::memory_order_relaxed);
                 }
             }
         });
     }
     for (auto& th : threads) th.join();
+    CHECK(readCount.load(std::memory_order_relaxed) > 0);
 }
 
 void runRealOpenCvBenchmarks() {

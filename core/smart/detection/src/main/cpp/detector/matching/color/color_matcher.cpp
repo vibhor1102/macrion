@@ -80,6 +80,11 @@ ColorMatchingResult *ColorMatcher::getMatchingResults() {
     return &currentMatchingResult;
 }
 
+ColorMatchingResult ColorMatcher::getMatchingResultsSnapshot() const {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return currentMatchingResult;
+}
+
 bool ColorMatcher::isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi) {
     if (roi.width <= 0 || roi.height <= 0 || !isRoiContainsOrEquals(screenRoi, roi)) {
         LOGD("Detector", "Can't detect color, detection area (x=%d, y=%d, w=%d, h=%d) is not contained in screen (w=%d, h=%d)",

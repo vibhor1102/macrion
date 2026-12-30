@@ -51,7 +51,13 @@ namespace smartautoclicker {
                 const cv::Rect& detectionArea,
                 int threshold);
 
+        /**
+         * Returns the internal result pointer. Callers must externally synchronize the
+         * `reset() -> matchColor() -> getMatchingResults()` sequence across threads.
+         * Use [getMatchingResultsSnapshot] for lock-safe reads under concurrent calls.
+         */
         ColorMatchingResult* getMatchingResults();
+        [[nodiscard]] ColorMatchingResult getMatchingResultsSnapshot() const;
 
     };
 }

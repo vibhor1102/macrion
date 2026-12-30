@@ -36,7 +36,7 @@ namespace smartautoclicker {
         /** Original OpenCV cv::mean path (default). */
         Baseline = 0,
         /**
-         * Opt-in exact integer RGB-only tile-sum grid (16x16 uint16_t tiles + 16-entry
+         * Opt-in exact integer RGB-only tile-sum grid (16x16 uint16_t tiles + 64-entry
          * direct-mapped ROI-sum cache) with SIMD RGBA->RGB3 accumulation.
          * Uses exact integer RGB sums and `sum * (1.0 / area)` matching OpenCV 4.13's
          * `cv::mean` rounding (0/6000 channel mismatches verified against real OpenCV).
@@ -150,8 +150,8 @@ namespace smartautoclicker {
     /**
      * SIMD-accelerated exact RGBA->RGB3 sum over `count` contiguous pixels.
      * Uses 4x-unrolled `pmovzxbw` + `paddw` uint16x16 accumulators on AVX2
-     * (flushing every 512 px / 256 px per accumulator, zero overflow since 64*4*255=65280 <= 65535),
-     * and `vaddw_u8` / `vmovl_u8` on NEON (both ARMv7 and AArch64).
+     * (flushing every 512 px; each uint16 lane accumulates <= 64 px, max 16320 <= 65535),
+     * and `vld4q_u8` + `vpaddlq_u8` + `vpadalq_u16` on NEON (both ARMv7 and AArch64).
      */
     inline RgbSum sumRgbaContiguousToRgb(const uint8_t* data, size_t count) {
         if (count == 0) return {};
@@ -345,11 +345,22 @@ namespace smartautoclicker {
             accB = vaddq_u16(accB, vpaddlq_u8(px.val[2]));
             row += rowStrideBytes;
         }
+#if defined(__aarch64__)
         return {
                 vaddlvq_u16(accR),
                 vaddlvq_u16(accG),
                 vaddlvq_u16(accB),
         };
+#else
+        auto sumU16x8 = [](uint16x8_t v) -> uint64_t {
+            const uint32x4_t p32 = vpaddlq_u16(v);
+            return static_cast<uint64_t>(vgetq_lane_u32(p32, 0)) +
+                   static_cast<uint64_t>(vgetq_lane_u32(p32, 1)) +
+                   static_cast<uint64_t>(vgetq_lane_u32(p32, 2)) +
+                   static_cast<uint64_t>(vgetq_lane_u32(p32, 3));
+        };
+        return {sumU16x8(accR), sumU16x8(accG), sumU16x8(accB)};
+#endif
 #else
         RgbSum total{};
         for (int ry = 0; ry < 16; ++ry) {
@@ -364,7 +375,7 @@ namespace smartautoclicker {
      * Exact lazy 16x16 RGB tile-sum cache with:
      *  - O(1) generation-counter full invalidation on new frames
      *  - Incremental dirty-rect invalidation (`bindFrameWithDirtyRects`) preserving unchanged tiles
-     *  - 16-entry direct-mapped exact ROI-sum cache
+     *  - 64-entry direct-mapped exact ROI-sum cache
      *  - Tile-cache-backed interval lower-bound early rejection
      */
     class ExactRgbTileSumCache {
@@ -514,7 +525,7 @@ namespace smartautoclicker {
 
         /**
          * Returns the exact RGB sum for ROI [x, y, w, h] within the currently bound frame.
-         * Uses the 16-entry ROI cache first, then exact 16x16 interior tiles + border strips.
+         * Uses the 64-entry ROI cache first, then exact 16x16 interior tiles + border strips.
          */
         RgbSum queryRect(int x, int y, int w, int h, uint64_t* pixelsScannedOut = nullptr) {
             if (pixelsScannedOut) *pixelsScannedOut = 0;
