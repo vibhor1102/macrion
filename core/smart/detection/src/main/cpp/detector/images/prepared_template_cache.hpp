@@ -48,6 +48,15 @@ namespace smartautoclicker {
             return &it->second->value;
         }
 
+        bool erase(const std::string& key) {
+            auto existing = index_.find(key);
+            if (existing == index_.end()) return false;
+            currentBytes_ -= existing->second->byteSize;
+            entries_.erase(existing->second);
+            index_.erase(existing);
+            return true;
+        }
+
         bool put(const std::string& key, T value, size_t byteSize) {
             if (maxBytes_ == 0 || byteSize > maxBytes_) return false;
 

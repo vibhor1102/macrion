@@ -163,6 +163,34 @@ extern "C" {
         detector->clearPreparedTemplates();
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setSharedTexturedModeNative(
+            JNIEnv *env,
+            jobject self,
+            jint mode
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setSharedTexturedMode(mode);
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getSharedTexturedModeNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return detector->getSharedTexturedMode();
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastSharedTexturedPathUsedNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return detector->getLastSharedTexturedPathUsed();
+    }
+
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectPreparedImageNative(
             JNIEnv *env,
             jobject self,

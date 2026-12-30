@@ -41,6 +41,29 @@ void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
+    queryCaches.clear();
+}
+
+void Detector::setSharedTexturedMode(int mode) {
+    shared_exp::TexturedSearchMode parsed = shared_exp::TexturedSearchMode::Disabled;
+    if (mode == static_cast<int>(shared_exp::TexturedSearchMode::ExactIntegral)) {
+        parsed = shared_exp::TexturedSearchMode::ExactIntegral;
+    } else if (mode == static_cast<int>(shared_exp::TexturedSearchMode::FastPyramid4Tier)) {
+        parsed = shared_exp::TexturedSearchMode::FastPyramid4Tier;
+    }
+    if (templateMatcher->getSharedTexturedMode() != parsed) {
+        templateMatcher->setSharedTexturedMode(parsed);
+        // Drop cached query states and rebuild shared template handles lazily on next prepare.
+        queryCaches.clear();
+    }
+}
+
+int Detector::getSharedTexturedMode() const {
+    return static_cast<int>(templateMatcher->getSharedTexturedMode());
+}
+
+int Detector::getLastSharedTexturedPathUsed() const {
+    return templateMatcher->getLastSharedPathUsed();
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -70,11 +93,16 @@ TemplateMatchingResult* Detector::detectPreparedImage(
         return templateMatcher->getMatchingResults();
     }
 
+    shared_exp::QueryCacheState* qCache =
+            (templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::FastPyramid4Tier)
+            ? &queryCaches[cacheKey]
+            : nullptr;
     templateMatcher->matchTemplate(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            qCache);
 
     return templateMatcher->getMatchingResults();
 }
@@ -92,27 +120,46 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         return templateMatcher->getMatchingResults();
     }
 
+    const bool buildShared =
+            (templateMatcher->getSharedTexturedMode() != shared_exp::TexturedSearchMode::Disabled);
     PreparedConditionData prepared = ConditionImage::prepareFromMat(
             *conditionMat,
             targetConditionWidth,
-            targetConditionHeight);
+            targetConditionHeight,
+            buildShared);
     if (prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
     }
 
     conditionImage->loadPrepared(prepared);
     const size_t entryBytes = prepared.byteSize;
-    preparedTemplates.put(cacheKey, std::move(prepared), entryBytes);
+    if (!preparedTemplates.put(cacheKey, std::move(prepared), entryBytes)) {
+        // An oversized replacement must not leave the previous template accessible under cacheKey.
+        preparedTemplates.erase(cacheKey);
+    }
+
+    // Invalidate any previous query cache entry for this key BEFORE ROI validation,
+    // so replacing a template under an invalid ROI cannot leave a stale cached hit.
+    auto cacheIt = queryCaches.find(cacheKey);
+    if (cacheIt != queryCaches.end()) {
+        cacheIt->second.invalidate();
+    }
 
     if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
         return templateMatcher->getMatchingResults();
     }
 
+    shared_exp::QueryCacheState* qCache = nullptr;
+    if (templateMatcher->getSharedTexturedMode() == shared_exp::TexturedSearchMode::FastPyramid4Tier) {
+        qCache = &queryCaches[cacheKey];
+        qCache->invalidate();
+    }
     templateMatcher->matchTemplate(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            qCache);
 
     return templateMatcher->getMatchingResults();
 }
@@ -142,7 +189,8 @@ TemplateMatchingResult* Detector::detectImage(
             *screenImage,
             *conditionImage,
             roi,
-            threshold);
+            threshold,
+            nullptr);
 
     return templateMatcher->getMatchingResults();
 }

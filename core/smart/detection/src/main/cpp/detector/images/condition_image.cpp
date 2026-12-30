@@ -39,12 +39,14 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedSharedTemplate.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
         const cv::Mat& input,
         int targetWidth,
-        int targetHeight
+        int targetHeight,
+        bool buildSharedTemplate
 ) {
     PreparedConditionData out;
     if (input.empty() || targetWidth <= 0 || targetHeight <= 0) return out;
@@ -76,12 +78,17 @@ PreparedConditionData ConditionImage::prepareFromMat(
     // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
     if (out.flatTemplate) {
         out.colorMat = std::move(ownedColor);
+    } else if (buildSharedTemplate && !out.grayMat.empty()) {
+        const std::array<double, 3> hsv = {out.hsvMean.val[0], out.hsvMean.val[1], out.hsvMean.val[2]};
+        out.sharedTemplate = std::make_shared<shared_exp::PreparedTemplate>(
+                shared_exp::PreparedTemplate::prepareFromGrayAndHsv(out.grayMat, hsv));
     }
 
     out.width = targetWidth;
     out.height = targetHeight;
     out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
             + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
+            + (out.sharedTemplate ? out.sharedTemplate->byteSize() : 0)
             + sizeof(PreparedConditionData);
     return out;
 }
@@ -94,6 +101,7 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
     preparedHsvMean = prepared.hsvMean;
+    preparedSharedTemplate = prepared.sharedTemplate;
 }
 
 cv::Rect ConditionImage::getEffectiveRoi() const {
