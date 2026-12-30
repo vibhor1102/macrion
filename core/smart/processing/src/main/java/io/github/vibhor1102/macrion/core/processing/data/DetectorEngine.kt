@@ -40,6 +40,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProcessor
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.WakeupSignals
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -143,6 +144,14 @@ class DetectorEngine @Inject constructor(
     internal val detectionStopSequence: StateFlow<Long> = _detectionStopSequence
     /** Monotonic origin shared by all timestamps in the current generated report. */
     private var debugReportSessionStartNs: Long? = null
+    /** Opt-in experimental event-driven deadline/signal scheduler and compiled trigger dependency graph. */
+    internal var reactiveSchedulerEnabled: Boolean = false
+    /** Active wakeup coordinator when [reactiveSchedulerEnabled] is true. */
+    private var reactiveWakeupSignals: WakeupSignals? = null
+    /** Injectable monotonic millisecond clock (overridden in deterministic host tests). */
+    internal var elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime
+    /** Injectable monotonic nanosecond clock (overridden in deterministic host tests). */
+    internal var elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos
     internal fun withPausedRecording(action: () -> Unit): Boolean = synchronized(recordingLock) {
         if (_state.value != DetectorState.RECORDING || isRecordingStopPending) return@synchronized false
         action()
@@ -320,6 +329,11 @@ class DetectorEngine @Inject constructor(
                 }
                 activeDebugReportTimingListener = debugReportTimingListener.takeIf { generateReport }
 
+                val wakeupSignals = if (reactiveSchedulerEnabled) WakeupSignals().also { signals ->
+                    reactiveWakeupSignals = signals
+                    displayRecorder.setOnFrameAvailableListener(signals::signal)
+                } else null
+
                 // Instantiate the processor and initialize its detection state.
                 scenarioProcessor = ScenarioProcessor(
                     processingTag = appComponentsProvider.originalAppId,
@@ -340,6 +354,8 @@ class DetectorEngine @Inject constructor(
                     progressListener = if (liveDebugging || generateReport) debuggingListener else null,
                     debugReportTimingListener = activeDebugReportTimingListener,
                     reportSessionStartNs = debugReportSessionStartNs,
+                    elapsedRealtimeMs = elapsedRealtimeMs,
+                    elapsedRealtimeNanos = elapsedRealtimeNanos,
                     canDispatchGesture = {
                         isReadyToProcessFrame() && displayConfigManager.isDisplayRotationCurrent()
                     },
@@ -349,6 +365,8 @@ class DetectorEngine @Inject constructor(
                         _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
                             displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible()
                     },
+                    enableReactiveScheduler = reactiveSchedulerEnabled,
+                    onReactiveSignal = wakeupSignals?.let { signals -> signals::signal },
                 )
                 currentCoroutineContext().ensureActive()
                 scenarioProcessor?.onScenarioStart(context)
@@ -374,6 +392,7 @@ class DetectorEngine @Inject constructor(
 
             Log.d(TAG, "onScreenGeometryChanged")
             val revision = geometryRevision.incrementAndGet()
+            reactiveWakeupSignals?.signal()
             orientationChangeJob?.cancel()
             val job = scope.launch(start = CoroutineStart.LAZY) { applyScreenGeometryChange(revision) }
             orientationChangeJob = job
@@ -535,6 +554,9 @@ class DetectorEngine @Inject constructor(
     }
 
     private suspend fun releaseProcessingResources() {
+        displayRecorder.setOnFrameAvailableListener(null)
+        reactiveWakeupSignals?.signal()
+        reactiveWakeupSignals = null
         processingJob?.cancelAndJoin()
         processingJob = null
         attemptCaptureStep("close the image detector") { imageDetector?.close() }
@@ -592,6 +614,7 @@ class DetectorEngine @Inject constructor(
         val limiterInterval = executionLimiterIntervalNs
         val minimumLoopDurationNs = limiterInterval ?: DEFAULT_MIN_PROCESSING_DURATION_NS
         val frameGeometryRevision = appliedGeometryRevision
+        val wakeupSignals = reactiveWakeupSignals
         while (currentCoroutineContext().isActive && geometryRevision.get() == frameGeometryRevision) {
             if (debugSessionStarted) {
                 debuggingListener.awaitNextFrameCapacity()
@@ -603,17 +626,36 @@ class DetectorEngine @Inject constructor(
             }
             displayRecorder.acquireLatestFrame()?.let { screenFrame ->
                 if (!isReadyToProcessFrame()) return@let
-                val processingDurationNs = measureNanoTime {
-                    scenarioProcessor?.process(screenFrame.bitmap, screenFrame.generation)
-                }
+                wakeupSignals?.drain()
+                val startNs = elapsedRealtimeNanos()
+                val outcome = scenarioProcessor?.processWithOutcome(screenFrame.bitmap, screenFrame.generation)
+                val processingDurationNs = (elapsedRealtimeNanos() - startNs).coerceAtLeast(0L)
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 
                 val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
-                if (waitMs > 0) {
-                    delayProcessingLoop(
-                        delayMs = waitMs,
-                        timingListener = activeDebugReportTimingListener,
-                        isExecutionLimiterEnabled = limiterInterval != null,
+                if (wakeupSignals == null || outcome == null || outcome.mustRepeatImmediately) {
+                    if (waitMs > 0) {
+                        delayProcessingLoop(
+                            delayMs = waitMs,
+                            timingListener = activeDebugReportTimingListener,
+                            isExecutionLimiterEnabled = limiterInterval != null,
+                            elapsedRealtimeNanos = elapsedRealtimeNanos,
+                        )
+                    }
+                } else {
+                    // Honor the user's Execution Limiter strictly and record only limiter-caused wait time.
+                    if (waitMs > 0 && limiterInterval != null) {
+                        delayProcessingLoop(
+                            delayMs = waitMs,
+                            timingListener = activeDebugReportTimingListener,
+                            isExecutionLimiterEnabled = true,
+                            elapsedRealtimeNanos = elapsedRealtimeNanos,
+                        )
+                    }
+                    // Safe to suspend until the earliest timer/cooldown/limiter/unblock deadline or external signal.
+                    wakeupSignals.awaitUntil(
+                        nextWakeupNs = outcome.nextWakeupNs,
+                        nowNs = elapsedRealtimeNanos,
                     )
                 }
 

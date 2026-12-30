@@ -36,6 +36,10 @@ internal class ImageReaderProxy @Inject constructor(
 
     /** Allow access to [Image] rendered into the surface view of the [VirtualDisplay] */
     private var imageReader: ImageReader? = null
+    /** Optional wakeup callback invoked when Android signals a new image is available. */
+    @Volatile private var onFrameAvailableListener: (() -> Unit)? = null
+    /** True when the current [imageReader] has an Android OnImageAvailableListener attached. */
+    private var hasAttachedAndroidListener: Boolean = false
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
     /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
@@ -50,22 +54,49 @@ internal class ImageReaderProxy @Inject constructor(
     val surface: Surface
         get() = imageReader!!.surface
 
+    fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
+        onFrameAvailableListener = listener
+        val reader = imageReader ?: return
+        if (listener != null) {
+            reader.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, null)
+            hasAttachedAndroidListener = true
+        } else if (hasAttachedAndroidListener) {
+            reader.setOnImageAvailableListener(null, null)
+            hasAttachedAndroidListener = false
+        }
+    }
+
     fun resize(size: Point) {
         val replacement = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
         val previous = imageReader
+        val previousHadListener = hasAttachedAndroidListener
+        if (onFrameAvailableListener != null) {
+            replacement.setOnImageAvailableListener({ onFrameAvailableListener?.invoke() }, null)
+            hasAttachedAndroidListener = true
+        } else {
+            hasAttachedAndroidListener = false
+        }
         imageReader = replacement
         fallbackArgbPixels = null
         lastFrame = null
         frameGeneration++
+        if (previous != null && previousHadListener) {
+            previous.setOnImageAvailableListener(null, null)
+        }
         previous?.close()
     }
 
     fun close() {
         val reader = imageReader
+        val hadListener = hasAttachedAndroidListener
         imageReader = null
+        hasAttachedAndroidListener = false
         lastFrame = null
         frameGeneration++
         fallbackArgbPixels = null
+        if (reader != null && hadListener) {
+            reader.setOnImageAvailableListener(null, null)
+        }
         reader?.close()
     }
 

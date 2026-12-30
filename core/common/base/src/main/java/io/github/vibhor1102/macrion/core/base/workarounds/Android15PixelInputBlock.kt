@@ -45,13 +45,19 @@ private fun createUnblockClickStroke(posX: Float, posY: Float): GestureDescripti
     )
 
 
-class UnblockGestureScheduler {
+class UnblockGestureScheduler(
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
+) {
 
-    private var lastUnblockTimeMs = SystemClock.elapsedRealtime()
+    private var lastUnblockTimeMs = elapsedRealtimeMs()
+
+    fun nextTriggerTimeMs(): Long =
+        if (Long.MAX_VALUE - UNBLOCK_GESTURE_DELAY_MS < lastUnblockTimeMs) Long.MAX_VALUE
+        else lastUnblockTimeMs + UNBLOCK_GESTURE_DELAY_MS
 
     fun shouldTrigger(): Boolean {
-        val currentTime = SystemClock.elapsedRealtime()
-        if (currentTime >= (lastUnblockTimeMs + UNBLOCK_GESTURE_DELAY_MS)) {
+        val currentTime = elapsedRealtimeMs()
+        if (currentTime >= nextTriggerTimeMs()) {
             lastUnblockTimeMs = currentTime
             return true
         }
