@@ -20,6 +20,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.OCRModelLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.RecognitionModelsRemoteDataSource
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRDetectionModelPack
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
@@ -44,7 +45,17 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
         localDataSource.refreshModelsFiles()
     }
 
-    override suspend fun getDetectionModelPath(): String? {
+    override suspend fun getDetectionModelPath(): String? =
+        getDetectionModelPath(OCRDetectionModelPack.BASELINE_FP16)
+
+    override suspend fun getDetectionModelPath(pack: OCRDetectionModelPack): String? {
+        if (pack == OCRDetectionModelPack.APPROXIMATE_INT8_DBNET) {
+            if (localDataSource.ensureInt8DetectionModelAvailable()) {
+                return localDataSource.getInt8DetectionModelDir().path
+            }
+            Log.w(TAG, "Opt-in INT8 DBNet pack unavailable, falling back to baseline FP16 model")
+        }
+
         localDataSource.awaitDefaultModels()
         if (!localDataSource.isDetectionModelAvailable()) {
             Log.e(TAG, "Can't get multilingual detection model")

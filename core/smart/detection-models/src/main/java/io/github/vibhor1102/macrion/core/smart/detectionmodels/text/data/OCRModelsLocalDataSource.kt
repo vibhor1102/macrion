@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import java.io.File
 import javax.inject.Inject
@@ -41,7 +42,7 @@ import javax.inject.Singleton
 @Singleton
 internal class OCRModelLocalDataSource @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private val storage: OCRModelStorage,
 ) {
 
@@ -74,6 +75,20 @@ internal class OCRModelLocalDataSource @Inject constructor(
 
     fun isDetectionModelAvailable(): Boolean =
         storage.detectionDir.containsModel(DETECTION_MODEL_FILES)
+
+    fun getInt8DetectionModelDir(): File =
+        storage.detectionInt8Dir
+
+    suspend fun ensureInt8DetectionModelAvailable(): Boolean = withContext(ioDispatcher) {
+        storage.awaitStagingCleanup()
+        if (storage.detectionInt8Dir.containsModel(DETECTION_MODEL_FILES)) return@withContext true
+        context.extractAssetModel(
+            assetDir = "$OCR_MODELS_ASSET_DIR/$OCR_DETECTION_INT8_MODEL_DIR",
+            targetDir = storage.detectionInt8Dir,
+            requiredFiles = DETECTION_MODEL_FILES,
+        )
+        storage.detectionInt8Dir.containsModel(DETECTION_MODEL_FILES)
+    }
 
     fun getRecognitionModelDir(alphabet: OCRAlphabet): File =
         storage.recognitionDir(alphabet)
