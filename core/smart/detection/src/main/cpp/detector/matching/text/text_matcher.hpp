@@ -18,10 +18,14 @@
 #define MACRION_TEXT_MATCHER_HPP
 
 #include <opencv2/core/types.hpp>
+#include <atomic>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <net.h>
 #include <limits>
 
+#include "ocr_memory_policy.hpp"
 #include "text_matching_result.hpp"
 #include "ocr_number_parser.hpp"
 #include "detection/text_detector.hpp"
@@ -38,10 +42,42 @@ namespace smartautoclicker {
     class TextMatcher {
 
     private:
-        /** Handles the localization of text bounding boxes. */
-        std::unique_ptr<TextDetector> textLocator;
-        /** Handles the conversion of image crops to text. */
-        std::unique_ptr<TextRecognizer> textRecognizer;
+        /** Serializes staging buffer usage across concurrent low-mem inferences. */
+        std::mutex inferenceMutex;
+        /** Protects lazy model registry, pool-trim deferral flags, and counters. */
+        mutable std::mutex stateMutex;
+
+        /** Handles the localization of text bounding boxes (shared_ptr keeps in-flight calls safe). */
+        std::shared_ptr<TextDetector> textLocator;
+        /** Handles the conversion of image crops to text (shared_ptr keeps in-flight calls safe). */
+        std::shared_ptr<TextRecognizer> textRecognizer;
+
+        /** Memory lifecycle configuration (defaults to BASELINE = off). */
+        OcrMemoryConfig memoryConfig;
+        std::string detectionModelCatalogPath;
+        bool catalogConfigured = false;
+        uint64_t detectorLastUsedNs = 0;
+        uint64_t detectorLoadCount = 0;
+        uint64_t detectorUnloadCount = 0;
+        uint64_t detectorLoadFailCount = 0;
+        uint64_t detectorHitCount = 0;
+        uint64_t totalDetectorLoadNs = 0;
+        uint64_t poolTrimCount = 0;
+        uint64_t deferredPoolTrimCount = 0;
+        uint64_t stagingTrimCount = 0;
+        uint64_t cancelledCount = 0;
+
+        size_t activeInferences = 0;
+        bool pendingPoolTrim = false;
+        bool pendingStagingTrim = false;
+        bool pendingOsHeapTrim = false;
+        std::atomic<bool> cancelRequested{false};
+
+        /** Thread-safe ncnn allocator pools (never UnlockedPoolAllocator with OMP). */
+        SafeCountingPoolAllocator blobPoolAllocator;
+        SafeCountingPoolAllocator workspacePoolAllocator;
+        /** Reusable fused RGBA -> padded RGB and box-only crop staging buffers. */
+        OcrFusedStaging fusedStaging;
 
         /** Buffer for Levenshtein distance calculations (previous row). */
         std::vector<int> comparisonPrevRow;
@@ -66,46 +102,31 @@ namespace smartautoclicker {
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
 
+        std::shared_ptr<TextDetector> acquireDetector(uint64_t nowNs);
+        void trimPoolsAndStagingLocked(bool osHeapTrim);
+        void onInferenceExit(bool clearPoolsNowIfDeferred);
+
         /**
-         * Runs the text detection and recognition on a specific area of the screen.
-         * @param screenImage The source screen capture.
-         * @param detectionArea The region of the screen to search in.
-         * @param recognitionModelId The identifier of the recognition model to use.
-         *
-         * @return A list of recognition results containing the text and confidence for each detected block.
+         * Runs the text detection and recognition on a specific area of the screen
+         * using a consistent config snapshot captured at match entry.
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const ScreenImage& screenImage,
                 const cv::Rect& detectionArea,
-                const std::string& recognitionModelId);
+                const std::string& recognitionModelId,
+                const OcrMemoryConfig& configSnapshot,
+                const std::shared_ptr<TextRecognizer>& recognizerSnapshot);
 
         /**
          * Calculates the similarity between two strings.
-         * @param recognized The text recognized by the OCR.
-         * @param target The expected text.
-         * @param minSimilarity The threshold to consider a match successful.
-         *
-         * @return A value between 0.0 (no match) and 1.0 (perfect match).
          */
         float similarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
 
         /**
          * Finds the best substring match within the recognized text.
-         * Useful when the target text is part of a larger detected block.
-         * @param recognized The text recognized by the OCR.
-         * @param target The text to search for.
-         * @param minSimilarity The threshold for a valid match.
-         *
-         * @return The highest similarity score found.
          */
         float bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity = 0.80f);
 
-        /**
-         * Normalizes a character for comparison (e.g., case folding).
-         * @param c The character to normalize.
-         *
-         * @return The normalized character.
-         */
         static char normalizeChar(char c);
 
     public:
@@ -113,16 +134,34 @@ namespace smartautoclicker {
         void clearResults();
         [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
 
+        /** Configure opt-in OCR memory lifecycle policy (default BASELINE = off). */
+        void setOcrMemoryConfig(const OcrMemoryConfig& config);
+        [[nodiscard]] OcrMemoryConfig getOcrMemoryConfig() const;
+
         /**
          * Initializes the underlying detector and recognizer.
-         * @param detectionModelPath Path to the detection model folder.
-         * @param recognitionModelPath Path to the recognition model directory.
-         *
-         * @return true if both components initialized successfully.
+         * When memoryConfig.mode == BASELINE, eagerly loads all models (original behavior).
+         * When low-memory mode is enabled, registers model paths for lazy per-language load.
          */
         bool init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
 
         bool isInitialized() const;
+
+        /** Trim idle models, allocator pools, and staging buffers (safe during active inference). */
+        void trimOcrMemory(uint64_t nowNs, bool forceTrimAll = false);
+
+        /** Drop all cached models immediately (in-flight calls keep shared_ptr snapshots). */
+        void unloadOcrModels();
+
+        /** Handle OS memory-pressure levels (1=pools/staging, 2=idle models, 3=all unpinned). */
+        void onOcrMemoryPressure(int level);
+
+        /** Cooperative cancellation flag checked between load, detect, and recognize stages. */
+        void requestCancelOcr(bool cancel) noexcept { cancelRequested.store(cancel, std::memory_order_release); }
+        [[nodiscard]] bool isOcrCancelled() const noexcept { return cancelRequested.load(std::memory_order_acquire); }
+
+        /** Snapshot runtime lifecycle and allocator telemetry. */
+        [[nodiscard]] OcrMemoryStats getOcrMemoryStats(uint64_t nowNs = 0) const;
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
 

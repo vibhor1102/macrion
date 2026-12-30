@@ -21,15 +21,24 @@
 #include <memory>
 #include <net.h>
 #include <string>
+#include <vector>
 
 namespace smartautoclicker {
 
+    struct OcrMemoryConfig;
+
     class AlphabetRecognizer {
     public:
-        /** */
+        /** Load with default baseline options (eager single-thread packing + lightmode). */
         bool loadModel(const std::string& modelId, const std::string &modelPath);
 
+        /** Load with explicit memory lifecycle options. */
+        bool loadModel(const std::string& modelId, const std::string &modelPath, const OcrMemoryConfig& config);
+
         [[nodiscard]] ncnn::Extractor create_extractor() const;
+        [[nodiscard]] ncnn::Extractor create_extractor(
+                ncnn::Allocator* blobAllocator,
+                ncnn::Allocator* workspaceAllocator) const;
 
         [[nodiscard]] const std::vector<std::string>& getDictionary() const;
 

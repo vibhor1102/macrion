@@ -18,6 +18,7 @@
 #define MACRION_TEXT_DETECTOR_HPP
 
 #include <opencv2/core/types.hpp>
+#include <atomic>
 #include <utility>
 #include <net.h>
 
@@ -26,6 +27,9 @@
 
 
 namespace smartautoclicker {
+
+    struct OcrMemoryConfig;
+    class OcrFusedStaging;
 
     /**
      * Handles the detection of text areas within an image.
@@ -39,19 +43,36 @@ namespace smartautoclicker {
         bool isInitialized = false;
 
         /**
-         * Initialize detector and load models
+         * Initialize detector and load models with baseline options.
          * @param modelPath The path to the folder containing the detection models.
          */
         bool init(const std::string& modelPath);
 
+        /**
+         * Initialize detector and load models with explicit memory lifecycle options.
+         */
+        bool init(const std::string& modelPath, const OcrMemoryConfig& config);
+
 
         /**
-         * Detect the text boxes within the provided crop.
+         * Detect the text boxes within the provided RGB crop (baseline path).
          * @param screenCrop the cv::Mat containing the image to detect on.
          *
          * @return a list of of detected text boxes with their relevant crops
          */
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
+
+        /**
+         * Low-memory detection path accepting RGBA or RGB directly without a
+         * full-screen RGB intermediate copy, using caller-owned thread-safe
+         * ncnn allocators and reusable staging buffers.
+         */
+        std::vector<TextDetectorResult> detectTextLowMem(
+                const cv::Mat& sourceCrop,
+                ncnn::Allocator* blobAllocator,
+                ncnn::Allocator* workspaceAllocator,
+                OcrFusedStaging& staging,
+                const std::atomic<bool>* cancelFlag = nullptr);
 
     private:
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
@@ -79,13 +100,25 @@ namespace smartautoclicker {
          * @param paddedRgb The normalized and padded input image.
          * @param output The raw output tensor from the network.
          */
-        void detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const;
+        void detectText(
+                const cv::Mat &paddedRgb,
+                ncnn::Mat& output,
+                ncnn::Allocator* blobAllocator = nullptr,
+                ncnn::Allocator* workspaceAllocator = nullptr) const;
 
         /**
          * Post-processes the network output into grouped contours and retains the un-dilated
          * thresholded binary mask for tight crop recovery.
          */
         cv::Mat processDetectionOutput(const cv::Mat& scoreMap, cv::Mat& rawBinary) ;
+
+        /**
+         * Same post-processing without allocating a full-size float32 intermediate mask.
+         */
+        void processDetectionOutputLowMem(
+                const cv::Mat& scoreMap,
+                cv::Mat& rawBinaryOut,
+                cv::Mat& morphBinaryOut);
 
         /**
          * Finds external contours in the binary score map.

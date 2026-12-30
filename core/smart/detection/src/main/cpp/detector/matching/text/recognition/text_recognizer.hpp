@@ -18,7 +18,11 @@
 #define MACRION_TEXT_RECOGNIZER_HPP
 
 #include <opencv2/core.hpp>
+#include <atomic>
+#include <cstdint>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <net.h>
 
 #include "../detection/text_detector_result.hpp"
@@ -27,6 +31,8 @@
 #include "text_recognizer_result.hpp"
 
 namespace smartautoclicker {
+
+    struct OcrMemoryConfig;
 
     /**
      * Handles the recognition of text (OCR) within detected text areas.
@@ -40,21 +46,60 @@ namespace smartautoclicker {
         bool isInitialized = false;
 
         /**
-         * Initialize the recognizer and load models/dictionary.
-         * @param assetManager The Android Asset Manager for loading assets.
-         * @return true if initialization succeeded, false otherwise.
+         * Initialize the recognizer and load models/dictionary eagerly (baseline path).
          */
         bool init(const std::map<std::string, std::string>& recognitionModels);
 
         /**
-         * Recognizes text within the provided detection results.
-         * @param recognitionModelId The identifier of the recognition model provided with [init].
-         * @param detectionResults List of crops and their bounding boxes from a TextDetector.
-         * @return A list of recognition results containing the text and confidence for each crop.
+         * Register recognition model paths for lazy per-language loading without
+         * loading any model weights into RAM.
+         */
+        bool configureLazyModels(const std::map<std::string, std::string>& recognitionModels);
+
+        /**
+         * Recognizes text within the provided detection results (baseline path).
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
                 const std::vector<TextDetectorResult>& detectionResults);
+
+        /**
+         * Low-memory recognition path with lazy per-language loading, adaptive
+         * retention, thread-safe allocator ownership, and cancellation checks.
+         */
+        std::vector<TextRecognizerResult> recognizeTextLowMem(
+                const std::string& recognitionModelId,
+                const std::vector<TextDetectorResult>& detectionResults,
+                const OcrMemoryConfig& config,
+                uint64_t nowNs,
+                ncnn::Allocator* blobAllocator,
+                ncnn::Allocator* workspaceAllocator,
+                const std::atomic<bool>* cancelFlag = nullptr);
+
+        /** Evict idle recognition models according to TTL and adaptive retention. */
+        size_t trimIdle(uint64_t nowNs, const OcrMemoryConfig& config, bool forceUnloadAll = false);
+
+        /** Unload all recognition models from the registry (in-flight snapshots remain valid). */
+        size_t unloadAll();
+
+        /** Release reusable staging buffers back to the OS. */
+        bool trimStaging();
+
+        [[nodiscard]] bool hasModelInCatalog(const std::string& id) const;
+        [[nodiscard]] size_t getLoadedModelCount() const;
+        [[nodiscard]] size_t getAdaptiveRetentionTarget(uint64_t nowNs, const OcrMemoryConfig& config) const;
+        [[nodiscard]] size_t getStagingCapacityBytes() const;
+
+        struct Counters {
+            uint64_t loadCount = 0;
+            uint64_t unloadCount = 0;
+            uint64_t loadFailCount = 0;
+            uint64_t cacheHitCount = 0;
+            uint64_t evictCount = 0;
+            uint64_t totalLoadNs = 0;
+        };
+
+        [[nodiscard]] Counters getCounters() const;
 
     private:
 
@@ -72,12 +117,46 @@ namespace smartautoclicker {
                 1.f / 127.5f
         };
 
-        std::map<std::string, AlphabetRecognizer> alphabetRecognizers;
+        struct LoadedEntry {
+            std::shared_ptr<AlphabetRecognizer> recognizer;
+            uint64_t lastUsedNs = 0;
+            uint64_t useCount = 0;
+        };
+
+        mutable std::mutex registryMutex;
+        std::map<std::string, std::string> modelCatalog;
+        std::map<std::string, LoadedEntry> alphabetRecognizers;
+        std::map<std::string, uint64_t> recentAccessNs;
+        Counters counters;
 
         /** Reusable buffer for aspect-preserving height-48 strip resizing. */
         cv::Mat stripBuffer;
-        /** Reusable buffer for padding, pre-allocated to max size in init. */
+        /** Reusable buffer for padding, pre-allocated when needed. */
         cv::Mat paddedBuffer;
+        std::atomic<size_t> cachedStagingBytes{0};
+
+        void updateStagingBytesAtomic() noexcept;
+
+        std::shared_ptr<AlphabetRecognizer> acquireRecognizer(
+                const std::string& recognitionModelId,
+                const OcrMemoryConfig& config,
+                uint64_t nowNs);
+
+        size_t computeAdaptiveRetentionTargetLocked(
+                uint64_t nowNs,
+                const OcrMemoryConfig& config) const;
+
+        void evictExcessLocked(
+                const std::string& protectedId,
+                uint64_t nowNs,
+                const OcrMemoryConfig& config);
+
+        std::vector<TextRecognizerResult> recognizeWithInstance(
+                const AlphabetRecognizer& recognizer,
+                const std::vector<TextDetectorResult>& detectionResults,
+                ncnn::Allocator* blobAllocator,
+                ncnn::Allocator* workspaceAllocator,
+                const std::atomic<bool>* cancelFlag);
 
         /**
          * Preprocesses a single <=320x48 RGB window slice for the recognition model.

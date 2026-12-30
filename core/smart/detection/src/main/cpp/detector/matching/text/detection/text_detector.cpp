@@ -22,25 +22,51 @@
 #include "paddle_db_crop.hpp"
 #include "paddle_db_lines.hpp"
 #include "paddle_db_padding.hpp"
+#include "../ocr_memory_policy.hpp"
 #include "../text_matcher_debugger.hpp"
 #include "../../../../logs/log.h"
 
 using namespace smartautoclicker;
 
 bool TextDetector::init(const std::string& modelPath) {
+    OcrMemoryConfig baselineConfig;
+    return init(modelPath, baselineConfig);
+}
+
+bool TextDetector::init(const std::string& modelPath, const OcrMemoryConfig& config) {
+    auto candidateNet = std::make_unique<ncnn::Net>();
+    if (config.isLowMemoryEnabled()) {
+        candidateNet->opt.num_threads = config.clampedDetectorThreads();
+        candidateNet->opt.lightmode = true;
+        candidateNet->opt.use_packing_layout = true;
+        candidateNet->opt.use_local_pool_allocator = false;
+        candidateNet->opt.openmp_blocktime = 0;
+        if (config.disableWinogradAndSgemm()) {
+            candidateNet->opt.use_winograd_convolution = false;
+            candidateNet->opt.use_sgemm_convolution = false;
+        }
+    }
 
     std::string paramPath = modelPath + "/det.ncnn.param";
     std::string binPath = modelPath + "/det.ncnn.bin";
 
-    int paramResult = ncnnDetector->load_param(paramPath.c_str());
-    int binResult = ncnnDetector->load_model(binPath.c_str());
+    int paramResult = candidateNet->load_param(paramPath.c_str());
+    if (paramResult != 0) {
+        LOGE("TextDetector", "Can't load detection param from %s", modelPath.c_str());
+        ncnnDetector = std::make_unique<ncnn::Net>();
+        isInitialized = false;
+        return false;
+    }
+    int binResult = candidateNet->load_model(binPath.c_str());
 
-    if (paramResult != 0 || binResult != 0) {
+    if (binResult != 0) {
         LOGE("TextDetector", "Can't load detection model from %s", modelPath.c_str());
+        ncnnDetector = std::make_unique<ncnn::Net>();
         isInitialized = false;
         return false;
     }
 
+    ncnnDetector = std::move(candidateNet);
     isInitialized = true;
     return true;
 }
@@ -126,7 +152,72 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     return results;
 }
 
-void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const {
+std::vector<TextDetectorResult> TextDetector::detectTextLowMem(
+        const cv::Mat& sourceCrop,
+        ncnn::Allocator* blobAllocator,
+        ncnn::Allocator* workspaceAllocator,
+        OcrFusedStaging& staging,
+        const std::atomic<bool>* cancelFlag) {
+    if (sourceCrop.empty() || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+        return {};
+    }
+
+    const auto layout = paddleDbCenteredInputLayout(sourceCrop.cols, sourceCrop.rows);
+    const cv::Size resizedSize(layout.resizedWidth, layout.resizedHeight);
+    const cv::Mat& padded = staging.prepareDetectorInput(sourceCrop, layout);
+
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+        return {};
+    }
+
+    ncnn::Mat detectionOutput;
+    detectText(padded, detectionOutput, blobAllocator, workspaceAllocator);
+
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+        return {};
+    }
+
+    const int contentLeft = layout.contentX;
+    const int contentTop = layout.contentY;
+    if (detectionOutput.w < contentLeft + resizedSize.width ||
+            detectionOutput.h < contentTop + resizedSize.height) {
+        throw std::runtime_error("OCR text detection returned an invalid score map size");
+    }
+
+    const cv::Rect contentRect(contentLeft, contentTop, resizedSize.width, resizedSize.height);
+    cv::Mat fullScoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
+    cv::Mat scoreMap = fullScoreMap(contentRect);
+
+    processDetectionOutputLowMem(scoreMap, staging.rawBinary, staging.morphBinary);
+    staging.updateCapacityAtomic();
+    auto contours = findContours(staging.morphBinary);
+    LOGD("TextDetector", "Contours found (low-mem): %zu", contours.size());
+
+    const float scaleX = static_cast<float>(sourceCrop.cols) / static_cast<float>(resizedSize.width);
+    const float scaleY = static_cast<float>(sourceCrop.rows) / static_cast<float>(resizedSize.height);
+
+    auto filteredContours = filterContours(contours, scoreMap, resizedSize);
+    auto boundingBoxes = getBoundingBoxes(filteredContours, staging.rawBinary, sourceCrop, resizedSize, scaleX, scaleY);
+
+    std::vector<TextDetectorResult> results;
+    results.reserve(boundingBoxes.size());
+    for (const cv::Rect& box : boundingBoxes) {
+        results.emplace_back(box, staging.extractBoxRgb(sourceCrop, box));
+    }
+
+    saveScoreMap(scoreMap);
+    saveBinaryMap(staging.morphBinary);
+    saveVisualDebug(sourceCrop, contours, scaleX, scaleY);
+    saveCrops(results);
+
+    return results;
+}
+
+void TextDetector::detectText(
+        const cv::Mat &paddedRgb,
+        ncnn::Mat& output,
+        ncnn::Allocator* blobAllocator,
+        ncnn::Allocator* workspaceAllocator) const {
     // Create ncnn input mat
     ncnn::Mat input = ncnn::Mat::from_pixels(
             paddedRgb.data,
@@ -139,6 +230,15 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
 
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
+    if (blobAllocator) {
+        extractor.set_blob_allocator(blobAllocator);
+    }
+    if (workspaceAllocator) {
+        extractor.set_workspace_allocator(workspaceAllocator);
+    }
+    if (blobAllocator || workspaceAllocator) {
+        extractor.set_light_mode(true);
+    }
     if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
         throw std::runtime_error("OCR text detection inference failed");
     }
@@ -162,6 +262,17 @@ cv::Mat TextDetector::processDetectionOutput(const cv::Mat& scoreMap, cv::Mat& r
     cv::dilate(binary, binary, kernelDilate);
 
     return binary;
+}
+
+void TextDetector::processDetectionOutputLowMem(
+        const cv::Mat& scoreMap,
+        cv::Mat& rawBinaryOut,
+        cv::Mat& morphBinaryOut) {
+    // cv::compare writes CV_8UC1 (0 or 255) directly, matching (score > 0.3f)
+    // without allocating a full-size float32 intermediate mask.
+    cv::compare(scoreMap, 0.3f, rawBinaryOut, cv::CMP_GT);
+    cv::morphologyEx(rawBinaryOut, morphBinaryOut, cv::MORPH_CLOSE, kernelClose);
+    cv::dilate(morphBinaryOut, morphBinaryOut, kernelDilate);
 }
 
 std::vector<std::vector<cv::Point>> TextDetector::findContours(const cv::Mat& binaryResults) {

@@ -187,3 +187,23 @@ TextMatchingResult* Detector::detectNumber(const cv::Rect& roi, int threshold, N
 const TextMatchingResult* Detector::getLastTextMatchingResult() const {
     return textMatcher ? textMatcher->getMatchingResult() : nullptr;
 }
+
+void Detector::setOcrMemoryConfig(const OcrMemoryConfig& config) {
+    if (textMatcher) textMatcher->setOcrMemoryConfig(config);
+}
+
+void Detector::trimOcrMemory(uint64_t nowNs, bool forceTrimAll) {
+    if (textMatcher) textMatcher->trimOcrMemory(nowNs, forceTrimAll);
+}
+
+void Detector::unloadOcrModels() {
+    if (textMatcher) textMatcher->unloadOcrModels();
+}
+
+void Detector::onOcrMemoryPressure(int level) {
+    if (textMatcher) textMatcher->onOcrMemoryPressure(level);
+}
+
+OcrMemoryStats Detector::getOcrMemoryStats(uint64_t nowNs) const {
+    return textMatcher ? textMatcher->getOcrMemoryStats(nowNs) : OcrMemoryStats{};
+}
