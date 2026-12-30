@@ -56,6 +56,14 @@ internal class ConditionsVerifier(
     private val onBeforeScreenDetection: (() -> Unit)? = null,
 ) {
 
+    /** Controls experimental compiled CSE + cost-ordered evaluation (false = exact baseline). */
+    var experimentalCompiledDataflowEnabled: Boolean = true
+
+    /** Optional compiled dataflow plan attached by [ScenarioProcessor]. */
+    private var compiledPlan: CompiledScenarioPlan? = null
+    /** Monotonic local frame epoch so identical queries deduplicate even when frameGeneration == null. */
+    private var localEpoch: Long = 0L
+
     /** List of results for the last call to verifyConditions. */
     private val verificationResults: ConditionsResults = ConditionsResults()
 
@@ -68,10 +76,16 @@ internal class ConditionsVerifier(
     /** Set when the current condition reused a cached recognition result instead of invoking native detection. */
     private var lastConditionReusedCache: Boolean = false
 
+    fun attachCompiledPlan(plan: CompiledScenarioPlan?) {
+        compiledPlan = plan
+        plan?.clearAll()
+    }
+
     fun setFrameGeneration(frameGeneration: Long?) {
         if (frameGeneration == null || frameGeneration != cachedFrameGeneration) {
             clearScreenResults()
             cachedFrameGeneration = frameGeneration
+            localEpoch++
         }
     }
 
@@ -80,15 +94,26 @@ internal class ConditionsVerifier(
             cachedScreenResults.remove(id)
             cachedNumberDetections.remove(id)
         }
+        compiledPlan?.invalidateConditionIds(conditionIds)
     }
 
     fun clearScreenResults() {
         cachedFrameGeneration = null
         cachedScreenResults.clear()
         cachedNumberDetections.clear()
+        compiledPlan?.clearAll()
     }
 
-    suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
+    suspend fun verifyConditions(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        eventPlan: CompiledEventPlan? = null,
+    ): ConditionsResults {
+        val activePlan = if (experimentalCompiledDataflowEnabled) compiledPlan else null
+        if (activePlan != null && eventPlan != null) {
+            return verifyConditionsCompiled(operator, conditions, activePlan, eventPlan)
+        }
+
         verificationResults.reset()
         val verificationStartedAtMs = SystemClock.elapsedRealtime()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
@@ -132,6 +157,196 @@ internal class ConditionsVerifier(
 
         verificationResults.setFulfilledState(operator == AND)
         return verificationResults
+    }
+
+    /**
+     * Evaluates an event using its precompiled CSE query slots and cost-ordered schedule
+     * (Triggers < Color < Image < OCR), while flushing results into [verificationResults]
+     * strictly in original condition-list order so `getFirstScreenConditionDetectedResult()`
+     * matches the baseline verbatim.
+     */
+    private suspend fun verifyConditionsCompiled(
+        @ConditionOperator operator: Int,
+        conditions: List<Condition>,
+        plan: CompiledScenarioPlan,
+        eventPlan: CompiledEventPlan,
+    ): ConditionsResults {
+        verificationResults.reset()
+        val verificationStartedAtMs = SystemClock.elapsedRealtime()
+        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val orderedResults = arrayOfNulls<ProcessedConditionResult>(conditions.size)
+        val epoch = cachedFrameGeneration ?: localEpoch
+
+        var shortCircuited = false
+        var fulfilledState = (operator == AND)
+
+        for (step in eventPlan.evalOrder.indices) {
+            val idx = eventPlan.evalOrder[step]
+            val condition = conditions[idx]
+            val node = eventPlan.nodes[idx]
+            val conditionId = node.conditionId
+
+            val result: ProcessedConditionResult =
+                if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
+                    state.getCachedConditionResult(conditionId) ?: condition.toUnfulfilledConditionResult()
+                } else {
+                    val computed = debugReportTimingListener?.let { timingListener ->
+                        lastConditionReusedCache = false
+                        val startTimestampNs = SystemClock.elapsedRealtimeNanos()
+                        val r = verifyConditionCompiled(condition, node, plan, epoch, verificationStartedAtMs)
+                        if (!lastConditionReusedCache) {
+                            timingListener.onConditionChecked(
+                                conditionId = condition.getValidId(),
+                                durationNs = SystemClock.elapsedRealtimeNanos() - startTimestampNs,
+                                fulfilled = r.isFulfilled,
+                            )
+                        }
+                        r
+                    } ?: verifyConditionCompiled(condition, node, plan, epoch, verificationStartedAtMs)
+
+                    state.recordConditionRun(conditionId, currentTsNs, computed)
+                    computed
+                }
+
+            orderedResults[idx] = result
+
+            if (operator == OR && result.isFulfilled) {
+                fulfilledState = true
+                shortCircuited = true
+                break
+            }
+            if (operator == AND && !result.isFulfilled) {
+                fulfilledState = false
+                shortCircuited = true
+                break
+            }
+
+            currentCoroutineContext().ensureActive()
+        }
+
+        for (i in orderedResults.indices) {
+            val r = orderedResults[i] ?: continue
+            verificationResults.addResult(conditions[i].id, r)
+        }
+        verificationResults.setFulfilledState(if (shortCircuited) fulfilledState else (operator == AND))
+        return verificationResults
+    }
+
+    private suspend fun verifyConditionCompiled(
+        condition: Condition,
+        node: CompiledConditionNode,
+        plan: CompiledScenarioPlan,
+        epoch: Long,
+        verificationStartedAtMs: Long,
+    ): ProcessedConditionResult = when (condition) {
+        is TriggerCondition -> condition.toConditionResult(verifyTriggerCondition(condition, verificationStartedAtMs))
+        is ScreenCondition -> {
+            progressListener?.onScreenConditionProcessingStarted()
+            val screenResult = when (condition) {
+                is ScreenCondition.Color -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Color
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectColor(
+                                conditionColor = condition.color,
+                                detectionArea = scaling.detectionArea,
+                                threshold = condition.threshold,
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Image -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Image
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val width = scaling.imageArea.width()
+                    val height = scaling.imageArea.height()
+                    if (width <= 0 || height <= 0) {
+                        return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    }
+                    if (width > scaling.detectionArea.width() || height > scaling.detectionArea.height()) {
+                        return DetectionResult().toConditionResult(condition).also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            val cacheKey = node.templateCacheKey
+                            val preparedHit = if (cacheKey != null) {
+                                onBeforeScreenDetection?.invoke()
+                                imageDetector.detectPreparedImage(
+                                    cacheKey = cacheKey,
+                                    conditionWidth = width,
+                                    conditionHeight = height,
+                                    detectionArea = scaling.detectionArea,
+                                    threshold = condition.threshold,
+                                )
+                            } else null
+                            (preparedHit ?: run {
+                                val bitmap = bitmapSupplier(condition.path, width, height)
+                                    ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                                onBeforeScreenDetection?.invoke()
+                                if (cacheKey != null) {
+                                    imageDetector.prepareAndDetectImage(
+                                        cacheKey = cacheKey,
+                                        conditionBitmap = bitmap,
+                                        conditionWidth = width,
+                                        conditionHeight = height,
+                                        detectionArea = scaling.detectionArea,
+                                        threshold = condition.threshold,
+                                    )
+                                } else {
+                                    imageDetector.detectImage(
+                                        conditionBitmap = bitmap,
+                                        conditionWidth = width,
+                                        conditionHeight = height,
+                                        detectionArea = scaling.detectionArea,
+                                        threshold = condition.threshold,
+                                    )
+                                }
+                            }).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Text -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Text
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectText(
+                                conditionText = condition.text,
+                                recognitionModelId = condition.alphabet.name,
+                                detectionArea = scaling.detectionArea,
+                                threshold = 100 - condition.threshold.coerceIn(0, 100),
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    raw.toConditionResult(condition)
+                }
+                is ScreenCondition.Number -> {
+                    val scaling = node.scalingInfo as? ScreenConditionScalingInfo.Number
+                        ?: return condition.toInvalidConditionResult().also { progressListener?.onScreenConditionProcessingCompleted(it) }
+                    val raw = plan.getCached(node.querySlot, epoch)?.also { lastConditionReusedCache = true }
+                        ?: run {
+                            onBeforeScreenDetection?.invoke()
+                            imageDetector.detectNumber(
+                                detectionArea = scaling.detectionArea,
+                                threshold = condition.threshold,
+                                numberFormatType = condition.numberFormatType.toDetectionNumberFormatType(),
+                            ).also { plan.putCached(node.querySlot, epoch, it) }
+                        }
+                    val number = raw.numberDetected
+                    if (!raw.isDetected || number == null) {
+                        raw.toUnmatchedOcrConditionResult(condition)
+                    } else {
+                        val operandValue = condition.counterValue.getComparisonValue()
+                        if (operandValue == null) raw.toUnmatchedOcrConditionResult(condition)
+                        else raw.toConditionResult(condition, condition.comparisonOperation.matches(number, operandValue))
+                    }
+                }
+            }
+            progressListener?.onScreenConditionProcessingCompleted(screenResult)
+            screenResult
+        }
     }
 
     private suspend fun verifyCondition(condition: Condition, verificationStartedAtMs: Long): ProcessedConditionResult =
