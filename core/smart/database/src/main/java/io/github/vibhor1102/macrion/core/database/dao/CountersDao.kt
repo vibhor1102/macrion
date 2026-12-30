@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.database.dao
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -37,6 +38,12 @@ interface CountersDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCounter(counter: CountersEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCounters(counters: List<CountersEntity>)
+
+    @Delete
+    suspend fun deleteCounters(counters: List<CountersEntity>)
 
     @Query("DELETE FROM $COUNTERS_TABLE WHERE counterName = :counterName AND scenarioId = :scenarioId")
     suspend fun deleteCounter(counterName: String, scenarioId: Long)

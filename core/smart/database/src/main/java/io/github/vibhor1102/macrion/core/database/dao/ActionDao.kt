@@ -60,6 +60,62 @@ abstract class ActionDao {
     @Query("SELECT * FROM $ACTION_TABLE WHERE eventId=:eventId ORDER BY priority")
     abstract suspend fun getActions(eventId: Long): List<ActionEntity>
 
+    @Query("SELECT * FROM $ACTION_TABLE WHERE eventId IN (:eventIds) ORDER BY eventId, priority")
+    protected abstract suspend fun getActionsForEventBatch(eventIds: List<Long>): List<ActionEntity>
+
+    @Transaction
+    open suspend fun getActionsForEvents(eventIds: List<Long>): List<ActionEntity> {
+        if (eventIds.isEmpty()) return emptyList()
+        if (eventIds.size <= ACTION_SQLITE_MAX_BIND_PARAMETERS) return getActionsForEventBatch(eventIds)
+        return buildList {
+            eventIds.chunked(ACTION_SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+                addAll(getActionsForEventBatch(batch))
+            }
+        }
+    }
+
+    @Query("SELECT * FROM $INTENT_EXTRA_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, id")
+    protected abstract suspend fun getIntentExtrasForActionBatch(actionIds: List<Long>): List<IntentExtraEntity>
+
+    @Transaction
+    open suspend fun getIntentExtrasForActions(actionIds: List<Long>): List<IntentExtraEntity> {
+        if (actionIds.isEmpty()) return emptyList()
+        if (actionIds.size <= ACTION_SQLITE_MAX_BIND_PARAMETERS) return getIntentExtrasForActionBatch(actionIds)
+        return buildList {
+            actionIds.chunked(ACTION_SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+                addAll(getIntentExtrasForActionBatch(batch))
+            }
+        }
+    }
+
+    @Query("SELECT * FROM $EVENT_TOGGLE_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, id")
+    protected abstract suspend fun getEventTogglesForActionBatch(actionIds: List<Long>): List<EventToggleEntity>
+
+    @Transaction
+    open suspend fun getEventTogglesForActions(actionIds: List<Long>): List<EventToggleEntity> {
+        if (actionIds.isEmpty()) return emptyList()
+        if (actionIds.size <= ACTION_SQLITE_MAX_BIND_PARAMETERS) return getEventTogglesForActionBatch(actionIds)
+        return buildList {
+            actionIds.chunked(ACTION_SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+                addAll(getEventTogglesForActionBatch(batch))
+            }
+        }
+    }
+
+    @Query("SELECT * FROM $SPLIT_ACTION_ITEM_TABLE WHERE action_id IN (:actionIds) ORDER BY action_id, priority, id")
+    protected abstract suspend fun getSplitActionItemsForActionBatch(actionIds: List<Long>): List<SplitActionItemEntity>
+
+    @Transaction
+    open suspend fun getSplitActionItemsForActions(actionIds: List<Long>): List<SplitActionItemEntity> {
+        if (actionIds.isEmpty()) return emptyList()
+        if (actionIds.size <= ACTION_SQLITE_MAX_BIND_PARAMETERS) return getSplitActionItemsForActionBatch(actionIds)
+        return buildList {
+            actionIds.chunked(ACTION_SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+                addAll(getSplitActionItemsForActionBatch(batch))
+            }
+        }
+    }
+
     /**
      * Get the list of intent extras for a given action.
      *
@@ -171,3 +227,5 @@ abstract class ActionDao {
     @Delete
     abstract suspend fun deleteSplitActionItems(splitItems: List<SplitActionItemEntity>)
 }
+
+private const val ACTION_SQLITE_MAX_BIND_PARAMETERS = 999
