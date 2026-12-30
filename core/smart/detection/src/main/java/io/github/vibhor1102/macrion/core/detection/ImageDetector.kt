@@ -130,6 +130,12 @@ interface ImageDetector : AutoCloseable {
     /** Evict all entries from the native prepared-template cache. */
     fun clearPreparedTemplates() {}
 
+    /** Opt-in color matching backend mode (defaults to [ColorMatchMode.BASELINE]). */
+    fun setColorMatchMode(mode: ColorMatchMode) {}
+
+    /** Evict all entries from the native color tile/ROI cache. */
+    fun clearColorCache() {}
+
     /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].

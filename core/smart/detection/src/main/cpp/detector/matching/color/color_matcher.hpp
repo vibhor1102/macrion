@@ -18,7 +18,10 @@
 #ifndef MACRION_COLOR_MATCHER_HPP
 #define MACRION_COLOR_MATCHER_HPP
 
+#include <mutex>
+
 #include "color_matching_result.hpp"
+#include "color_rgb_tile_cache.hpp"
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
 
@@ -27,10 +30,20 @@ namespace smartautoclicker {
     class ColorMatcher {
 
     private:
+        mutable std::mutex stateMutex;
         ColorMatchingResult currentMatchingResult;
+        ColorMatchMode mode = ColorMatchMode::Baseline;
+        ExactRgbTileSumCache tileCache;
 
     public:
         void reset();
+        void setMode(ColorMatchMode newMode);
+        [[nodiscard]] ColorMatchMode getMode() const;
+        void clearCache();
+        [[nodiscard]] size_t getCacheMemoryBytes() const;
+        void invalidateDirtyRects(
+                const ScreenImage& screenImage,
+                const std::vector<DirtyRect>& dirtyRects);
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
         void matchColor(
                 const ScreenImage& screenImage,
@@ -38,7 +51,13 @@ namespace smartautoclicker {
                 const cv::Rect& detectionArea,
                 int threshold);
 
+        /**
+         * Returns the internal result pointer. Callers must externally synchronize the
+         * `reset() -> matchColor() -> getMatchingResults()` sequence across threads.
+         * Use [getMatchingResultsSnapshot] for lock-safe reads under concurrent calls.
+         */
         ColorMatchingResult* getMatchingResults();
+        [[nodiscard]] ColorMatchingResult getMatchingResultsSnapshot() const;
 
     };
 }

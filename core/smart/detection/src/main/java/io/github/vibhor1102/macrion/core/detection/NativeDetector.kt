@@ -95,6 +95,16 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setColorMatchMode(mode: ColorMatchMode) {
+        if (isClosed || nativePtr == 0L) return
+        setColorMatchModeNative(mode.nativeValue)
+    }
+
+    override fun clearColorCache() {
+        if (isClosed || nativePtr == 0L) return
+        clearColorCacheNative()
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -395,6 +405,10 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setColorMatchModeNative(mode: Int)
+
+    private external fun clearColorCacheNative()
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

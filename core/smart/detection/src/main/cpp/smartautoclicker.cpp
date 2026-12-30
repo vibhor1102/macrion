@@ -445,6 +445,31 @@ extern "C" {
         releaseBitmapLock(env, screenBitmap);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setColorMatchModeNative(
+            JNIEnv *env,
+            jobject self,
+            jint mode
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        ColorMatchMode resolved = ColorMatchMode::Baseline;
+        if (mode == static_cast<jint>(ColorMatchMode::ExactTileCache)) {
+            resolved = ColorMatchMode::ExactTileCache;
+        } else if (mode == static_cast<jint>(ColorMatchMode::ExactBoundEarlyExit)) {
+            resolved = ColorMatchMode::ExactBoundEarlyExit;
+        }
+        detector->setColorMatchMode(resolved);
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearColorCacheNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearColorCache();
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(
             JNIEnv *env,
             jobject self

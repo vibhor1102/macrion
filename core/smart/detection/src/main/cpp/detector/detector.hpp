@@ -83,6 +83,13 @@ namespace smartautoclicker {
                 const cv::Rect& roi,
                 int threshold);
 
+        void setColorMatchMode(ColorMatchMode mode) { colorMatcher->setMode(mode); }
+        [[nodiscard]] ColorMatchMode getColorMatchMode() const { return colorMatcher->getMode(); }
+        void clearColorCache() { colorMatcher->clearCache(); }
+        void invalidateColorDirtyRects(const std::vector<DirtyRect>& dirtyRects) {
+            colorMatcher->invalidateDirtyRects(*screenImage, dirtyRects);
+        }
+
         TextMatchingResult* detectText(
                 const char* textCondition,
                 const char* recognitionModelId,
