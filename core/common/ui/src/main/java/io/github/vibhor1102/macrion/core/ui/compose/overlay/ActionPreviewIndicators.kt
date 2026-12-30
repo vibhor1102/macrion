@@ -103,6 +103,7 @@ internal fun DrawScope.drawNumberedActionPreview(
     backgroundColor: Color,
     showTouchLocations: Boolean = true,
     pass: IndicatorPass = IndicatorPass.ALL,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val ringColor = if (isFocused) primaryColor else primaryColor.copy(alpha = INACTIVE_PREVIEW_STROKE_ALPHA)
     val markerColor = if (isFocused) innerColor else innerColor.copy(alpha = INACTIVE_PREVIEW_STROKE_ALPHA)
@@ -120,6 +121,7 @@ internal fun DrawScope.drawNumberedActionPreview(
             innerColor = markerColor,
             backgroundColor = hazeColor,
             pass = pass,
+            cache = cache,
         )
         is SwipeDescription -> if (showTouchLocations) drawSwipeIndicator(
             description = action,
@@ -133,6 +135,7 @@ internal fun DrawScope.drawNumberedActionPreview(
             backgroundColor = hazeColor,
             isFocused = isFocused,
             pass = pass,
+            cache = cache,
         )
         is SplitDescription -> action.subDescriptions.forEach { child ->
             when (child) {
@@ -147,6 +150,7 @@ internal fun DrawScope.drawNumberedActionPreview(
                     innerColor = markerColor,
                     backgroundColor = hazeColor,
                     pass = pass,
+                    cache = cache,
                 )
                 is SwipeDescription -> if (showTouchLocations) drawSwipeIndicator(
                     description = child,
@@ -160,6 +164,7 @@ internal fun DrawScope.drawNumberedActionPreview(
                     backgroundColor = hazeColor,
                     isFocused = isFocused,
                     pass = pass,
+                    cache = cache,
                 )
                 else -> Unit
             }
@@ -179,6 +184,7 @@ internal fun DrawScope.drawClickIndicator(
     innerColor: Color,
     backgroundColor: Color,
     pass: IndicatorPass = IndicatorPass.ALL,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val bitmap = description.imageConditionBitmap
     val pos = if (bitmap != null) {
@@ -186,7 +192,7 @@ internal fun DrawScope.drawClickIndicator(
         val top = ((size.height - bitmap.height) / 2).toInt()
         if (pass != IndicatorPass.FOREGROUND) {
             drawImage(
-                image = bitmap.asImageBitmap(),
+                image = cache?.getOrWrapImageBitmap(bitmap) ?: bitmap.asImageBitmap(),
                 dstOffset = IntOffset(left, top),
                 dstSize = IntSize(bitmap.width, bitmap.height),
             )
@@ -202,11 +208,12 @@ internal fun DrawScope.drawClickIndicator(
 
     // Keep the glow's drawing area fixed so the shrinking ring cannot clip its gradient.
     if (pass != IndicatorPass.FOREGROUND) drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(backgroundColor, Color.Transparent),
-            center = pos,
-            radius = outerRadiusPx * 1.75f,
-        ),
+        brush = cache?.getOrCreateRadialGlow(pos, outerRadiusPx * 1.75f, backgroundColor)
+            ?: Brush.radialGradient(
+                colors = listOf(backgroundColor, Color.Transparent),
+                center = pos,
+                radius = outerRadiusPx * 1.75f,
+            ),
         radius = outerRadiusPx * 2f,
         center = pos,
     )
@@ -242,6 +249,7 @@ internal fun DrawScope.drawSwipeIndicator(
     backgroundColor: Color,
     isFocused: Boolean = true,
     pass: IndicatorPass = IndicatorPass.ALL,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val from = description.from?.let { Offset(it.x, it.y) }
     val to = description.to?.let { Offset(it.x, it.y) }
@@ -253,23 +261,26 @@ internal fun DrawScope.drawSwipeIndicator(
 
     from?.let { p ->
         if (pass != IndicatorPass.FOREGROUND) drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(backgroundColor, Color.Transparent),
-                center = p,
-                radius = outerRadiusPx * 1.75f,
-            ),
+            brush = cache?.getOrCreateRadialGlow(p, outerRadiusPx * 1.75f, backgroundColor)
+                ?: Brush.radialGradient(
+                    colors = listOf(backgroundColor, Color.Transparent),
+                    center = p,
+                    radius = outerRadiusPx * 1.75f,
+                ),
             radius = outerRadiusPx * 2f,
             center = p,
         )
     }
 
     to?.let { p ->
+        val glowRadius = if (curved) outerRadiusPx * 1.25f else outerRadiusPx * 1.75f
         if (pass != IndicatorPass.FOREGROUND) drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(backgroundColor, Color.Transparent),
-                center = p,
-                radius = if (curved) outerRadiusPx * 1.25f else outerRadiusPx * 1.75f,
-            ),
+            brush = cache?.getOrCreateRadialGlow(p, glowRadius, backgroundColor)
+                ?: Brush.radialGradient(
+                    colors = listOf(backgroundColor, Color.Transparent),
+                    center = p,
+                    radius = glowRadius,
+                ),
             radius = outerRadiusPx * 2f,
             center = p,
         )
@@ -278,19 +289,12 @@ internal fun DrawScope.drawSwipeIndicator(
     if (pass == IndicatorPass.BACKGROUND) return
 
     if (from != null && to != null) {
-        val androidPath = description.previewTrace?.takeIf { it.size >= 2 }?.let { trace ->
-            android.graphics.Path().apply {
-                moveTo(trace.first().x, trace.first().y)
-                for (index in 1 until trace.size) {
-                    lineTo(trace[index].x, trace[index].y)
-                }
-            }
-        } ?: description.path?.toAndroidPath() ?: android.graphics.Path().apply {
-            moveTo(from.x, from.y)
-            lineTo(to.x, to.y)
-        }
+        val compiledSwipe = cache?.getOrCompileSwipe(description, from, to)
+        val androidPath = if (compiledSwipe == null) {
+            buildSwipeAndroidPath(description, from, to)
+        } else null
         drawPath(
-            path = androidPath.asComposePath(),
+            path = compiledSwipe?.composePath ?: androidPath!!.asComposePath(),
             color = if (isFocused) innerColor else innerColor.copy(alpha = INACTIVE_PREVIEW_STROKE_ALPHA),
             style = Stroke(width = innerRadiusPx / 2f),
         )
@@ -315,11 +319,16 @@ internal fun DrawScope.drawSwipeIndicator(
         }
 
         if (progress != null) {
-            val measure = PathMeasure(androidPath, false)
-            val position = FloatArray(2)
-            if (measure.length > 0f && measure.getPosTan(measure.length * progress.coerceIn(0f, 1f), position, null)) {
-                val animPos = Offset(position[0], position[1])
-
+            val animPos = if (compiledSwipe != null) {
+                compiledSwipe.samplePosition(progress)
+            } else {
+                val measure = PathMeasure(androidPath!!, false)
+                val position = FloatArray(2)
+                if (measure.length > 0f && measure.getPosTan(measure.length * progress.coerceIn(0f, 1f), position, null)) {
+                    Offset(position[0], position[1])
+                } else null
+            }
+            if (animPos != null) {
                 drawCircle(
                     color = innerColor,
                     radius = innerRadiusPx * 2f,
@@ -410,7 +419,11 @@ internal fun DrawScope.actionNumberBadges(
     }
 }
 
-internal fun DrawScope.drawActionNumber(badge: ActionNumberBadge, badgeColor: Color) {
+internal fun DrawScope.drawActionNumber(
+    badge: ActionNumberBadge,
+    badgeColor: Color,
+    cache: OverlayDrawFrameCache? = null,
+) {
     val badgeRadius = actionNumberBadgeRadius.toPx()
     drawCircle(
         color = badgeColor,
@@ -418,6 +431,27 @@ internal fun DrawScope.drawActionNumber(badge: ActionNumberBadge, badgeColor: Co
         center = badge.center,
         style = Stroke(width = numberBadgeStrokeWidth(badge.isFocused)),
     )
+
+    if (cache != null) {
+        val baseTextSizePx = 16.sp.toPx().coerceAtMost(badgeRadius * 1.5f)
+        val availableWidth = badgeRadius * 2f - 5.dp.toPx()
+        val metrics = cache.getOrMeasureBadgeText(
+            order = badge.order,
+            isFocused = badge.isFocused,
+            baseTextSizePx = baseTextSizePx,
+            availableWidthPx = availableWidth,
+        )
+        val textPaint = cache.getBadgePaint(badge.isFocused, badgeColor.toArgb(), metrics.textSizePx)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawText(
+                metrics.text,
+                badge.center.x,
+                badge.center.y + metrics.baselineOffsetY,
+                textPaint,
+            )
+        }
+        return
+    }
 
     val text = badge.order.toString()
     val textPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
@@ -443,15 +477,17 @@ internal fun DrawScope.drawPauseIndicator(
     primaryColor: Color,
     innerColor: Color,
     backgroundColor: Color,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val center = Offset(size.width / 2f, size.height / 2f)
 
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(backgroundColor, Color.Transparent),
-            center = center,
-            radius = outerRadiusPx * 1.75f,
-        ),
+        brush = cache?.getOrCreateRadialGlow(center, outerRadiusPx * 1.75f, backgroundColor)
+            ?: Brush.radialGradient(
+                colors = listOf(backgroundColor, Color.Transparent),
+                center = center,
+                radius = outerRadiusPx * 1.75f,
+            ),
         radius = outerRadiusPx * 2f,
         center = center,
     )
@@ -483,15 +519,17 @@ internal fun DrawScope.drawDefaultIndicator(
     description: DefaultDescription,
     outerRadiusPx: Float,
     backgroundColor: Color,
+    cache: OverlayDrawFrameCache? = null,
 ) {
     val center = Offset(size.width / 2f, size.height / 2f)
 
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(backgroundColor, Color.Transparent),
-            center = center,
-            radius = outerRadiusPx * 1.75f,
-        ),
+        brush = cache?.getOrCreateRadialGlow(center, outerRadiusPx * 1.75f, backgroundColor)
+            ?: Brush.radialGradient(
+                colors = listOf(backgroundColor, Color.Transparent),
+                center = center,
+                radius = outerRadiusPx * 1.75f,
+            ),
         radius = outerRadiusPx * 2f,
         center = center,
     )
