@@ -23,6 +23,7 @@
 
 #include "matching/color/color_matcher.hpp"
 #include "matching/color/color_matching_result.hpp"
+#include "matching/template/census_gradient_matcher.hpp"
 #include "matching/template/template_matcher.hpp"
 #include "matching/template/template_matching_result.hpp"
 #include "matching/text/text_matcher.hpp"
@@ -44,6 +45,11 @@ namespace smartautoclicker {
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
         std::unique_ptr<TextMatcher> textMatcher = std::make_unique<TextMatcher>();
 
+        CensusConfig censusConfig{};  // Explicitly opt-in, default off.
+        census_detail::ScreenCensusPyramid censusScreenPyramid;
+        PreparedTemplateLru<census_detail::PreparedCensusTemplate> censusTemplates{0};
+        CensusMatchResult lastCensusResult{};
+
     public:
 
         Detector() = default;
@@ -55,6 +61,21 @@ namespace smartautoclicker {
         void clearPreparedTemplates();
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
+
+        void setCensusMatcherConfig(const CensusConfig& config);
+        [[nodiscard]] const CensusConfig& getCensusMatcherConfig() const;
+        [[nodiscard]] const CensusMatchResult& getLastCensusResult() const;
+        void clearCensusCache();
+        [[nodiscard]] size_t getCensusTemplateCacheBytes() const;
+        [[nodiscard]] size_t getCensusScreenCacheBytes() const;
+
+        TemplateMatchingResult* detectImageWithCensus(
+                const std::string& cacheKey,
+                std::unique_ptr<cv::Mat> conditionMat,
+                int targetConditionWidth,
+                int targetConditionHeight,
+                const cv::Rect& roi,
+                int threshold);
 
         TemplateMatchingResult* detectPreparedImage(
                 const std::string& cacheKey,
