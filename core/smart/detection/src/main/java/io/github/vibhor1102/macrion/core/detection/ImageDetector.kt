@@ -50,6 +50,62 @@ interface ImageDetector : AutoCloseable {
     fun setScreenBitmap(screenBitmap: Bitmap, metadata: String)
 
     /**
+     * Optional dirty-tile metadata matching the next or active [setScreenBitmap] frame.
+     * Zero-copy borrowed frames compute this directly inside native code without extra copies.
+     */
+    fun setScreenTileGrid(
+        frameGen: Long,
+        epoch: Long,
+        width: Int,
+        height: Int,
+        gridW: Int,
+        gridH: Int,
+        frameMaxVersion: Long,
+        rowMaxVersion: LongArray,
+        tileVersion: LongArray,
+    ) {}
+
+    /** Clears any active dirty-tile metadata so subsequent detections fall back to full matching. */
+    fun clearScreenTileGrid() {}
+
+    /**
+     * Experiment: bind a direct RGBA_8888 ImageReader plane buffer without copying into a Bitmap.
+     * Caller must invoke [clearScreenImage] in `finally` before closing the underlying Image.
+     */
+    fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean = false
+
+    /** Clears a non-owning direct-buffer binding before its backing Image is closed. */
+    fun clearScreenImage() {}
+
+    /** Register a template cache key once and receive a compact integer handle for batch calls. */
+    fun registerTemplateKey(cacheKey: String, expectedWidth: Int, expectedHeight: Int): Int = -1
+
+    /** Clear registered batch template key handles. */
+    fun clearTemplateKeys() {}
+
+    /** Register a text query once and receive a compact integer handle for batch calls. */
+    fun registerTextQuery(conditionText: String, recognitionModelId: String): Int = -1
+
+    /** Clear registered batch text query handles. */
+    fun clearTextQueries() {}
+
+    /**
+     * Evaluate a flat primitive batch of IMAGE (cached), COLOR, NUMBER, and TEXT (registered)
+     * conditions in one JNI call.
+     * Returns the number of slots inspected (including short-circuit, FLAG_STOP_AFTER_EVAL,
+     * or CACHE_MISS stop).
+     */
+    fun evaluateConditionsBatch(op: Int, descriptors: IntArray, count: Int, outResults: DoubleArray): Int = 0
+
+    /**
      * Detect if the bitmap is at a specific position in the current screen bitmap.
      * [setScreenBitmap] must have been called first with the content of the screen.
      *
@@ -131,6 +187,20 @@ interface ImageDetector : AutoCloseable {
     fun clearPreparedTemplates() {}
 
     /**
+     * Opt-in textured-template search mode:
+     * - 0: Disabled (baseline OpenCV matching, default)
+     * - 1: ExactIntegral (provably exact zero-downsampling shared-integral search)
+     * - 2: FastPyramid4Tier (opt-in 8x->4x->2x->exact-1x register-tiled pyramid with verified fallback)
+     */
+    fun setSharedTexturedMode(mode: Int) {}
+
+    /** Returns the active opt-in textured-template search mode (0, 1, or 2). */
+    fun getSharedTexturedMode(): Int = 0
+
+    /** Returns the path code executed by the most recent textured template match (for diagnostics/tests). */
+    fun getLastSharedTexturedPathUsed(): Int = 0
+
+    /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
      */
@@ -154,6 +224,90 @@ interface ImageDetector : AutoCloseable {
         detectionArea: Rect,
         threshold: Int,
     ): DetectionResult = detectImage(conditionBitmap, conditionWidth, conditionHeight, detectionArea, threshold)
+
+    /** Configure independent experimental OCR runtime flags (0 = original baseline path). */
+    fun setOcrRuntimeFlags(flags: Int) {}
+
+    /** Reset native OCR instrumentation counters. */
+    fun resetOcrRuntimeStats() {}
+
+    /** Read native OCR instrumentation counters (length = [OcrRuntimeStats.SLOT_COUNT]). */
+    fun getOcrRuntimeStats(): LongArray = LongArray(OcrRuntimeStats.SLOT_COUNT)
+
+    /** Clear all native OCR caches (shared digest LRU, crop LRU, adaptive HUD glyph bank). */
+    fun clearOcrCaches() {}
+
+    /**
+     * Execute a batch of text/number OCR queries against the current screen image.
+     * Deduplicates identical-pixel ROIs, optionally runs DBNet-Atlas, SVTR dynamic-width / packing,
+     * and the teacher-bootstrapped adaptive HUD glyph bank.
+     */
+    fun detectTextBatch(queries: List<OcrBatchQuery>): List<DetectionResult> =
+        queries.map { q ->
+            if (q.isNumber) detectNumber(q.detectionArea, q.threshold, q.numberFormatType)
+            else detectText(q.text, q.recognitionModelId, q.detectionArea, q.threshold)
+        }
+}
+
+/** Independent OCR runtime feature flags matching native `OcrRuntimeFlags`. Default 0 = baseline. */
+object OcrRuntimeFlags {
+    const val NONE: Int = 0
+    const val EXACT_SHARED_CACHE: Int = 1 shl 0
+    const val EXACT_FUZZY_MATCHER: Int = 1 shl 1
+    const val NCNN_TUNING: Int = 1 shl 2
+    const val FLAT_ROI_SKIP: Int = 1 shl 3
+    const val DIRECT_PLANE_PREPROCESS: Int = 1 shl 4
+    const val FAST_POSTPROC: Int = 1 shl 5
+    const val DBNET_ATLAS: Int = 1 shl 6
+    const val SVTR_DYNAMIC_WIDTH: Int = 1 shl 7
+    const val SVTR_PACK: Int = 1 shl 8
+    const val ADAPTIVE_HUD_GLYPH_BANK: Int = 1 shl 9
+}
+
+data class OcrBatchQuery(
+    val isNumber: Boolean,
+    val text: String,
+    val recognitionModelId: String,
+    val detectionArea: Rect,
+    val threshold: Int,
+    val numberFormatType: NumberFormatType = NumberFormatType.AUTO,
+)
+
+data class OcrRuntimeStats(
+    val queriesTotal: Long = 0,
+    val sharedCacheHits: Long = 0,
+    val flatRoiSkips: Long = 0,
+    val hudBankHits: Long = 0,
+    val hudBankFallbacks: Long = 0,
+    val hudBankTeacherLearns: Long = 0,
+    val dbnetCalls: Long = 0,
+    val dbnetAtlasBatches: Long = 0,
+    val dbnetAtlasFallbacks: Long = 0,
+    val svtrCalls: Long = 0,
+    val svtrDynamicWidthCalls: Long = 0,
+    val svtrPackedBatches: Long = 0,
+    val svtrPackedFallbacks: Long = 0,
+    val batchDedupHits: Long = 0,
+) {
+    companion object {
+        const val SLOT_COUNT = 14
+        fun fromLongArray(raw: LongArray): OcrRuntimeStats = OcrRuntimeStats(
+            queriesTotal = raw.getOrElse(0) { 0 },
+            sharedCacheHits = raw.getOrElse(1) { 0 },
+            flatRoiSkips = raw.getOrElse(2) { 0 },
+            hudBankHits = raw.getOrElse(3) { 0 },
+            hudBankFallbacks = raw.getOrElse(4) { 0 },
+            hudBankTeacherLearns = raw.getOrElse(5) { 0 },
+            dbnetCalls = raw.getOrElse(6) { 0 },
+            dbnetAtlasBatches = raw.getOrElse(7) { 0 },
+            dbnetAtlasFallbacks = raw.getOrElse(8) { 0 },
+            svtrCalls = raw.getOrElse(9) { 0 },
+            svtrDynamicWidthCalls = raw.getOrElse(10) { 0 },
+            svtrPackedBatches = raw.getOrElse(11) { 0 },
+            svtrPackedFallbacks = raw.getOrElse(12) { 0 },
+            batchDedupHits = raw.getOrElse(13) { 0 },
+        )
+    }
 }
 
 /** The minimum detection quality for the algorithm. */

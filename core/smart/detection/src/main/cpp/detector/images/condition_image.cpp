@@ -17,6 +17,7 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include "condition_image.hpp"
+#include "../matching/template/flat_sqdiff_search.hpp"
 
 using namespace smartautoclicker;
 
@@ -39,12 +40,14 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     grayValid = false;
     hsvValid = false;
     preparedMetadataValid = false;
+    preparedSharedTemplate.reset();
 }
 
 PreparedConditionData ConditionImage::prepareFromMat(
         const cv::Mat& input,
         int targetWidth,
-        int targetHeight
+        int targetHeight,
+        bool buildSharedTemplate
 ) {
     PreparedConditionData out;
     if (input.empty() || targetWidth <= 0 || targetHeight <= 0) return out;
@@ -73,15 +76,28 @@ PreparedConditionData ConditionImage::prepareFromMat(
     cv::cvtColor(rgbMat, hsvMat, cv::COLOR_RGB2HSV);
     out.hsvMean = cv::mean(hsvMat);
 
-    // Only flat templates need the 4-channel color Mat for TM_SQDIFF.
+    // Only flat templates need the 4-channel color Mat for TM_SQDIFF fallback (iso-luminance).
     if (out.flatTemplate) {
-        out.colorMat = std::move(ownedColor);
+        out.uniformRgba = isUniformRgba(
+                ownedColor.data,
+                ownedColor.step,
+                ownedColor.cols,
+                ownedColor.rows,
+                out.constantRgba);
+        if (!out.uniformRgba) {
+            out.colorMat = std::move(ownedColor);
+        }
+    } else if (buildSharedTemplate && !out.grayMat.empty()) {
+        const std::array<double, 3> hsv = {out.hsvMean.val[0], out.hsvMean.val[1], out.hsvMean.val[2]};
+        out.sharedTemplate = std::make_shared<shared_exp::PreparedTemplate>(
+                shared_exp::PreparedTemplate::prepareFromGrayAndHsv(out.grayMat, hsv));
     }
 
     out.width = targetWidth;
     out.height = targetHeight;
     out.byteSize = out.grayMat.total() * out.grayMat.elemSize()
             + (out.colorMat.empty() ? 0 : out.colorMat.total() * out.colorMat.elemSize())
+            + (out.sharedTemplate ? out.sharedTemplate->byteSize() : 0)
             + sizeof(PreparedConditionData);
     return out;
 }
@@ -93,7 +109,10 @@ void ConditionImage::loadPrepared(const PreparedConditionData& prepared) {
     hsvValid = false;
     preparedMetadataValid = true;
     preparedFlatTemplate = prepared.flatTemplate;
+    preparedUniformRgba = prepared.uniformRgba;
+    preparedConstantRgba = prepared.constantRgba;
     preparedHsvMean = prepared.hsvMean;
+    preparedSharedTemplate = prepared.sharedTemplate;
 }
 
 cv::Rect ConditionImage::getEffectiveRoi() const {

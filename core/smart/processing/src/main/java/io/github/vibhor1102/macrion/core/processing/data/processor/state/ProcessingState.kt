@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
 import android.content.Context
+import android.os.SystemClock
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -30,12 +31,17 @@ internal class ProcessingState(
     triggerEvents: List<TriggerEvent>,
     counters: List<Counter>,
     private val progressListener: SmartProcessingListener?,
+    elapsedTimeMs: () -> Long = SystemClock::elapsedRealtime,
+    private val onCounterChangedCallback: ((String) -> Unit)? = null,
+    private val onBroadcastReceivedCallback: (() -> Unit)? = null,
+    private val onEventEnabledCallback: ((Event) -> Unit)? = null,
+    private val onEventDisabledCallback: ((Event) -> Unit)? = null,
     private val eventsState: EventsState = EventsState(screenEvents, triggerEvents),
-    private val broadcastsState: BroadcastsState = BroadcastsState(triggerEvents),
-    private val countersState: CountersState = CountersState(counters, progressListener),
-    private val timersState: TimersState = TimersState(triggerEvents),
-    private val cooldownState: CooldownsState = CooldownsState(),
-    private val conditionLimitersState: ConditionLimitersState = ConditionLimitersState(),
+    private val broadcastsState: BroadcastsState = BroadcastsState(triggerEvents, onBroadcastReceivedCallback),
+    private val countersState: CountersState = CountersState(counters, progressListener, onCounterChangedCallback),
+    internal val timersState: TimersState = TimersState(triggerEvents, elapsedTimeMs),
+    internal val cooldownState: CooldownsState = CooldownsState(elapsedTimeMs),
+    internal val conditionLimitersState: ConditionLimitersState = ConditionLimitersState(),
 ) : IBroadcastsState by broadcastsState, ICountersState by countersState, ITimersState by timersState,
     IEventsState by eventsState, ICooldownsState by cooldownState, IConditionLimitersState by conditionLimitersState {
 
@@ -60,11 +66,18 @@ internal class ProcessingState(
 
     fun snapshotPendingBroadcasts() = broadcastsState.snapshotPendingActions()
 
+    fun preserveBroadcastSnapshotForFallback() = broadcastsState.preserveSnapshotForNextIteration()
+
+    fun clearPreservedBroadcastSnapshot() = broadcastsState.clearPreservedSnapshot()
+
+    fun getSnapshotBroadcastActions(): Set<String> = broadcastsState.getSnapshotActions()
+
     private fun onEventEnabled(event: Event) {
         event.conditions.forEach { condition ->
             if (condition is TriggerCondition.OnTimerReached) timersState.setTimerStartToNow(condition)
         }
 
+        onEventEnabledCallback?.invoke(event)
         progressListener?.onEventStateChanged(event = event, newValue = true)
     }
 
@@ -75,6 +88,7 @@ internal class ProcessingState(
 
         if (event is ScreenEvent) cooldownState.removeCooldown(event)
         conditionLimitersState.invalidateConditionResults(event.conditions.map { it.id })
+        onEventDisabledCallback?.invoke(event)
         progressListener?.onEventStateChanged(event = event, newValue = false)
     }
 }

@@ -53,4 +53,12 @@ internal class CooldownsState(
         return false // Cooldown has ended
     }
 
+    /** Active cooldown end timestamp in elapsedRealtime ms (inclusive eligibility), or null if none running. */
+    fun getActiveCooldownEndMs(screenEvent: ScreenEvent): Long? {
+        val activeCooldownEnd = activeCooldowns[screenEvent.id] ?: return null
+        if (elapsedTimeMs() < activeCooldownEnd) return activeCooldownEnd
+        activeCooldowns.remove(screenEvent.id)
+        return null
+    }
+
 }

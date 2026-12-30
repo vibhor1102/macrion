@@ -31,12 +31,13 @@ interface ITimersState {
 
 internal class TimersState(
     private val triggerEvents: List<TriggerEvent>,
+    private val elapsedTimeMs: () -> Long = SystemClock::elapsedRealtime,
 ): ITimersState {
 
     private val idToTimerEnd: MutableMap<Identifier, Long> = mutableMapOf()
 
     fun onProcessingStarted() {
-        val startTimeMs = SystemClock.elapsedRealtime()
+        val startTimeMs = elapsedTimeMs()
 
         triggerEvents.forEach { triggerEvent ->
             if (!triggerEvent.enabledOnStart) return@forEach
@@ -57,11 +58,26 @@ internal class TimersState(
         idToTimerEnd[conditionId]
 
     override fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached) {
-        idToTimerEnd[condition.id] = condition.getEndTimeMs(SystemClock.elapsedRealtime())
+        idToTimerEnd[condition.id] = condition.getEndTimeMs(elapsedTimeMs())
     }
 
     override fun setTimerToDisabled(conditionId: Identifier) {
         idToTimerEnd.remove(conditionId)
+    }
+
+    /** Earliest active timer deadline (strictly greater: eligible at endMs + 1), or null if none active. */
+    fun getEarliestTimerEndMs(): Long? {
+        var minEnd: Long? = null
+        for (endMs in idToTimerEnd.values) {
+            if (minEnd == null || endMs < minEnd) minEnd = endMs
+        }
+        return minEnd
+    }
+
+    fun forEachActiveTimer(action: (Identifier, Long) -> Unit) {
+        for ((id, endMs) in idToTimerEnd) {
+            action(id, endMs)
+        }
     }
 
     private fun TriggerCondition.OnTimerReached.getEndTimeMs(startTimeMs: Long): Long =
