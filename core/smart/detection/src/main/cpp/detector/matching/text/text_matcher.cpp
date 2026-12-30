@@ -44,6 +44,8 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     defaultRecognitionModelId.swap(numberModel);
     ocrRoiCache.clear();
     cachedFrameId = 0;
+    templateTracker.clear();
+    lastMatchUsedTemplateFastPath = false;
     return true;
 }
 
@@ -53,6 +55,7 @@ bool TextMatcher::isInitialized() const {
 
 void TextMatcher::clearResults() {
     currentMatchingResult.reset();
+    lastMatchUsedTemplateFastPath = false;
 }
 
 TextMatchingResult* TextMatcher::matchText(
@@ -71,7 +74,42 @@ TextMatchingResult* TextMatcher::matchText(
         return &currentMatchingResult;
     }
 
-    // Recognize the text in the regions detected
+    cv::Mat rgbaScreenCrop;
+    TextTemplateTracker::CacheKey trackerKey{conditionText, recognitionModelId, detectionArea, threshold};
+    if (templateTracker.isEnabled() && !conditionText.empty()) {
+        rgbaScreenCrop = screenImage.cropColor(detectionArea);
+        if (!rgbaScreenCrop.empty()) {
+            const auto fastOutcome = templateTracker.tryMatch(trackerKey, rgbaScreenCrop);
+            if (fastOutcome.matched) {
+                const std::string& matchedText = fastOutcome.teacherText.empty()
+                        ? conditionText
+                        : fastOutcome.teacherText;
+                currentMatchingResult.updateResults(
+                        detectionArea,
+                        fastOutcome.matchedBoxInRoi,
+                        fastOutcome.confidenceScore,
+                        std::numeric_limits<double>::lowest(),
+                        matchedText);
+                currentMatchingResult.markResultAsDetected();
+                currentMatchingResult.setCandidates({
+                        TextCandidate{
+                                cv::Rect(
+                                        detectionArea.x + fastOutcome.matchedBoxInRoi.x,
+                                        detectionArea.y + fastOutcome.matchedBoxInRoi.y,
+                                        fastOutcome.matchedBoxInRoi.width,
+                                        fastOutcome.matchedBoxInRoi.height),
+                                matchedText,
+                                fastOutcome.globalCorrelation,
+                                fastOutcome.confidenceScore
+                        }
+                });
+                lastMatchUsedTemplateFastPath = true;
+                return &currentMatchingResult;
+            }
+        }
+    }
+
+    // Recognize the text in the regions detected (only converts RGBA->RGB on OCR ROI cache miss).
     auto recognizerResults = recognizeText(screenImage, detectionArea, recognitionModelId);
 
     std::vector<TextCandidate> candidates;
@@ -115,6 +153,8 @@ TextMatchingResult* TextMatcher::matchText(
     }
 
     // Parse results and find matching candidate, if any
+    int matchedCandidateCount = 0;
+    size_t bestMatchedIndex = recognizerResults.size();
     for (size_t i = 0; i < recognizerResults.size(); ++i) {
         const auto& recognizerResult = recognizerResults[i];
         if (!paddleCtcIsPlausibleRecognition(recognizerResult.text, recognizerResult.confidence)) continue;
@@ -122,6 +162,10 @@ TextMatchingResult* TextMatcher::matchText(
                 ? currentMatchingResult.getCandidates()[i].matchScore
                 : bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
         LOGD("TextMatcher", "Score=%f; recognized=%s", score, recognizerResult.text.c_str());
+
+        if (static_cast<int>(score) >= threshold) {
+            ++matchedCandidateCount;
+        }
 
         if (score <= 0.0f || score < currentMatchingResult.getResultConfidence()) continue;
 
@@ -131,14 +175,39 @@ TextMatchingResult* TextMatcher::matchText(
                 score,
                 std::numeric_limits<double>::lowest(),
                 recognizerResult.text);
+        bestMatchedIndex = i;
         if ((int) score >= threshold) {
             currentMatchingResult.markResultAsDetected();
-            if (score >= 100.0f) break;
+            if (score >= 100.0f && !templateTracker.isEnabled()) break;
         }
     }
 
     if (currentMatchingResult.getRecognizedText().empty() && !fallbackRecognizedText.empty()) {
         currentMatchingResult.setRecognizedText(fallbackRecognizedText);
+    }
+
+    if (templateTracker.isEnabled() && !rgbaScreenCrop.empty() && !conditionText.empty()) {
+        const bool detected = currentMatchingResult.isDetected();
+        float teacherMatchScore = 0.0f;
+        float teacherRecConfidence = 0.0f;
+        cv::Rect teacherBoxInRoi;
+        std::string teacherText;
+        if (detected && bestMatchedIndex < recognizerResults.size()) {
+            const auto& best = recognizerResults[bestMatchedIndex];
+            teacherMatchScore = static_cast<float>(currentMatchingResult.getResultConfidence());
+            teacherRecConfidence = best.confidence;
+            teacherBoxInRoi = best.boundingBox;
+            teacherText = best.text;
+        }
+        templateTracker.observeTeacherResult(
+                trackerKey,
+                rgbaScreenCrop,
+                detected,
+                teacherMatchScore,
+                teacherRecConfidence,
+                teacherBoxInRoi,
+                teacherText,
+                matchedCandidateCount > 1);
     }
 
     return &currentMatchingResult;
