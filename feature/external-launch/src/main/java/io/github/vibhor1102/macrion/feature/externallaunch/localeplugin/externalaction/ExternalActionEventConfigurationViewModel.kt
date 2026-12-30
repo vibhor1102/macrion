@@ -9,7 +9,6 @@ package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.externa
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,10 +23,9 @@ internal class ExternalActionEventConfigurationViewModel @Inject constructor(
 ) : ViewModel() {
 
     val knownExternalActionNames: StateFlow<List<String>> =
-        smartRepository.allActions
-            .map { actions ->
-                actions.asSequence()
-                    .filterIsInstance<ExternalAction>()
+        smartRepository.externalActionNameRefs
+            .map { refs ->
+                refs.asSequence()
                     .map { it.externalActionName.trim() }
                     .filter { it.isNotEmpty() }
                     .distinct()

@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.base.interfaces.EntityWithId
 import io.github.vibhor1102.macrion.core.database.SCENARIO_TABLE
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * Entity defining a scenario of events.
@@ -55,6 +56,9 @@ data class ScenarioEntity(
     @TypeConverters(ScenarioFoldersConverter::class)
     @ColumnInfo(name = "folders", defaultValue = "'[]'")
     val folders: List<ScenarioFolderEntity> = emptyList(),
+    @Transient
+    @ColumnInfo(name = "graph_revision", defaultValue = "0")
+    val graphRevision: Long = 0L,
 ) : EntityWithId
 
 /**

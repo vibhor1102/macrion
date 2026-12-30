@@ -38,6 +38,12 @@ interface CountersDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCounter(counter: CountersEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCounters(counters: List<CountersEntity>)
+
     @Query("DELETE FROM $COUNTERS_TABLE WHERE counterName = :counterName AND scenarioId = :scenarioId")
     suspend fun deleteCounter(counterName: String, scenarioId: Long)
+
+    @Query("DELETE FROM $COUNTERS_TABLE WHERE scenarioId = :scenarioId AND counterName IN (:counterNames)")
+    suspend fun deleteCounters(scenarioId: Long, counterNames: List<String>)
 }

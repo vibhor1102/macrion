@@ -52,7 +52,7 @@ import kotlinx.serialization.Serializable
  */
 @Entity(
     tableName = CONDITION_TABLE,
-    indices = [Index("eventId")],
+    indices = [Index("eventId"), Index("path")],
     foreignKeys = [ForeignKey(
         entity = EventEntity::class,
         parentColumns = ["id"],

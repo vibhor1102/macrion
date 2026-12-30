@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
+import io.github.vibhor1102.macrion.core.database.entity.EventProjectionRow
 
 import kotlinx.coroutines.flow.Flow
 
@@ -96,6 +97,12 @@ abstract class EventDao {
     @Query("SELECT id, name FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
     abstract fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabelRow>>
 
+    @Query("SELECT id, type, name, priority FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority")
+    abstract fun observeScenarioEventProjections(scenarioId: Long): Flow<List<EventProjectionRow>>
+
+    @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority")
+    abstract suspend fun getScenarioEvents(scenarioId: Long): List<EventEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM $EVENT_TABLE WHERE type='IMAGE_EVENT')")
     abstract fun observeHasScreenEvents(): Flow<Boolean>
 
@@ -125,6 +132,21 @@ abstract class EventDao {
     @Update
     abstract suspend fun updateEvent(events: List<EventEntity>)
 
+    @Update
+    abstract suspend fun updateEventsChecked(events: List<EventEntity>): Int
+
+    @Query("UPDATE $EVENT_TABLE SET priority = :priority WHERE id = :eventId AND scenario_id = :scenarioId")
+    abstract suspend fun updateEventPriority(scenarioId: Long, eventId: Long, priority: Int): Int
+
+    @Query("DELETE FROM $EVENT_TABLE WHERE scenario_id = :scenarioId AND id IN (:eventIds)")
+    protected abstract suspend fun deleteEventsByIdsBatch(scenarioId: Long, eventIds: List<Long>): Int
+
+    @Transaction
+    open suspend fun deleteEventsByIds(scenarioId: Long, eventIds: List<Long>): Int =
+        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS - 1).sumOf { batch ->
+            deleteEventsByIdsBatch(scenarioId, batch)
+        }
+
     /**
      * Delete an event list from the database.
      * Actions and conditions of this event will be deleted as well due to the CASCADE action on event deletion.
@@ -134,6 +156,8 @@ abstract class EventDao {
     @Delete
     abstract suspend fun deleteEvents(events: List<EventEntity>)
 }
+
+private const val SQLITE_MAX_BIND_PARAMETERS = 999
 
 private const val SELECT_SCENARIO_EVENTS =
     "SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority"

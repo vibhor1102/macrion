@@ -25,11 +25,18 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.extensions.mapList
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.database.entity.ActionType
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
+import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.domain.data.ScenarioDataSource
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveDelta
+import io.github.vibhor1102.macrion.core.domain.data.ScenarioSaveResult
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.mapper.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
@@ -40,10 +47,15 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ActionKind
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ExternalActionNameRef
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioConditionsSnapshot
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEventLabels
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioTimelineMetadata
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
 
@@ -53,6 +65,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -86,8 +99,23 @@ internal class Repository @Inject internal constructor(
     override val allConditions: Flow<List<Condition>>
         get() = dataSource.getAllConditions().mapList { it.toDomain() }
 
+    override val allScreenConditions: Flow<List<ScreenCondition>>
+        get() = dataSource.observeScreenConditions().map { rows ->
+            rows.mapNotNull { it.toDomain() as? ScreenCondition }
+        }
+
+    override val allTriggerConditions: Flow<List<TriggerCondition>>
+        get() = dataSource.observeTriggerConditions().map { rows ->
+            rows.mapNotNull { it.toDomain() as? TriggerCondition }
+        }
+
     override val allActions: Flow<List<Action>>
         get() = dataSource.getAllActions().mapList { it.toDomain() }
+
+    override val externalActionNameRefs: Flow<List<ExternalActionNameRef>>
+        get() = dataSource.observeExternalActionNameRefs().mapList {
+            ExternalActionNameRef(it.eventId, it.externalActionName)
+        }
 
     override val hasSavedScreenEvents: Flow<Boolean>
         get() = dataSource.observeHasScreenEvents()
@@ -136,6 +164,74 @@ internal class Repository @Inject internal constructor(
     override fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabel>> =
         dataSource.observeTriggerEventLabels(scenarioId).mapList { EventLabel(it.id, it.name) }
 
+    override fun observeScenarioOCRAlphabets(scenarioId: Long): Flow<Set<OCRAlphabet>> =
+        dataSource.observeScenarioOCRAlphabets(scenarioId).map { rawAlphabets ->
+            buildSet {
+                rawAlphabets.forEach { raw ->
+                    val alphabet = raw?.let {
+                        try {
+                            OCRAlphabet.valueOf(it)
+                        } catch (_: IllegalArgumentException) {
+                            OCRAlphabet.LATIN
+                        }
+                    } ?: OCRAlphabet.LATIN
+                    add(alphabet)
+                }
+            }
+        }
+
+    override fun observeScenarioEventLabelsByPriority(scenarioId: Long): Flow<ScenarioEventLabels> =
+        dataSource.observeScenarioEventProjections(scenarioId).map { rows ->
+            val screenEvents = mutableListOf<EventLabel>()
+            val triggerEvents = mutableListOf<EventLabel>()
+            for (row in rows) {
+                val label = EventLabel(row.id, row.name)
+                when (row.type) {
+                    EventType.IMAGE_EVENT -> screenEvents.add(label)
+                    EventType.TRIGGER_EVENT -> triggerEvents.add(label)
+                }
+            }
+            ScenarioEventLabels(screenEvents, triggerEvents)
+        }
+
+    override fun observeScenarioTimelineMetadata(scenarioId: Long): Flow<ScenarioTimelineMetadata> =
+        combine(
+            observeScenarioEventLabelsByPriority(scenarioId),
+            dataSource.observeScenarioConditionLabels(scenarioId),
+            dataSource.observeScenarioActionTypes(scenarioId),
+        ) { eventLabels, conditionLabels, actionTypes ->
+            val conditionNamesById = HashMap<Long, String>(conditionLabels.size * 2)
+            for (row in conditionLabels) {
+                conditionNamesById[row.id] = row.name
+            }
+            val actionKindsByEventId = HashMap<Long, MutableList<ActionKind>>()
+            for (row in actionTypes) {
+                actionKindsByEventId.getOrPut(row.eventId) { mutableListOf() }.add(row.type.toActionKind())
+            }
+            ScenarioTimelineMetadata(
+                screenEvents = eventLabels.screenEvents,
+                triggerEvents = eventLabels.triggerEvents,
+                conditionNamesById = conditionNamesById,
+                actionKindsByEventId = actionKindsByEventId,
+            )
+        }
+
+    override fun observeScenarioConditionsSnapshot(scenarioId: Long): Flow<ScenarioConditionsSnapshot> =
+        combine(
+            observeScenarioEventLabelsByPriority(scenarioId),
+            dataSource.observeScenarioConditions(scenarioId),
+        ) { eventLabels, conditionEntities ->
+            val conditionsByEventId = HashMap<Long, MutableList<Condition>>()
+            for (entity in conditionEntities) {
+                conditionsByEventId.getOrPut(entity.eventId) { mutableListOf() }.add(entity.toDomain())
+            }
+            ScenarioConditionsSnapshot(
+                screenEvents = eventLabels.screenEvents,
+                triggerEvents = eventLabels.triggerEvents,
+                conditionsByEventId = conditionsByEventId,
+            )
+        }
+
     override fun getCountersFlow(scenarioId: Long): Flow<List<Counter>> =
         dataSource.getCountersFlow(scenarioId).mapList { it.toDomain() }
 
@@ -169,6 +265,11 @@ internal class Repository @Inject internal constructor(
     override suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean =
         conditionImageWrites.withLock {
             dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
+        }
+
+    override suspend fun updateScenarioDelta(delta: ScenarioSaveDelta): ScenarioSaveResult =
+        conditionImageWrites.withLock {
+            dataSource.updateScenarioDelta(delta, ::clearRemovedConditionsBitmaps)
         }
 
     override suspend fun discardUnreferencedConditionImages(paths: List<String>) {
@@ -257,3 +358,19 @@ internal class Repository @Inject internal constructor(
 
 /** Tag for logs. */
 private const val TAG = "RepositoryImpl"
+
+private fun ActionType.toActionKind(): ActionKind = when (this) {
+    ActionType.CLICK -> ActionKind.CLICK
+    ActionType.SWIPE -> ActionKind.SWIPE
+    ActionType.PAUSE -> ActionKind.PAUSE
+    ActionType.INTENT -> ActionKind.INTENT
+    ActionType.TOGGLE_EVENT -> ActionKind.TOGGLE_EVENT
+    ActionType.CHANGE_COUNTER -> ActionKind.CHANGE_COUNTER
+    ActionType.NOTIFICATION -> ActionKind.NOTIFICATION
+    ActionType.SYSTEM -> ActionKind.SYSTEM
+    ActionType.TEXT -> ActionKind.TEXT
+    ActionType.EXTERNAL_ACTION -> ActionKind.EXTERNAL_ACTION
+    ActionType.PLAY_SOUND -> ActionKind.PLAY_SOUND
+    ActionType.CAPTURE_SCREENSHOT -> ActionKind.CAPTURE_SCREENSHOT
+    ActionType.SPLIT_ACTION -> ActionKind.SPLIT_ACTION
+}
