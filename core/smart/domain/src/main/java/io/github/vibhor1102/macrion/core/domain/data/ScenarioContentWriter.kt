@@ -17,9 +17,11 @@ package io.github.vibhor1102.macrion.core.domain.data
 
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.base.interfaces.EntityWithId
 import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
+import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
@@ -39,7 +41,11 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.toEntity
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.toEntity
 
-/** Writes an event graph inside the caller's Room transaction. Use one writer per save. */
+/**
+ * Bulk graph writer replacing nested per-event / per-action N+1 queries and unconditional
+ * updates with one batched SELECT, entity-equality diffing, and one add/update/delete batch
+ * per table inside the caller's Room transaction.
+ */
 internal class ScenarioContentWriter(private val database: ClickDatabase) {
 
     private val scenarioUpdateState = ScenarioUpdateState()
@@ -56,8 +62,10 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         events: List<Event>,
     ) {
         Log.d(TAG, "Updating events in the database for scenario $scenarioDbId")
+        val currentEvents = database.eventDao().getEvents(scenarioDbId)
+        val currentById = currentEvents.associateBy { it.id }
         val update = prepareDatabaseListUpdate(
-            currentEntities = database.eventDao().getEvents(scenarioDbId),
+            currentEntities = currentEvents,
             newItems = events,
             mappingClosure = { event ->
                 event.toEntity().apply {
@@ -65,19 +73,22 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
                 }
             }
         )
-        Log.d(TAG, "Events updater: $update")
 
         database.eventDao().let { eventDao ->
             update.execute(
-                addList = eventDao::addEvents,
-                updateList = eventDao::updateEvent,
+                addList = { added -> if (added.isEmpty()) emptyList() else eventDao.addEvents(added) },
+                updateList = { changed ->
+                    val dirty = diffChanged(changed, currentById)
+                    if (dirty.isNotEmpty()) eventDao.updateEvent(dirty)
+                },
                 removeList = {},
                 onSuccess = { addedMapping, added, updated, removed ->
                     addedMapping.forEach { (domainId, dbId) ->
                         scenarioUpdateState.addEventIdMapping(domainId, dbId)
                     }
 
-                    updateEventsChildren(added + updated)
+                    val existingEventIds = updated.map { it.id.databaseId }
+                    updateEventsChildren(added + updated, existingEventIds)
 
                     // Repoint surviving toggles before deleting their old targets. Room cascades
                     // target deletion to all toggle rows that still reference the removed event.
@@ -92,73 +103,85 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
 
     private suspend fun updateEventsChildren(
         events: List<Event>,
+        existingEventIds: List<Long>,
     ) {
-        // Actions can reference a condition, do them all first
-        events.forEach { event ->
-            updateConditions(
-                eventDbId = scenarioUpdateState.getEventDbId(event.id),
-                newConditions = event.conditions,
-            )
-        }
+        if (events.isEmpty()) return
 
-        // Second iteration for actions
-        events.forEach { event ->
-            updateActions(
-                eventDbId = scenarioUpdateState.getEventDbId(event.id),
-                newActions = event.actions,
-            )
+        // 1. Bulk-load and write ALL conditions across all events first (actions can reference them).
+        val conditionDao = database.conditionDao()
+        val currentConditions = if (existingEventIds.isEmpty()) {
+            emptyList()
+        } else {
+            conditionDao.getConditionsForEvents(existingEventIds)
         }
-    }
-
-    private suspend fun updateConditions(
-        eventDbId: Long,
-        newConditions: List<Condition>,
-    ) {
-        Log.d(TAG, "Updating conditions in the database for event $eventDbId")
-        val currentConditions = database.conditionDao().getConditions(eventDbId)
+        val currentCondById = currentConditions.associateBy { it.id }
         val previousImagePaths = currentConditions.asSequence()
             .filter { it.type == ConditionType.ON_IMAGE_DETECTED }
             .mapNotNull { condition -> condition.path?.let { path -> condition.id to path } }
             .toMap()
-        val update = prepareDatabaseListUpdate(
+
+        val conditionOwner = HashMap<Identifier, Long>()
+        val flatConditions = ArrayList<Condition>()
+        events.forEach { event ->
+            val eventDbId = scenarioUpdateState.getEventDbId(event.id)
+            event.conditions.forEach { condition ->
+                conditionOwner[condition.id] = eventDbId
+                flatConditions.add(condition)
+            }
+        }
+        prepareDatabaseListUpdate(
             currentEntities = currentConditions,
-            newItems = newConditions,
+            newItems = flatConditions,
             mappingClosure = { condition ->
+                val eventDbId = conditionOwner.getValue(condition.id)
                 condition.copyForEvent(eventId = Identifier(databaseId = eventDbId)).toEntity()
             }
-        )
-        Log.d(TAG, "Conditions updater: $update")
-
-        database.conditionDao().let { conditionDao ->
-            update.execute(
-                addList = conditionDao::addConditions,
-                updateList = { changed ->
-                    for (condition in changed) {
-                        val previousPath = previousImagePaths[condition.id] ?: continue
-                        if (condition.path != previousPath || condition.type != ConditionType.ON_IMAGE_DETECTED) {
-                            removedConditionPaths += previousPath
-                        }
+        ).execute(
+            addList = { added -> if (added.isEmpty()) emptyList() else conditionDao.addConditions(added) },
+            updateList = { changed ->
+                val dirty = diffChanged(changed, currentCondById)
+                for (condition in dirty) {
+                    val previousPath = previousImagePaths[condition.id] ?: continue
+                    if (condition.path != previousPath || condition.type != ConditionType.ON_IMAGE_DETECTED) {
+                        removedConditionPaths += previousPath
                     }
-                    conditionDao.updateConditions(changed)
-                },
-                removeList = conditionDao::deleteConditions,
-                onSuccess = { addedMapping, _, _, removed ->
-                    addedMapping.forEach { (domainId, dbId) ->
-                        scenarioUpdateState.addConditionIdMapping(domainId, dbId)
-                    }
-
-                    removedConditionPaths += removed.mapNotNull { previousImagePaths[it.id] }
                 }
-            )
-        }
-    }
+                if (dirty.isNotEmpty()) conditionDao.updateConditions(dirty)
+            },
+            removeList = { removed ->
+                if (removed.isNotEmpty()) conditionDao.deleteConditions(removed)
+            },
+            onSuccess = { addedMapping, _, _, removed ->
+                addedMapping.forEach { (domainId, dbId) ->
+                    scenarioUpdateState.addConditionIdMapping(domainId, dbId)
+                }
+                removedConditionPaths += removed.mapNotNull { previousImagePaths[it.id] }
+            }
+        )
 
-    private suspend fun updateActions(eventDbId: Long, newActions: List<Action>) {
-        Log.d(TAG, "Updating actions in the database for event $eventDbId")
-        val update = prepareDatabaseListUpdate(
-            currentEntities = database.actionDao().getActions(eventDbId),
-            newItems = newActions,
+        // 2. Bulk-load and write ALL actions across all events.
+        val actionDao = database.actionDao()
+        val currentActions = if (existingEventIds.isEmpty()) {
+            emptyList()
+        } else {
+            actionDao.getActionsForEvents(existingEventIds)
+        }
+        val currentActionById = currentActions.associateBy { it.id }
+
+        val actionOwner = HashMap<Identifier, Long>()
+        val flatActions = ArrayList<Action>()
+        events.forEach { event ->
+            val eventDbId = scenarioUpdateState.getEventDbId(event.id)
+            event.actions.forEach { action ->
+                actionOwner[action.id] = eventDbId
+                flatActions.add(action)
+            }
+        }
+        prepareDatabaseListUpdate(
+            currentEntities = currentActions,
+            newItems = flatActions,
             mappingClosure = { actionInEvent ->
+                val eventDbId = actionOwner.getValue(actionInEvent.id)
                 actionInEvent.toEntity().apply {
                     eventId = eventDbId
                     clickOnConditionId = scenarioUpdateState.getClickOnConditionDatabaseId(actionInEvent)
@@ -167,137 +190,167 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
                         ?.conditionId?.let { scenarioUpdateState.getConditionDbId(it) }
                 }
             }
-        )
-        Log.d(TAG, "Actions updater: $update")
+        ).execute(
+            addList = { added -> if (added.isEmpty()) emptyList() else actionDao.addActions(added) },
+            updateList = { changed ->
+                val dirty = diffChanged(changed, currentActionById)
+                if (dirty.isNotEmpty()) actionDao.updateActions(dirty)
+            },
+            removeList = { removed ->
+                if (removed.isNotEmpty()) actionDao.deleteActions(removed)
+            },
+            onSuccess = { addedMapping, added, updated, _ ->
+                addedMapping.forEach { (domainId, dbId) ->
+                    scenarioUpdateState.addActionIdMapping(domainId, dbId)
+                }
 
-        database.actionDao().let { actionDao ->
-            update.execute(
-                addList = actionDao::addActions,
-                updateList = actionDao::updateActions,
-                removeList = actionDao::deleteActions,
-                onSuccess = { addedMapping, added, updated, _ ->
-                    addedMapping.forEach { (domainId, dbId) ->
-                        scenarioUpdateState.addActionIdMapping(domainId, dbId)
+                val existingActionIds = updated.map { it.id.databaseId }.toHashSet()
+                updateActionsChildren(added + updated, existingActionIds)
+            }
+        )
+    }
+
+    private suspend fun updateActionsChildren(actions: List<Action>, existingActionIds: Set<Long>) {
+        if (actions.isEmpty()) return
+        val actionDao = database.actionDao()
+
+        val intentActions = actions.filterIsInstance<Intent>()
+        if (intentActions.isNotEmpty()) {
+            val existingIds = intentActions.mapNotNull {
+                val dbId = scenarioUpdateState.getActionDbId(it.id)
+                dbId.takeIf { id -> id in existingActionIds }
+            }
+            val current = if (existingIds.isEmpty()) emptyList() else actionDao.getIntentExtrasForActions(existingIds)
+            val currentById = current.associateBy { it.id }
+            val extraOwner = HashMap<Identifier, Long>()
+            val flatExtras = ArrayList<IntentExtra<out Any>>()
+            intentActions.forEach { action ->
+                val actionDbId = scenarioUpdateState.getActionDbId(action.id)
+                action.extras.orEmpty().forEach { extra ->
+                    extraOwner[extra.id] = actionDbId
+                    flatExtras.add(extra)
+                }
+            }
+            prepareDatabaseListUpdate(
+                currentEntities = current,
+                newItems = flatExtras,
+                mappingClosure = { item ->
+                    item.toEntity().apply { actionId = extraOwner.getValue(item.id) }
+                }
+            ).execute(
+                addList = { added -> if (added.isEmpty()) emptyList() else actionDao.addIntentExtras(added) },
+                updateList = { changed ->
+                    val dirty = diffChanged(changed, currentById)
+                    if (dirty.isNotEmpty()) actionDao.updateIntentExtras(dirty)
+                },
+                removeList = { removed ->
+                    if (removed.isNotEmpty()) actionDao.deleteIntentExtras(removed)
+                },
+            )
+        }
+
+        val toggleActions = actions.filterIsInstance<ToggleEvent>()
+        if (toggleActions.isNotEmpty()) {
+            val existingIds = toggleActions.mapNotNull {
+                val dbId = scenarioUpdateState.getActionDbId(it.id)
+                dbId.takeIf { id -> id in existingActionIds }
+            }
+            val current = if (existingIds.isEmpty()) emptyList() else actionDao.getEventTogglesForActions(existingIds)
+            val currentById = current.associateBy { it.id }
+            val toggleOwner = HashMap<Identifier, Long>()
+            val flatToggles = ArrayList<EventToggle>()
+            toggleActions.forEach { action ->
+                val actionDbId = scenarioUpdateState.getActionDbId(action.id)
+                action.eventToggles.forEach { toggle ->
+                    toggleOwner[toggle.id] = actionDbId
+                    flatToggles.add(toggle)
+                }
+            }
+            prepareDatabaseListUpdate(
+                currentEntities = current,
+                newItems = flatToggles,
+                mappingClosure = { item ->
+                    item.toEntity().apply {
+                        actionId = toggleOwner.getValue(item.id)
+                        toggleEventId = scenarioUpdateState.getEventDbId(item.targetEventId)
                     }
-
-                    updateActionsChildren(added + updated)
                 }
+            ).execute(
+                addList = { added -> if (added.isEmpty()) emptyList() else actionDao.addEventToggles(added) },
+                updateList = { changed ->
+                    val dirty = diffChanged(changed, currentById)
+                    if (dirty.isNotEmpty()) actionDao.updateEventToggles(dirty)
+                },
+                removeList = { removed ->
+                    if (removed.isNotEmpty()) actionDao.deleteEventToggles(removed)
+                },
             )
         }
-    }
 
-    private suspend fun updateActionsChildren(actions: List<Action>) {
-        actions.forEach { action ->
-            when (action) {
-                is Intent -> {
-                    updateIntentExtras(
-                        actionDbId = scenarioUpdateState.getActionDbId(action.id),
-                        newExtras = action.extras.orEmpty(),
-                    )
-                }
-
-                is ToggleEvent -> {
-                    updateEventToggles(
-                        actionDbId = scenarioUpdateState.getActionDbId(action.id),
-                        newToggles = action.eventToggles,
-                    )
-                }
-
-                is SplitAction -> {
-                    updateSplitActionItems(
-                        actionDbId = scenarioUpdateState.getActionDbId(action.id),
-                        newSubActions = action.subActions,
-                    )
-                }
-
-                else -> Unit
+        val splitActions = actions.filterIsInstance<SplitAction>()
+        if (splitActions.isNotEmpty()) {
+            val existingIds = splitActions.mapNotNull {
+                val dbId = scenarioUpdateState.getActionDbId(it.id)
+                dbId.takeIf { id -> id in existingActionIds }
             }
-        }
-    }
-
-    private suspend fun updateIntentExtras(actionDbId: Long, newExtras: List<IntentExtra<out Any>>) {
-        val update = prepareDatabaseListUpdate(
-            currentEntities = database.actionDao().getIntentExtras(actionDbId),
-            newItems = newExtras,
-            mappingClosure = { item ->
-                item.toEntity().apply {
-                    actionId = actionDbId
+            val current = if (existingIds.isEmpty()) emptyList() else actionDao.getSplitActionItemsForActions(existingIds)
+            val currentById = current.associateBy { it.id }
+            val splitMeta = HashMap<Identifier, Pair<Long, Int>>()
+            val flatSplits = ArrayList<Action>()
+            splitActions.forEach { action ->
+                val actionDbId = scenarioUpdateState.getActionDbId(action.id)
+                action.subActions.forEachIndexed { priority, subAction ->
+                    splitMeta[subAction.id] = actionDbId to priority
+                    flatSplits.add(subAction)
                 }
             }
-        )
-        Log.d(TAG, "IntentExtra updater $update")
-
-        database.actionDao().let { actionDao ->
-            update.execute(
-                addList = actionDao::addIntentExtras,
-                updateList = actionDao::updateIntentExtras,
-                removeList = actionDao::deleteIntentExtras,
-            )
-        }
-    }
-
-    private suspend fun updateEventToggles(actionDbId: Long, newToggles: List<EventToggle>) {
-        val update = prepareDatabaseListUpdate(
-            currentEntities = database.actionDao().getEventsToggles(actionDbId),
-            newItems = newToggles,
-            mappingClosure = { item ->
-                item.toEntity().apply {
-                    actionId = actionDbId
-                    toggleEventId = scenarioUpdateState.getEventDbId(item.targetEventId)
+            prepareDatabaseListUpdate(
+                currentEntities = current,
+                newItems = flatSplits,
+                mappingClosure = { item ->
+                    val (actionDbId, priority) = splitMeta.getValue(item.id)
+                    item.toSplitItemEntity(actionDbId, priority).apply {
+                        clickOnConditionId = scenarioUpdateState.getClickOnConditionDatabaseId(item)
+                    }
                 }
-            }
-        )
-        Log.d(TAG, "EventToggle updater $update")
-
-        database.actionDao().let { actionDao ->
-            update.execute(
-                addList = actionDao::addEventToggles,
-                updateList = actionDao::updateEventToggles,
-                removeList = actionDao::deleteEventToggles,
-            )
-        }
-    }
-
-    private suspend fun updateSplitActionItems(actionDbId: Long, newSubActions: List<Action>) {
-        val update = prepareDatabaseListUpdate(
-            currentEntities = database.actionDao().getSplitActionItems(actionDbId),
-            newItems = newSubActions,
-            mappingClosure = { item ->
-                val priority = newSubActions.indexOf(item)
-                item.toSplitItemEntity(actionDbId, priority).apply {
-                    clickOnConditionId = scenarioUpdateState.getClickOnConditionDatabaseId(item)
-                }
-            }
-        )
-        Log.d(TAG, "SplitActionItem updater $update")
-
-        database.actionDao().let { actionDao ->
-            update.execute(
-                addList = actionDao::addSplitActionItems,
-                updateList = actionDao::updateSplitActionItems,
-                removeList = actionDao::deleteSplitActionItems,
+            ).execute(
+                addList = { added -> if (added.isEmpty()) emptyList() else actionDao.addSplitActionItems(added) },
+                updateList = { changed ->
+                    val dirty = diffChanged(changed, currentById)
+                    if (dirty.isNotEmpty()) actionDao.updateSplitActionItems(dirty)
+                },
+                removeList = { removed ->
+                    if (removed.isNotEmpty()) actionDao.deleteSplitActionItems(removed)
+                },
             )
         }
     }
 
     private suspend fun updateCounters(scenarioDbId: Long, newCounters: List<Counter>) {
-        val toBeRemoved = database.countersDao()
-            .getScenarioCounters(scenarioDbId)
-            .toMutableList()
+        val countersDao = database.countersDao()
+        val currentByName = countersDao.getScenarioCounters(scenarioDbId)
+            .associateBy { it.name }
+            .toMutableMap()
 
+        val toUpsert = ArrayList<CountersEntity>(newCounters.size)
         newCounters.forEach { counter ->
-            // Discard all items added/updated from the to be removed list
-            val oldIndex = toBeRemoved.indexOfFirst { oldCounter -> oldCounter.name == counter.counterName }
-            if (oldIndex in toBeRemoved.indices) toBeRemoved.remove(toBeRemoved[oldIndex])
-
-            database.countersDao().upsertCounter(
-                counter.toEntity().copy(scenarioId = scenarioDbId)
-            )
+            val entity = counter.toEntity().copy(scenarioId = scenarioDbId)
+            val existing = currentByName.remove(counter.counterName)
+            if (existing == null || existing != entity) {
+                toUpsert.add(entity)
+            }
         }
 
-        toBeRemoved.forEach { counter ->
-            database.countersDao().deleteCounter(counter.name, scenarioDbId)
-        }
+        if (toUpsert.isNotEmpty()) countersDao.upsertCounters(toUpsert)
+        if (currentByName.isNotEmpty()) countersDao.deleteCounters(currentByName.values.toList())
+    }
+
+    private fun <E : EntityWithId> diffChanged(
+        updatedEntities: List<E>,
+        existingById: Map<Long, E>,
+    ): List<E> {
+        if (updatedEntities.isEmpty()) return emptyList()
+        return updatedEntities.filter { entity -> existingById[entity.id] != entity }
     }
 }
 
