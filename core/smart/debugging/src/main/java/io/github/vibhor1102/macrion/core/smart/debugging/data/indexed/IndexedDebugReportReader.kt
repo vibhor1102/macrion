@@ -641,6 +641,13 @@ internal class IndexedDebugReportReader private constructor(
             if (chunkIdx < 0 || chunkIdx >= footer.totalChunks) {
                 throw CorruptIndexedReportException("Checkpoint chunkIndex out of bounds: $chunkIdx (chunks=${footer.totalChunks})")
             }
+            val chunk = chunkIndex[chunkIdx]
+            if (occIndex < chunk.firstOccurrenceIndex || occIndex >= chunk.firstOccurrenceIndex + chunk.recordCount) {
+                throw CorruptIndexedReportException(
+                    "Checkpoint occurrenceIndex $occIndex outside chunk $chunkIdx " +
+                        "[${chunk.firstOccurrenceIndex}, ${chunk.firstOccurrenceIndex + chunk.recordCount})",
+                )
+            }
             val offsetInChunk = readVarInt32(buf)
             if (offsetInChunk < 0) {
                 throw CorruptIndexedReportException("Invalid checkpoint offsetInChunk: $offsetInChunk")

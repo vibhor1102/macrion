@@ -61,11 +61,11 @@ internal class IndexedDebugReportWriter(
         require(checkpointInterval > 0) { "checkpointInterval must be positive" }
     }
 
-    private val output = BufferedOutputStream(FileOutputStream(file), IO_BUFFER_SIZE)
+    private val output: BufferedOutputStream
     private val chunkIndexSidecar = File(file.parentFile, "${file.name}.chunkidx.tmp")
     private val checkpointSidecar = File(file.parentFile, "${file.name}.ckpt.tmp")
-    private var chunkIndexOut: BufferedOutputStream? = BufferedOutputStream(FileOutputStream(chunkIndexSidecar), 16 * 1024)
-    private var checkpointOut: BufferedOutputStream? = BufferedOutputStream(FileOutputStream(checkpointSidecar), 16 * 1024)
+    private var chunkIndexOut: BufferedOutputStream? = null
+    private var checkpointOut: BufferedOutputStream? = null
     private val scratchOut = ByteArrayOutputStream(256)
     private var bytesWritten: Long = 0L
     private var finished = false
@@ -114,12 +114,33 @@ internal class IndexedDebugReportWriter(
     private val eventSummaries = LinkedHashMap<Pair<Long, Boolean>, MutableEventSummary>()
 
     init {
-        val header = ByteBuffer.allocate(IndexedDebugReportFormat.HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
-        header.put(HEADER_MAGIC)
-        header.putShort(VERSION.toShort())
-        header.putShort(0) // reserved flags
-        header.putInt(checkpointInterval)
-        writeRaw(header.array())
+        var openedOutput: BufferedOutputStream? = null
+        try {
+            openedOutput = BufferedOutputStream(FileOutputStream(file), IO_BUFFER_SIZE)
+            chunkIndexOut = BufferedOutputStream(FileOutputStream(chunkIndexSidecar), 16 * 1024)
+            checkpointOut = BufferedOutputStream(FileOutputStream(checkpointSidecar), 16 * 1024)
+            output = openedOutput
+
+            val header = ByteBuffer.allocate(IndexedDebugReportFormat.HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
+            header.put(HEADER_MAGIC)
+            header.putShort(VERSION.toShort())
+            header.putShort(0) // reserved flags
+            header.putInt(checkpointInterval)
+            writeRaw(header.array())
+        } catch (error: Throwable) {
+            try {
+                closeSidecars()
+            } catch (_: Throwable) {
+            } finally {
+                chunkIndexSidecar.delete()
+                checkpointSidecar.delete()
+                try {
+                    openedOutput?.close()
+                } catch (_: Throwable) {
+                }
+            }
+            throw error
+        }
     }
 
     fun writeInitialCounters(counters: List<DebugReportCounterInitialValue>) {
@@ -255,11 +276,14 @@ internal class IndexedDebugReportWriter(
 
     private fun closeSidecars() {
         val ci = chunkIndexOut
-        chunkIndexOut = null
-        ci?.close()
         val ck = checkpointOut
+        chunkIndexOut = null
         checkpointOut = null
-        ck?.close()
+        try {
+            ci?.close()
+        } finally {
+            ck?.close()
+        }
     }
 
     private fun checkNotFinished() {

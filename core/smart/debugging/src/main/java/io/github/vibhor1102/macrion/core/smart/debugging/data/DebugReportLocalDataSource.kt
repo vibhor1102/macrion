@@ -126,6 +126,7 @@ internal class DebugReportLocalDataSource internal constructor(
      * Leaves the legacy file intact on failure or cancellation.
      */
     suspend fun migrateLegacyToIndexedV2(): Boolean = filesMutex.withLock {
+        if (storageMode != DebugReportStorageMode.INDEXED_V2) return@withLock false
         if (!overviewFile.isFile || !messagesFile.isFile) return@withLock false
         val overview = readReportFile(overviewFile) { input ->
             ProtoDebugReportOverview.parseDelimitedFrom(input)?.toDomain()
@@ -298,114 +299,118 @@ internal class DebugReportLocalDataSource internal constructor(
         filesMutex.withLock { readCompletedOverview() }
 
     suspend fun readActivity(): DebugReportActivity? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { overview, reader ->
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { overview, reader ->
                 reader.readActivity(revision = reportRevision.value, overview = overview, context = context)
-            }
-        }
-        return readCompletedReport { overview, input ->
-            val occurrences = mutableListOf<DebugReportEventOccurrence>()
-            var counters: List<DebugReportCounterInitialValue>? = null
-            while (true) {
-                val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
-                if (counters == null) counters = message.toCountersInitialValues()
-                message.toDomain()?.let(occurrences::add)
-                yield()
-            }
-            DebugReportActivity(overview, occurrences, counters.orEmpty(), revision = reportRevision.value)
-        }
-    }
-
-    suspend fun readConditionTimings(): DebugReportConditionTimings? {
-        if (shouldUseIndexedForRead()) {
-            return readIndexedReport { overview, reader ->
-                reader.readConditionTimings(overview = overview)
-            }
-        }
-        return readCompletedReport { overview, input ->
-            while (true) {
-                val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
-                if (message.hasConditionProfileMessage()) {
-                    return@readCompletedReport DebugReportConditionTimings(overview, message.conditionProfileMessage.toDomain())
+            },
+            legacy = { overview, input ->
+                val occurrences = mutableListOf<DebugReportEventOccurrence>()
+                var counters: List<DebugReportCounterInitialValue>? = null
+                while (true) {
+                    val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
+                    if (counters == null) counters = message.toCountersInitialValues()
+                    message.toDomain()?.let(occurrences::add)
+                    yield()
                 }
-                yield()
-            }
-            DebugReportConditionTimings(overview, emptyList())
-        }
+                DebugReportActivity(overview, occurrences, counters.orEmpty(), revision = reportRevision.value)
+            },
+        )
     }
 
-    suspend fun readEventSummaries(): List<DebugReportEventSummary>? {
-        if (shouldUseIndexedForRead()) {
-            return readIndexedReport { _, reader -> reader.readEventSummaries() }
-        }
-        val activity = readActivity() ?: return null
-        val summaries = LinkedHashMap<Pair<Long, Boolean>, DebugReportEventSummary>()
-        for (occ in activity.occurrences) {
-            val isScreen = occ is DebugReportEventOccurrence.ScreenEvent
-            val key = occ.eventId to isScreen
-            val prev = summaries[key]
-            val interrupted = if (occ.completedActionCountBeforeInterruption != null) 1L else 0L
-            val failed = if (occ.failedActionIndices.isNotEmpty()) 1L else 0L
-            summaries[key] = if (prev == null) {
-                DebugReportEventSummary(
-                    eventId = occ.eventId,
-                    isScreenEvent = isScreen,
-                    occurrenceCount = 1L,
-                    firstTimestampMs = occ.relativeTimestampMs,
-                    lastTimestampMs = occ.relativeTimestampMs,
-                    interruptedCount = interrupted,
-                    failedActionOccurrenceCount = failed,
-                )
-            } else {
-                prev.copy(
-                    occurrenceCount = prev.occurrenceCount + 1L,
-                    firstTimestampMs = minOf(prev.firstTimestampMs, occ.relativeTimestampMs),
-                    lastTimestampMs = maxOf(prev.lastTimestampMs, occ.relativeTimestampMs),
-                    interruptedCount = prev.interruptedCount + interrupted,
-                    failedActionOccurrenceCount = prev.failedActionOccurrenceCount + failed,
-                )
-            }
-        }
-        return summaries.values.toList()
-    }
+    suspend fun readConditionTimings(): DebugReportConditionTimings? =
+        readWithActiveFormat(
+            indexed = { overview, reader ->
+                reader.readConditionTimings(overview = overview)
+            },
+            legacy = { overview, input ->
+                while (true) {
+                    val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
+                    if (message.hasConditionProfileMessage()) {
+                        return@readWithActiveFormat DebugReportConditionTimings(overview, message.conditionProfileMessage.toDomain())
+                    }
+                    yield()
+                }
+                DebugReportConditionTimings(overview, emptyList())
+            },
+        )
+
+    suspend fun readEventSummaries(): List<DebugReportEventSummary>? =
+        readWithActiveFormat(
+            indexed = { _, reader -> reader.readEventSummaries() },
+            legacy = { overview, input ->
+                val occurrences = readLegacyOccurrences(input)
+                val summaries = LinkedHashMap<Pair<Long, Boolean>, DebugReportEventSummary>()
+                for (occ in occurrences) {
+                    val isScreen = occ is DebugReportEventOccurrence.ScreenEvent
+                    val key = occ.eventId to isScreen
+                    val prev = summaries[key]
+                    val interrupted = if (occ.completedActionCountBeforeInterruption != null) 1L else 0L
+                    val failed = if (occ.failedActionIndices.isNotEmpty()) 1L else 0L
+                    summaries[key] = if (prev == null) {
+                        DebugReportEventSummary(
+                            eventId = occ.eventId,
+                            isScreenEvent = isScreen,
+                            occurrenceCount = 1L,
+                            firstTimestampMs = occ.relativeTimestampMs,
+                            lastTimestampMs = occ.relativeTimestampMs,
+                            interruptedCount = interrupted,
+                            failedActionOccurrenceCount = failed,
+                        )
+                    } else {
+                        prev.copy(
+                            occurrenceCount = prev.occurrenceCount + 1L,
+                            firstTimestampMs = minOf(prev.firstTimestampMs, occ.relativeTimestampMs),
+                            lastTimestampMs = maxOf(prev.lastTimestampMs, occ.relativeTimestampMs),
+                            interruptedCount = prev.interruptedCount + interrupted,
+                            failedActionOccurrenceCount = prev.failedActionOccurrenceCount + failed,
+                        )
+                    }
+                }
+                summaries.values.toList()
+            },
+        )
 
     suspend fun readOccurrenceWindow(offset: Int, limit: Int): List<DebugReportEventOccurrence>? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { _, reader -> reader.readOccurrenceWindow(offset, limit, context) }
-        }
-        val activity = readActivity() ?: return null
-        if (offset < 0 || limit <= 0 || offset >= activity.occurrences.size) return emptyList()
-        val end = (offset.toLong() + limit.toLong()).coerceAtMost(activity.occurrences.size.toLong()).toInt()
-        return activity.occurrences.subList(offset, end)
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { _, reader -> reader.readOccurrenceWindow(offset, limit, context) },
+            legacy = { _, input ->
+                val occurrences = readLegacyOccurrences(input)
+                if (offset < 0 || limit <= 0 || offset >= occurrences.size) return@readWithActiveFormat emptyList()
+                val end = (offset.toLong() + limit.toLong()).coerceAtMost(occurrences.size.toLong()).toInt()
+                occurrences.subList(offset, end)
+            },
+        )
     }
 
     suspend fun readOccurrenceSummaryWindow(offset: Int, limit: Int): List<DebugReportOccurrenceSummary>? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { _, reader -> reader.readOccurrenceSummaryWindow(offset, limit, context) }
-        }
-        val activity = readActivity() ?: return null
-        if (offset < 0 || limit <= 0 || offset >= activity.occurrences.size) return emptyList()
-        val end = (offset.toLong() + limit.toLong()).coerceAtMost(activity.occurrences.size.toLong()).toInt()
-        return (offset until end).map { index ->
-            val occ = activity.occurrences[index]
-            DebugReportOccurrenceSummary(
-                occurrenceIndex = index,
-                eventId = occ.eventId,
-                isScreenEvent = occ is DebugReportEventOccurrence.ScreenEvent,
-                relativeTimestampMs = occ.relativeTimestampMs,
-                frameNumber = (occ as? DebugReportEventOccurrence.ScreenEvent)?.frameNumber ?: 0L,
-                detectedAtNs = occ.detectedAtNs,
-                actionsCompletedAtNs = occ.actionsCompletedAtNs,
-                completedActionCountBeforeInterruption = occ.completedActionCountBeforeInterruption,
-                failedActionCount = occ.failedActionIndices.size,
-                conditionCount = occ.conditionsResults.size,
-                counterChangeCount = occ.counterChanges.size,
-                eventStateChangeCount = occ.eventStateChanges.size,
-            )
-        }
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { _, reader -> reader.readOccurrenceSummaryWindow(offset, limit, context) },
+            legacy = { _, input ->
+                val occurrences = readLegacyOccurrences(input)
+                if (offset < 0 || limit <= 0 || offset >= occurrences.size) return@readWithActiveFormat emptyList()
+                val end = (offset.toLong() + limit.toLong()).coerceAtMost(occurrences.size.toLong()).toInt()
+                (offset until end).map { index ->
+                    val occ = occurrences[index]
+                    DebugReportOccurrenceSummary(
+                        occurrenceIndex = index,
+                        eventId = occ.eventId,
+                        isScreenEvent = occ is DebugReportEventOccurrence.ScreenEvent,
+                        relativeTimestampMs = occ.relativeTimestampMs,
+                        frameNumber = (occ as? DebugReportEventOccurrence.ScreenEvent)?.frameNumber ?: 0L,
+                        detectedAtNs = occ.detectedAtNs,
+                        actionsCompletedAtNs = occ.actionsCompletedAtNs,
+                        completedActionCountBeforeInterruption = occ.completedActionCountBeforeInterruption,
+                        failedActionCount = occ.failedActionIndices.size,
+                        conditionCount = occ.conditionsResults.size,
+                        counterChangeCount = occ.counterChanges.size,
+                        eventStateChangeCount = occ.eventStateChanges.size,
+                    )
+                }
+            },
+        )
     }
 
     suspend fun readFilteredOccurrences(
@@ -419,138 +424,160 @@ internal class DebugReportLocalDataSource internal constructor(
         offset: Int,
         limit: Int,
     ): List<DebugReportEventOccurrence>? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { _, reader -> reader.readFilteredWindow(filter, offset, limit, context) }
-        }
-        val activity = readActivity() ?: return null
-        if (offset < 0 || limit <= 0) return emptyList()
-        val out = ArrayList<DebugReportEventOccurrence>()
-        var skipped = 0
-        for (occ in activity.occurrences) {
-            if (!filter.matches(occ)) continue
-            if (skipped < offset) {
-                skipped++
-            } else {
-                out.add(occ)
-                if (out.size >= limit) break
-            }
-        }
-        return out
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { _, reader -> reader.readFilteredWindow(filter, offset, limit, context) },
+            legacy = { _, input ->
+                val occurrences = readLegacyOccurrences(input)
+                if (offset < 0 || limit <= 0) return@readWithActiveFormat emptyList()
+                val out = ArrayList<DebugReportEventOccurrence>()
+                var skipped = 0
+                for (occ in occurrences) {
+                    if (!filter.matches(occ)) continue
+                    if (skipped < offset) {
+                        skipped++
+                    } else {
+                        out.add(occ)
+                        if (out.size >= limit) break
+                    }
+                }
+                out
+            },
+        )
     }
 
     suspend fun queryCounterStateAt(occurrenceIndex: Int): List<DebugEventOccurrenceCounterState>? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { overview, reader ->
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { overview, reader ->
                 reader.queryCounterStateAt(occurrenceIndex, overview = overview, context = context)
-            }
-        }
-        val report = readActivity() ?: return null
-        if (occurrenceIndex < 0 || occurrenceIndex >= report.occurrences.size) return emptyList()
-        val initialValues = report.initialCounters.associate { it.counterName to it.initialValue }
-        val currentValues = report.overview.counterNames.associateWithTo(mutableMapOf()) { name ->
-            initialValues[name] ?: 0.0
-        }
-        val previousValues = mutableMapOf<String, Double>()
-        for (index in 0..occurrenceIndex) {
-            for (change in report.occurrences[index].counterChanges) {
-                if (index == occurrenceIndex) {
-                    previousValues.putIfAbsent(change.counterName, change.previousValue)
+            },
+            legacy = { overview, input ->
+                val (counters, occurrences) = readLegacyCountersAndOccurrences(input)
+                if (occurrenceIndex < 0 || occurrenceIndex >= occurrences.size) return@readWithActiveFormat emptyList()
+                val initialValues = counters.associate { it.counterName to it.initialValue }
+                val currentValues = overview.counterNames.associateWithTo(mutableMapOf()) { name ->
+                    initialValues[name] ?: 0.0
                 }
-                currentValues[change.counterName] = change.newValue
-            }
-        }
-        return currentValues.keys.sorted().map { name ->
-            DebugEventOccurrenceCounterState(
-                counterName = name,
-                currentValue = currentValues.getValue(name),
-                previousValue = previousValues[name],
-            )
-        }
+                val previousValues = mutableMapOf<String, Double>()
+                for (index in 0..occurrenceIndex) {
+                    for (change in occurrences[index].counterChanges) {
+                        if (index == occurrenceIndex) {
+                            previousValues.putIfAbsent(change.counterName, change.previousValue)
+                        }
+                        currentValues[change.counterName] = change.newValue
+                    }
+                }
+                currentValues.keys.sorted().map { name ->
+                    DebugEventOccurrenceCounterState(
+                        counterName = name,
+                        currentValue = currentValues.getValue(name),
+                        previousValue = previousValues[name],
+                    )
+                }
+            },
+        )
     }
 
     suspend fun queryEventStateAt(
         occurrenceIndex: Int,
         initialEvents: List<DebugInitialEvent>,
     ): List<DebugEventOccurrenceEventState>? {
-        if (shouldUseIndexedForRead()) {
-            val context = currentCoroutineContext()
-            return readIndexedReport { _, reader ->
+        val context = currentCoroutineContext()
+        return readWithActiveFormat(
+            indexed = { _, reader ->
                 reader.queryEventStateAt(occurrenceIndex, initialEvents, context)
-            }
-        }
-        val report = readActivity() ?: return null
-        if (occurrenceIndex < 0 || occurrenceIndex >= report.occurrences.size) return emptyList()
-        val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
-        val previousValues = mutableMapOf<Long, Boolean>()
-        for (index in 0..occurrenceIndex) {
-            for (change in report.occurrences[index].eventStateChanges) {
-                val previousValue = currentValues[change.eventId] ?: continue
-                if (index == occurrenceIndex) previousValues.putIfAbsent(change.eventId, previousValue)
-                currentValues[change.eventId] = change.newValue
-            }
-        }
-        val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
-        return (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
-            val current = currentValues.getValue(event.id)
-            val previous = previousValues[event.id]
-            val priority = event.screenPriority
-            if (priority != null) {
-                DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
-            } else {
-                DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
-            }
-        }
+            },
+            legacy = { _, input ->
+                val occurrences = readLegacyOccurrences(input)
+                if (occurrenceIndex < 0 || occurrenceIndex >= occurrences.size) return@readWithActiveFormat emptyList()
+                val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
+                val previousValues = mutableMapOf<Long, Boolean>()
+                for (index in 0..occurrenceIndex) {
+                    for (change in occurrences[index].eventStateChanges) {
+                        val previousValue = currentValues[change.eventId] ?: continue
+                        if (index == occurrenceIndex) previousValues.putIfAbsent(change.eventId, previousValue)
+                        currentValues[change.eventId] = change.newValue
+                    }
+                }
+                val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
+                (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
+                    val current = currentValues.getValue(event.id)
+                    val previous = previousValues[event.id]
+                    val priority = event.screenPriority
+                    if (priority != null) {
+                        DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
+                    } else {
+                        DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
+                    }
+                }
+            },
+        )
     }
 
-    private suspend fun <T> readIndexedReport(
-        read: suspend (DebugReportOverview, IndexedDebugReportReader) -> T,
+    private suspend fun readLegacyOccurrences(input: InputStream): List<DebugReportEventOccurrence> =
+        readLegacyCountersAndOccurrences(input).second
+
+    private suspend fun readLegacyCountersAndOccurrences(
+        input: InputStream,
+    ): Pair<List<DebugReportCounterInitialValue>, List<DebugReportEventOccurrence>> {
+        val occurrences = mutableListOf<DebugReportEventOccurrence>()
+        var counters: List<DebugReportCounterInitialValue>? = null
+        while (true) {
+            val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
+            if (counters == null) counters = message.toCountersInitialValues()
+            message.toDomain()?.let(occurrences::add)
+            yield()
+        }
+        return counters.orEmpty() to occurrences
+    }
+
+    /** Atomically selects indexed vs legacy reader while holding [filesMutex] to avoid TOCTOU races. */
+    private suspend fun <T> readWithActiveFormat(
+        indexed: suspend (DebugReportOverview, IndexedDebugReportReader) -> T,
+        legacy: suspend (DebugReportOverview, InputStream) -> T,
     ): T? = filesMutex.withLock {
         val overview = readCompletedOverview() ?: return@withLock null
-        try {
-            val revision = _reportRevision.value
-            val reader = if (maxCachedChunks > 0) {
-                if (cachedReader == null || cachedReaderRevision != revision) {
-                    closeCachedReader()
-                    IndexedDebugReportReader.open(indexedFile, maxCachedChunks = maxCachedChunks).also {
-                        cachedReader = it
-                        cachedReaderRevision = revision
+        if (shouldUseIndexedForRead()) {
+            try {
+                val revision = _reportRevision.value
+                val reader = if (maxCachedChunks > 0) {
+                    if (cachedReader == null || cachedReaderRevision != revision) {
+                        closeCachedReader()
+                        IndexedDebugReportReader.open(indexedFile, maxCachedChunks = maxCachedChunks).also {
+                            cachedReader = it
+                            cachedReaderRevision = revision
+                        }
+                    } else {
+                        checkNotNull(cachedReader)
                     }
                 } else {
-                    checkNotNull(cachedReader)
+                    IndexedDebugReportReader.open(indexedFile, maxCachedChunks = 0)
                 }
-            } else {
-                IndexedDebugReportReader.open(indexedFile, maxCachedChunks = 0)
+                if (maxCachedChunks > 0) {
+                    indexed(overview, reader)
+                } else {
+                    reader.use { indexed(overview, it) }
+                }
+            } catch (error: CorruptIndexedReportException) {
+                Log.e(LOG_TAG, "Corrupt indexed debug report ${indexedFile.name}", error)
+                closeCachedReader()
+                updateReportAvailability(available = false)
+                null
+            } catch (error: IOException) {
+                Log.e(LOG_TAG, "Cannot read ${indexedFile.name}", error)
+                closeCachedReader()
+                updateReportAvailability(available = false)
+                null
+            } catch (error: SecurityException) {
+                Log.e(LOG_TAG, "Cannot access ${indexedFile.name}", error)
+                closeCachedReader()
+                updateReportAvailability(available = false)
+                null
             }
-            if (maxCachedChunks > 0) {
-                read(overview, reader)
-            } else {
-                reader.use { read(overview, it) }
-            }
-        } catch (error: CorruptIndexedReportException) {
-            Log.e(LOG_TAG, "Corrupt indexed debug report ${indexedFile.name}", error)
-            closeCachedReader()
-            updateReportAvailability(available = false)
-            null
-        } catch (error: IOException) {
-            Log.e(LOG_TAG, "Cannot read ${indexedFile.name}", error)
-            closeCachedReader()
-            updateReportAvailability(available = false)
-            null
-        } catch (error: SecurityException) {
-            Log.e(LOG_TAG, "Cannot access ${indexedFile.name}", error)
-            closeCachedReader()
-            updateReportAvailability(available = false)
-            null
+        } else {
+            readReportFile(messagesFile) { legacy(overview, it) }
         }
-    }
-
-    private suspend fun <T> readCompletedReport(
-        read: suspend (DebugReportOverview, InputStream) -> T,
-    ): T? = filesMutex.withLock {
-        val overview = readCompletedOverview() ?: return@withLock null
-        readReportFile(messagesFile) { read(overview, it) }
     }
 
     private fun readCompletedOverview(): DebugReportOverview? {

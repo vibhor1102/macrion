@@ -65,11 +65,14 @@ internal object IndexedDebugReportMigrator {
                 }
             }
             context.ensureActive()
-            if (targetFile.exists() && !targetFile.delete()) {
-                throw IOException("Could not replace existing indexed report ${targetFile.name}")
-            }
+            // On POSIX/Android, renameTo replaces an existing destination atomically without pre-deleting it.
             if (!stagedFile.renameTo(targetFile)) {
-                throw IOException("Could not publish migrated report ${targetFile.name}")
+                if (targetFile.exists() && !targetFile.delete()) {
+                    throw IOException("Could not replace existing indexed report ${targetFile.name}")
+                }
+                if (!stagedFile.renameTo(targetFile)) {
+                    throw IOException("Could not publish migrated report ${targetFile.name}")
+                }
             }
             return true
         } catch (error: IOException) {
