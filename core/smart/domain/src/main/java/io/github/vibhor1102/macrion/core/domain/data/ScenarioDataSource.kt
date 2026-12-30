@@ -28,6 +28,8 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioFolderEntity
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioFoldersConverter
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
@@ -94,6 +96,7 @@ internal class ScenarioDataSource @Inject constructor(
             screenEvents = events.screenEvents,
             triggerEvents = events.triggerEvents,
             counters = getCounters(scenarioId).map { it.toDomain() },
+            graphRevision = scenario.scenario.graphRevision,
         )
     }
 
@@ -205,8 +208,22 @@ internal class ScenarioDataSource @Inject constructor(
 
         val conditionsRemoved = try {
             database.withTransaction {
-                val updatedRows = database.scenarioDao().update(scenario.toEntity())
-                check(updatedRows == 1) { "Smart scenario ${scenario.id.databaseId} no longer exists" }
+                val scenarioDao = database.scenarioDao()
+                val currentRevision = scenarioDao.getGraphRevision(scenario.id.databaseId)
+                    ?: error("Smart scenario ${scenario.id.databaseId} no longer exists")
+                val updatedRows = scenarioDao.updateScenarioIfRevisionMatches(
+                    id = scenario.id.databaseId,
+                    name = scenario.name.trim(),
+                    detectionQuality = scenario.detectionQuality,
+                    computeRate = scenario.computeRate,
+                    randomize = scenario.randomize,
+                    keepScreenOn = scenario.keepScreenOn,
+                    foldersJson = ScenarioFoldersConverter().encode(
+                        scenario.folders.map { ScenarioFolderEntity(it.name, it.eventIndex) },
+                    ),
+                    expectedRevision = currentRevision,
+                )
+                check(updatedRows == 1) { "Smart scenario ${scenario.id.databaseId} changed concurrently" }
                 ScenarioContentWriter(database).write(scenario.id.databaseId, events, counters)
             }
         } catch (cancelled: CancellationException) {
@@ -217,6 +234,64 @@ internal class ScenarioDataSource @Inject constructor(
         }
         cleanUpRemovedImages(conditionsRemoved, onImageConditionsRemoved)
         return true
+    }
+
+    suspend fun updateScenarioDelta(
+        delta: ScenarioSaveDelta,
+        onImageConditionsRemoved: suspend (List<String>) -> Unit,
+    ): ScenarioSaveResult {
+        Log.d(TAG, "Update scenario delta in the database: ${delta.scenarioId} (rev=${delta.expectedGraphRevision}, noOp=${delta.isNoOp})")
+
+        val outcome: Pair<ScenarioSaveResult, List<String>> = try {
+            database.withTransaction {
+                val scenarioDao = database.scenarioDao()
+                if (delta.isNoOp) {
+                    val currentRevision = scenarioDao.getGraphRevision(delta.scenarioId)
+                    return@withTransaction when (currentRevision) {
+                        null -> ScenarioSaveResult.Deleted to emptyList()
+                        delta.expectedGraphRevision -> ScenarioSaveResult.Saved to emptyList()
+                        else -> ScenarioSaveResult.Conflict to emptyList()
+                    }
+                }
+
+                val fenceRows = if (delta.scenarioChanged) {
+                    scenarioDao.updateScenarioIfRevisionMatches(
+                        id = delta.scenarioId,
+                        name = delta.scenario.name.trim(),
+                        detectionQuality = delta.scenario.detectionQuality,
+                        computeRate = delta.scenario.computeRate,
+                        randomize = delta.scenario.randomize,
+                        keepScreenOn = delta.scenario.keepScreenOn,
+                        foldersJson = ScenarioFoldersConverter().encode(
+                            delta.scenario.folders.map { ScenarioFolderEntity(it.name, it.eventIndex) },
+                        ),
+                        expectedRevision = delta.expectedGraphRevision,
+                    )
+                } else {
+                    scenarioDao.advanceGraphRevision(delta.scenarioId, delta.expectedGraphRevision)
+                }
+                if (fenceRows != 1) {
+                    return@withTransaction if (scenarioDao.getGraphRevision(delta.scenarioId) == null) {
+                        ScenarioSaveResult.Deleted to emptyList()
+                    } else {
+                        ScenarioSaveResult.Conflict to emptyList()
+                    }
+                }
+
+                val removedPaths = ScenarioContentWriter(database).writeDelta(delta)
+                ScenarioSaveResult.Saved to removedPaths
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ex: Exception) {
+            Log.e(TAG, "Error while applying scenario delta ${delta.scenarioId}", ex)
+            return ScenarioSaveResult.Error
+        }
+
+        if (outcome.second.isNotEmpty()) {
+            cleanUpRemovedImages(outcome.second, onImageConditionsRemoved)
+        }
+        return outcome.first
     }
 
     private suspend fun cleanUpRemovedImages(

@@ -17,8 +17,11 @@ package io.github.vibhor1102.macrion.core.database.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.migrations.ScenarioGraphRevisionTriggers
 import io.github.vibhor1102.macrion.core.database.migrations.clickDatabaseMigrations
 
 import dagger.Module
@@ -40,6 +43,13 @@ internal object SmartDatabaseModule {
             context.applicationContext,
             ClickDatabase::class.java,
             "click_database"
-        ).addMigrations(*clickDatabaseMigrations).build()
+        )
+            .addMigrations(*clickDatabaseMigrations)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    ScenarioGraphRevisionTriggers.install(db)
+                }
+            })
+            .build()
 
 }
