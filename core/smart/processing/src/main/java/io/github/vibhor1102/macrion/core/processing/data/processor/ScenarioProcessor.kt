@@ -26,6 +26,10 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.CompiledScenarioGraph
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.ProcessOutcome
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.ReactiveSchedulerState
+import io.github.vibhor1102.macrion.core.processing.data.processor.reactive.getBit
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
@@ -64,10 +68,32 @@ internal class ScenarioProcessor(
     private val progressListener: SmartProcessingListener?,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val reportSessionStartNs: Long? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val enableReactiveScheduler: Boolean = false,
+    private val onReactiveSignal: (() -> Unit)? = null,
 ) {
+
+    /** Compiled scenario dataflow plan providing canonical CSE slot sharing + cost-ordered schedules. */
+    private val compiledPlan: CompiledScenarioPlan = CompiledScenarioPlan.compile(
+        events = triggerEvents + screenEvents,
+        scalingManager = scalingManager,
+        supportsPreparedCache = imageDetector.supportsPreparedTemplateCache(),
+    )
+
+    @VisibleForTesting
+    internal val reactiveState: ReactiveSchedulerState? = if (enableReactiveScheduler) {
+        val sortedScreenEvents = screenEvents.sortedBy { it.priority }
+        ReactiveSchedulerState(
+            CompiledScenarioGraph(
+                triggerEvents = triggerEvents,
+                screenEvents = sortedScreenEvents,
+                counters = counters,
+            )
+        )
+    } else null
 
     /** Handle the processing state of the scenario. */
     @VisibleForTesting internal val processingState: ProcessingState = ProcessingState(
@@ -75,6 +101,11 @@ internal class ScenarioProcessor(
         triggerEvents = triggerEvents,
         counters = counters,
         progressListener = progressListener,
+        elapsedTimeMs = elapsedRealtimeMs,
+        onCounterChangedCallback = reactiveState?.let { state -> { name -> state.onCounterChanged(name) } },
+        onBroadcastReceivedCallback = onReactiveSignal,
+        onEventEnabledCallback = reactiveState?.let { state -> { event -> state.onEventEnabled(event) } },
+        onEventDisabledCallback = reactiveState?.let { state -> { event -> state.onEventDisabled(event) } },
     )
     /** Tracks whether the current screen frame was passed to [imageDetector] during this loop. */
     private var activeScreenBitmap: Bitmap? = null
@@ -88,7 +119,9 @@ internal class ScenarioProcessor(
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },
-    )
+        elapsedRealtimeMs = elapsedRealtimeMs,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
+    ).also { it.attachCompiledPlan(compiledPlan) }
     private var pendingScreenFrame: Bitmap? = null
 
     private fun ensureScreenBitmapBound() {
@@ -106,24 +139,250 @@ internal class ScenarioProcessor(
         onScreenshotRateLimitExceeded = onScreenshotRateLimitExceeded,
         canDispatchGesture = canDispatchGesture,
         canDispatchFixedGesture = canDispatchFixedGesture,
+        elapsedRealtimeMs = elapsedRealtimeMs,
     )
 
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.clearScreenTileGrid()
+        compiledPlan.clearAll()
+        reactiveState?.resetFromInitialState()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.clearScreenTileGrid()
+        compiledPlan.clearAll()
         processingState.onProcessingStopped()
     }
 
     fun onCaptureGeometryChanged() {
         conditionsVerifier.clearScreenResults()
+        conditionsVerifier.clearBatchHandles()
         imageDetector.clearPreparedTemplates()
+        imageDetector.clearScreenTileGrid()
+        compiledPlan.clearAll()
         processingState.clearScreenConditionResults()
+        reactiveState?.onGeometryChanged()
+    }
+
+    /** Controls experimental compiled CSE + cost-ordered evaluation (mirrors [ConditionsVerifier]). */
+    internal var experimentalCompiledDataflowEnabled: Boolean
+        get() = conditionsVerifier.experimentalCompiledDataflowEnabled
+        set(value) { conditionsVerifier.experimentalCompiledDataflowEnabled = value }
+
+    /** Outcome of a strictly synchronous, non-suspending zero-copy borrowed-Image evaluation pass. */
+    sealed interface BorrowedFrameEvaluation {
+        data class NoMatch(val nextWakeupNs: Long? = null, val mustRepeatImmediately: Boolean = true) : BorrowedFrameEvaluation
+        data object NeedsFallback : BorrowedFrameEvaluation
+        data class Matched(
+            val event: Event,
+            val results: ConditionsResults,
+            val detectedAtNs: Long?,
+            val isTrigger: Boolean,
+            val reactiveSlot: Int = -1,
+        ) : BorrowedFrameEvaluation
+    }
+
+    /**
+     * Unified synchronous, zero-suspension evaluation pass against an already-bound zero-copy
+     * direct Image plane. NEVER dispatches actions or suspends.
+     *
+     * Handles BOTH reactive trigger events (via dense bitsets) AND screen events (via canonical
+     * CSE + cost-ordered batched JNI + native on-plane dirty-tile halo cache).
+     * Stops on the first matched event so Image.close() always finishes BEFORE any action runs.
+     */
+    fun evaluateBorrowedFrame(frameGeneration: Long): BorrowedFrameEvaluation {
+        if (processingState.areAllEventsDisabled()) {
+            return BorrowedFrameEvaluation.NoMatch(nextWakeupNs = Long.MAX_VALUE, mustRepeatImmediately = false)
+        }
+
+        val reactive = reactiveState
+        processingState.snapshotPendingBroadcasts()
+        if (reactive != null) {
+            reactive.onBroadcastSnapshot(processingState.getSnapshotBroadcastActions())
+            reactive.markExpiredTimersDirty(processingState.timersState, elapsedRealtimeMs())
+        }
+
+        // 1. Evaluate triggers synchronously without bailing out to a Bitmap copy!
+        if (!processingState.areAllTriggerEventsDisabled()) {
+            if (reactive != null) {
+                val graph = reactive.graph
+                for (slot in 0 until graph.triggerCount) {
+                    if (!reactive.shouldEvaluateTrigger(slot)) continue
+                    val triggerEvent = graph.triggerEvents[slot]
+                    if (triggerEvent.conditions.isEmpty()) {
+                        reactive.recordTriggerEvaluated(slot, fulfilled = false)
+                        continue
+                    }
+                    val results = conditionsVerifier.verifyTriggerConditionsSync(
+                        operator = triggerEvent.conditionOperator,
+                        conditions = triggerEvent.conditions,
+                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                    if (results.fulfilled == true) {
+                        return BorrowedFrameEvaluation.Matched(
+                            event = triggerEvent,
+                            results = results,
+                            detectedAtNs = getReportSessionTimestampNs(),
+                            isTrigger = true,
+                            reactiveSlot = slot,
+                        )
+                    }
+                    reactive.recordTriggerEvaluated(slot, fulfilled = false)
+                }
+            } else {
+                for (triggerEvent in processingState.getTriggerEvents()) {
+                    if (!processingState.isEventEnabled(triggerEvent.id)) continue
+                    if (triggerEvent.conditions.isEmpty()) continue
+                    val results = conditionsVerifier.verifyTriggerConditionsSync(
+                        operator = triggerEvent.conditionOperator,
+                        conditions = triggerEvent.conditions,
+                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+                    if (results.fulfilled == true) {
+                        return BorrowedFrameEvaluation.Matched(
+                            event = triggerEvent,
+                            results = results,
+                            detectedAtNs = getReportSessionTimestampNs(),
+                            isTrigger = true,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (canDispatchGesture?.invoke() == false) {
+            return BorrowedFrameEvaluation.NoMatch(mustRepeatImmediately = true)
+        }
+
+        // 2. Evaluate screen events using canonical CSE + cost-ordered batched JNI on the borrowed plane.
+        if (!processingState.areAllScreenEventsDisabled()) {
+            conditionsVerifier.setFrameGeneration(frameGeneration)
+            reactive?.beginScreenPass()
+            reactive?.onFrameGeneration(frameGeneration)
+
+            if (reactive != null) {
+                val graph = reactive.graph
+                for (slot in 0 until graph.screenCount) {
+                    if (canDispatchGesture?.invoke() == false) {
+                        reactive.recordScreenAborted()
+                        return BorrowedFrameEvaluation.NoMatch(mustRepeatImmediately = true)
+                    }
+                    val screenEvent = graph.screenEvents[slot]
+                    if (!getBit(reactive.enabledScreenBits, slot) || screenEvent.conditions.isEmpty()) continue
+                    if (processingState.isCooldownRunning(screenEvent)) continue
+                    if (reactive.canSkipCachedScreenEvent(slot, frameGeneration)) continue
+
+                    val results = conditionsVerifier.verifyScreenConditionsBatchedSync(
+                        operator = screenEvent.conditionOperator,
+                        conditions = screenEvent.conditions,
+                        eventPlan = compiledPlan.eventPlan(screenEvent.id),
+                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+
+                    if (results.fulfilled == true) {
+                        return BorrowedFrameEvaluation.Matched(
+                            event = screenEvent,
+                            results = results,
+                            detectedAtNs = getReportSessionTimestampNs(),
+                            isTrigger = false,
+                            reactiveSlot = slot,
+                        )
+                    }
+                    reactive.recordScreenEvaluatedUnfulfilled(
+                        slot = slot,
+                        cachedGenerationActive = true,
+                        hadIneligibleCondition = conditionsVerifier.lastVerificationHadIneligibleCondition,
+                    )
+                }
+            } else {
+                for (screenEvent in processingState.getScreenEvents()) {
+                    if (canDispatchGesture?.invoke() == false) {
+                        return BorrowedFrameEvaluation.NoMatch(mustRepeatImmediately = true)
+                    }
+                    if (!processingState.isEventEnabled(screenEvent.id)) continue
+                    if (screenEvent.conditions.isEmpty()) continue
+                    if (processingState.isCooldownRunning(screenEvent)) continue
+
+                    val results = conditionsVerifier.verifyScreenConditionsBatchedSync(
+                        operator = screenEvent.conditionOperator,
+                        conditions = screenEvent.conditions,
+                        eventPlan = compiledPlan.eventPlan(screenEvent.id),
+                    ) ?: return BorrowedFrameEvaluation.NeedsFallback
+
+                    if (results.fulfilled == true) {
+                        return BorrowedFrameEvaluation.Matched(
+                            event = screenEvent,
+                            results = results,
+                            detectedAtNs = getReportSessionTimestampNs(),
+                            isTrigger = false,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (reactive != null) {
+            val wakeup = reactive.computeNextWakeup(
+                frameGeneration = frameGeneration,
+                nowMs = elapsedRealtimeMs(),
+                nowNs = elapsedRealtimeNanos(),
+                timersState = processingState.timersState,
+                cooldownsState = processingState.cooldownState,
+                limitersState = processingState.conditionLimitersState,
+                nextUnblockTimeMs = actionExecutor.nextUnblockTimeMs(),
+            )
+            return BorrowedFrameEvaluation.NoMatch(
+                nextWakeupNs = wakeup.nextWakeupNs,
+                mustRepeatImmediately = wakeup.mustRepeatImmediately,
+            )
+        }
+        return BorrowedFrameEvaluation.NoMatch(mustRepeatImmediately = true)
+    }
+
+    /** Backwards-compatible alias for [evaluateBorrowedFrame]. */
+    fun evaluateBorrowedScreenEvents(frameGeneration: Long): BorrowedFrameEvaluation =
+        evaluateBorrowedFrame(frameGeneration)
+
+    /**
+     * Executes the matched trigger or screen event's actions STRICTLY AFTER the borrowed Image
+     * has been closed and released.
+     */
+    suspend fun completeBorrowedFrameMatch(match: BorrowedFrameEvaluation.Matched) {
+        val reactive = reactiveState
+        if (match.isTrigger) {
+            val triggerEvent = match.event as TriggerEvent
+            val conditionResults = progressListener?.let { match.results.getAllTriggerConditionsResults() }.orEmpty()
+            val executed = executeEventActions(triggerEvent, match.results, conditionResults, match.detectedAtNs)
+            if (executed) {
+                val ids = reactive?.graph?.triggerConditionIds?.getOrNull(match.reactiveSlot)
+                    ?: triggerEvent.conditions.map { it.id }
+                processingState.invalidateConditionResults(ids)
+            }
+            if (reactive != null && match.reactiveSlot >= 0) {
+                reactive.recordTriggerEvaluated(match.reactiveSlot, fulfilled = true)
+            }
+        } else {
+            val screenEvent = match.event as ScreenEvent
+            val conditionResults = progressListener?.let { match.results.getAllScreenConditionsResults() }.orEmpty()
+            val executed = executeEventActions(screenEvent, match.results, conditionResults, match.detectedAtNs)
+            if (reactive != null && match.reactiveSlot >= 0) {
+                reactive.recordScreenFired(match.reactiveSlot, executed = executed, cooldownMs = screenEvent.cooldownMs)
+            }
+            if (executed) {
+                processingState.startCooldownIfNeeded(screenEvent)
+                val conditionIds = reactive?.graph?.screenConditionIds?.getOrNull(match.reactiveSlot)
+                    ?: compiledPlan.eventPlan(screenEvent.id)?.conditionIds
+                    ?: screenEvent.conditions.map { it.id }
+                processingState.invalidateConditionResults(conditionIds)
+                conditionsVerifier.invalidateScreenResults(conditionIds)
+                reactive?.markScreenConditionIdsInvalidated(conditionIds)
+            }
+        }
+        actionExecutor.onScenarioLoopFinished()
     }
 
     /** Evaluate trigger and screen events for one captured frame (always runs fresh screen detection). */
@@ -136,21 +395,206 @@ internal class ScenarioProcessor(
      * screen recognition calls are reused while triggers, counters, cooldowns, and actions still execute normally.
      */
     suspend fun process(screenFrame: Bitmap, frameGeneration: Long?) {
+        processWithOutcome(screenFrame, frameGeneration)
+    }
+
+    /**
+     * Evaluate one pass and return a [ProcessOutcome] indicating whether immediate repetition is
+     * required or when the scheduler may safely wake up next.
+     */
+    suspend fun processWithOutcome(screenFrame: Bitmap, frameGeneration: Long?): ProcessOutcome {
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
-            return
+            return ProcessOutcome.INDEFINITE_IDLE
         }
+
+        val reactive = reactiveState
+        if (reactive == null) {
+            progressListener?.onFrameProcessingStarted()
+            try {
+                processingState.snapshotPendingBroadcasts()
+                if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+                if (canDispatchGesture?.invoke() == false) return ProcessOutcome.IMMEDIATE
+                if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+                actionExecutor.onScenarioLoopFinished()
+            } finally {
+                progressListener?.onFrameProcessingCompleted()
+            }
+            return ProcessOutcome.IMMEDIATE
+        }
+
+        var evaluatedTriggers = 0
+        var skippedTriggers = 0
+        var evaluatedScreenEvents = 0
+        var skippedScreenEvents = 0
+        var gestureBlocked = false
 
         progressListener?.onFrameProcessingStarted()
         try {
             processingState.snapshotPendingBroadcasts()
-            if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
-            if (canDispatchGesture?.invoke() == false) return
-            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame, frameGeneration)
+            reactive.onBroadcastSnapshot(processingState.getSnapshotBroadcastActions())
+            reactive.markExpiredTimersDirty(processingState.timersState, elapsedRealtimeMs())
+
+            if (!processingState.areAllTriggerEventsDisabled()) {
+                val (eval, skip) = processTriggerEventsReactive(reactive)
+                evaluatedTriggers = eval
+                skippedTriggers = skip
+            } else {
+                skippedTriggers = reactive.graph.triggerCount
+            }
+
+            if (canDispatchGesture?.invoke() == false) {
+                gestureBlocked = true
+                return ProcessOutcome.IMMEDIATE.copy(
+                    evaluatedTriggers = evaluatedTriggers,
+                    skippedTriggers = skippedTriggers,
+                )
+            }
+
+            if (!processingState.areAllScreenEventsDisabled()) {
+                val (eval, skip) = processScreenEventsReactive(reactive, screenFrame, frameGeneration)
+                evaluatedScreenEvents = eval
+                skippedScreenEvents = skip
+            } else {
+                skippedScreenEvents = reactive.graph.screenCount
+            }
+
             actionExecutor.onScenarioLoopFinished()
         } finally {
             progressListener?.onFrameProcessingCompleted()
         }
+
+        if (gestureBlocked) return ProcessOutcome.IMMEDIATE
+        return reactive.computeNextWakeup(
+            frameGeneration = frameGeneration,
+            nowMs = elapsedRealtimeMs(),
+            nowNs = elapsedRealtimeNanos(),
+            timersState = processingState.timersState,
+            cooldownsState = processingState.cooldownState,
+            limitersState = processingState.conditionLimitersState,
+            nextUnblockTimeMs = actionExecutor.nextUnblockTimeMs(),
+        ).copy(
+            evaluatedTriggers = evaluatedTriggers,
+            evaluatedScreenEvents = evaluatedScreenEvents,
+            skippedTriggers = skippedTriggers,
+            skippedScreenEvents = skippedScreenEvents,
+        )
+    }
+
+    private suspend fun processTriggerEventsReactive(reactive: ReactiveSchedulerState): Pair<Int, Int> {
+        var evaluated = 0
+        var skipped = 0
+        val graph = reactive.graph
+        for (slot in 0 until graph.triggerCount) {
+            currentCoroutineContext().ensureActive()
+            if (!reactive.shouldEvaluateTrigger(slot)) {
+                skipped++
+                continue
+            }
+            val triggerEvent = graph.triggerEvents[slot]
+            if (triggerEvent.conditions.isEmpty()) {
+                reactive.recordTriggerEvaluated(slot, fulfilled = false)
+                skipped++
+                continue
+            }
+
+            evaluated++
+            progressListener?.onEventProcessingStarted(triggerEvent)
+            val results = conditionsVerifier.verifyConditions(
+                operator = triggerEvent.conditionOperator,
+                conditions = triggerEvent.conditions,
+            )
+            val fulfilled = results.fulfilled == true
+            val detectedAtNs = if (fulfilled) getReportSessionTimestampNs() else null
+            val conditionResults = progressListener?.let { results.getAllTriggerConditionsResults() }.orEmpty()
+            progressListener?.onEventProcessingCompleted(triggerEvent, fulfilled, conditionResults)
+            if (fulfilled) {
+                val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
+                if (executed) {
+                    processingState.invalidateConditionResults(graph.triggerConditionIds[slot])
+                }
+            }
+            reactive.recordTriggerEvaluated(slot, fulfilled = fulfilled)
+        }
+        return evaluated to skipped
+    }
+
+    private suspend fun processScreenEventsReactive(
+        reactive: ReactiveSchedulerState,
+        screenFrame: Bitmap,
+        frameGeneration: Long?,
+    ): Pair<Int, Int> {
+        var evaluated = 0
+        var skipped = 0
+        val graph = reactive.graph
+
+        reactive.beginScreenPass()
+        reactive.onFrameGeneration(frameGeneration)
+        conditionsVerifier.setFrameGeneration(frameGeneration)
+        pendingScreenFrame = screenFrame
+        activeScreenBitmap = null
+
+        try {
+            if (frameGeneration == null) ensureScreenBitmapBound()
+            for (slot in 0 until graph.screenCount) {
+                if (canDispatchGesture?.invoke() == false) {
+                    reactive.recordScreenAborted()
+                    break
+                }
+
+                val screenEvent = graph.screenEvents[slot]
+                if (!getBit(reactive.enabledScreenBits, slot) || screenEvent.conditions.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                if (processingState.isCooldownRunning(screenEvent)) {
+                    skipped++
+                    continue
+                }
+                if (reactive.canSkipCachedScreenEvent(slot, frameGeneration)) {
+                    skipped++
+                    continue
+                }
+
+                evaluated++
+                progressListener?.onEventProcessingStarted(screenEvent)
+                val results = conditionsVerifier.verifyConditions(
+                    operator = screenEvent.conditionOperator,
+                    conditions = screenEvent.conditions,
+                    eventPlan = compiledPlan.eventPlan(screenEvent.id),
+                )
+                val fulfilled = results.fulfilled == true
+                val hadIneligible = conditionsVerifier.lastVerificationHadIneligibleCondition
+                val detectedAtNs = if (fulfilled) getReportSessionTimestampNs() else null
+                val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
+                progressListener?.onEventProcessingCompleted(screenEvent, fulfilled, conditionResults)
+                if (fulfilled) {
+                    val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
+                    reactive.recordScreenFired(slot, executed = executed, cooldownMs = screenEvent.cooldownMs)
+                    if (!executed) break
+                    processingState.startCooldownIfNeeded(screenEvent)
+                    val conditionIds = graph.screenConditionIds[slot]
+                    processingState.invalidateConditionResults(conditionIds)
+                    conditionsVerifier.invalidateScreenResults(conditionIds)
+                    reactive.markScreenConditionIdsInvalidated(conditionIds)
+                    if (!screenEvent.keepDetecting) break
+                } else {
+                    reactive.recordScreenEvaluatedUnfulfilled(
+                        slot = slot,
+                        cachedGenerationActive = frameGeneration != null,
+                        hadIneligibleCondition = hadIneligible,
+                    )
+                }
+
+                currentCoroutineContext().ensureActive()
+            }
+        } finally {
+            val boundFrame = activeScreenBitmap
+            activeScreenBitmap = null
+            pendingScreenFrame = null
+            if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
+        }
+        return evaluated to skipped
     }
 
     private suspend fun processTriggerEvents() {
@@ -202,6 +646,7 @@ internal class ScenarioProcessor(
                 val results = conditionsVerifier.verifyConditions(
                     operator = screenEvent.conditionOperator,
                     conditions = screenEvent.conditions,
+                    eventPlan = compiledPlan.eventPlan(screenEvent.id),
                 )
                 val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
                 val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()

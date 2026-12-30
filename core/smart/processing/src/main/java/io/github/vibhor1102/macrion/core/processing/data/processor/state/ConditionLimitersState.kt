@@ -43,6 +43,16 @@ internal class ConditionLimitersState : IConditionLimitersState {
         return (currentTsNs - lastRun) >= minIntervalNs
     }
 
+    /** Monotonic nanosecond timestamp when this condition becomes eligible again, or null if eligible now. */
+    fun getNextEligibleNs(conditionId: Identifier, computeRate: Double, currentTsNs: Long): Long? {
+        val minIntervalNs = executionIntervalNs(computeRate) ?: return null
+        val lastRun = conditionLastRunNs[conditionId] ?: return null
+        val elapsed = currentTsNs - lastRun
+        if (elapsed >= minIntervalNs) return null
+        val remaining = minIntervalNs - elapsed
+        return if (Long.MAX_VALUE - remaining < currentTsNs) Long.MAX_VALUE else currentTsNs + remaining
+    }
+
     override fun recordConditionRun(conditionId: Identifier, currentTsNs: Long, result: ProcessedConditionResult) {
         conditionLastRunNs[conditionId] = currentTsNs
         conditionCachedResults[conditionId] = result

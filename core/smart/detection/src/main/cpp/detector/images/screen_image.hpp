@@ -28,8 +28,12 @@ namespace smartautoclicker {
 
     private:
         uint64_t frameId = 0;
+        mutable cv::Mat gray4xMat;
+        mutable bool gray4xValid = false;
 
         static cv::Mat cropMat(const cv::Mat& mat, const cv::Rect& roi);
+
+        void invalidateDerivedCaches();
 
     public:
         static bool shouldConvertGrayRoiOnly(
@@ -38,9 +42,11 @@ namespace smartautoclicker {
                 int validRoiWidth,
                 int validRoiHeight);
 
-        void processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        bool processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        void clear();
 
         [[nodiscard]] uint64_t getFrameId() const { return frameId; }
+        [[nodiscard]] const cv::Mat& getGray4x() const;
         [[nodiscard]] cv::Mat cropColor(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropGray(const cv::Rect& roi) const;
         [[nodiscard]] cv::Mat cropHsv(const cv::Rect& roi) const;
