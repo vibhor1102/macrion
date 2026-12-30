@@ -23,6 +23,7 @@
 #include <limits>
 
 #include "text_matching_result.hpp"
+#include "hud_numeric_fast_path.hpp"
 #include "ocr_number_parser.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
@@ -65,6 +66,10 @@ namespace smartautoclicker {
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
+        /** Opt-in approximate HUD numeric glyph cache (disabled by default, isolated from ocrRoiCache). */
+        bool hudNumericFastPathEnabled = false;
+        HudNumericRoiCache hudNumericRoiCache;
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
@@ -111,6 +116,12 @@ namespace smartautoclicker {
     public:
         /** Resets the matcher state for a new search. */
         void clearResults();
+        void setHudNumericFastPathEnabled(bool enabled) {
+            hudNumericFastPathEnabled = enabled;
+            if (!enabled) hudNumericRoiCache.clear();
+        }
+        [[nodiscard]] bool isHudNumericFastPathEnabled() const { return hudNumericFastPathEnabled; }
+        void clearHudNumericBanks() { hudNumericRoiCache.clear(); }
         [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
 
         /**
