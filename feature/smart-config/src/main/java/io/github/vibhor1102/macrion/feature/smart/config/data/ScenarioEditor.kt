@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.EditorReactiveOptimizations
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.EventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.ScreenEventsEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.events.TriggerEventsEditor
@@ -77,9 +78,20 @@ internal class ScenarioEditor {
 
     val allEditedEvents: Flow<List<Event>> =
         combine(imageEventsEditor.allEditedItems, triggerEventsEditor.allEditedItems) { imageEvent, triggerEvents ->
-            buildList {
-                addAll(imageEvent)
-                addAll(triggerEvents)
+            if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+                when {
+                    triggerEvents.isEmpty() -> imageEvent
+                    imageEvent.isEmpty() -> triggerEvents
+                    else -> ArrayList<Event>(imageEvent.size + triggerEvents.size).apply {
+                        addAll(imageEvent)
+                        addAll(triggerEvents)
+                    }
+                }
+            } else {
+                buildList {
+                    addAll(imageEvent)
+                    addAll(triggerEvents)
+                }
             }
         }
 
@@ -169,9 +181,23 @@ internal class ScenarioEditor {
         val before = getScreenEvents()
         update()
         val scenario = _editedScenario.value ?: return
-        val layout = reconcileEventLayout(before, scenario.folders, getScreenEvents())
-        imageEventsEditor.updateList(layout.events)
-        _editedScenario.value = scenario.copy(folders = layout.folders)
+        val after = getScreenEvents()
+        val layout = reconcileEventLayout(before, scenario.folders, after)
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            if (layout.events !== after) {
+                val samePriorities = layout.events.size == after.size &&
+                    layout.events.indices.all { i -> layout.events[i] === after[i] }
+                if (!samePriorities && layout.events != after) {
+                    imageEventsEditor.updateList(layout.events)
+                }
+            }
+            if (layout.folders != scenario.folders) {
+                _editedScenario.value = scenario.copy(folders = layout.folders)
+            }
+        } else {
+            imageEventsEditor.updateList(layout.events)
+            _editedScenario.value = scenario.copy(folders = layout.folders)
+        }
     }
 
     fun isReferenced(event: Event): Boolean = getAllEditedEvents().any { other ->

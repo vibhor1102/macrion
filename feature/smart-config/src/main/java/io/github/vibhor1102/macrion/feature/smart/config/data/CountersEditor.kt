@@ -17,6 +17,8 @@
 package io.github.vibhor1102.macrion.feature.smart.config.data
 
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.EditorReactiveOptimizations
+import io.github.vibhor1102.macrion.feature.smart.config.data.base.IncrementalListStateTracker
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 
 import kotlinx.coroutines.flow.Flow
@@ -27,12 +29,22 @@ import kotlinx.coroutines.flow.update
 
 internal class CountersEditor {
 
+    private val incrementalTracker = IncrementalListStateTracker<Counter, Unit>(
+        canBeEmpty = true,
+        itemCanBeSaved = { item, _ -> item?.isComplete() ?: false },
+        parentAffectsValidity = { _, _ -> false },
+    )
+
     private val referenceList: MutableStateFlow<List<Counter>?> = MutableStateFlow(null)
 
     private val _editedList: MutableStateFlow<List<Counter>?> = MutableStateFlow(null)
     val editedList: StateFlow<List<Counter>?> = _editedList
 
     val listState: Flow<EditedListState<Counter>> = combine(referenceList, _editedList) { ref, edit ->
+        if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
+            return@combine incrementalTracker.compute(ref, edit, Unit)
+        }
+
         val hasChanged =
             if (ref == null || edit == null) false
             else ref != edit
