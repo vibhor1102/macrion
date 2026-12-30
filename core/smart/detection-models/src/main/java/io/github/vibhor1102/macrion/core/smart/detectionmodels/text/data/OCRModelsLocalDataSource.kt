@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -49,18 +50,24 @@ internal class OCRModelLocalDataSource @Inject constructor(
     private val refresh: MutableSharedFlow<Unit> = MutableSharedFlow(replay = 1)
 
     val recognitionModelsFiles: Flow<Map<OCRAlphabet, String>> = refresh
-        .onStart { emit(Unit) }
+        .onStart {
+            defaultModelsInstallation.start()
+            emit(Unit)
+        }
         .map { listRecognitionModels() }
         .flowOn(ioDispatcher)
 
 
-    private val defaultModelsInstallation = coroutineScopeIo.launch {
+    private val defaultModelsInstallation = coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
         storage.awaitStagingCleanup()
         ensureDefaultModelsExtracted(context)
         refresh.emit(Unit)
     }
 
-    suspend fun awaitDefaultModels() = defaultModelsInstallation.join()
+    suspend fun awaitDefaultModels() {
+        defaultModelsInstallation.start()
+        defaultModelsInstallation.join()
+    }
 
     fun refreshModelsFiles() {
         coroutineScopeIo.launch {

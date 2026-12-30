@@ -45,11 +45,13 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingReposit
 import io.github.vibhor1102.macrion.localservice.LocalService
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
-import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileSelectionStore
 
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.FileDescriptor
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /**
@@ -71,24 +73,30 @@ import javax.inject.Inject
 class SmartAutoClickerService : AccessibilityService() {
 
     @Inject lateinit var localServiceConnection: LocalAccessibilityServiceConnection
-    @Inject lateinit var overlayManager: OverlayManager
-    @Inject lateinit var displayConfigManager: DisplayConfigManager
-    @Inject lateinit var smartProcessingRepository: SmartProcessingRepository
-    @Inject lateinit var smartRepository: IRepository
-    @Inject lateinit var simpleRepository: IDumbRepository
-    @Inject lateinit var dumbEngine: DumbEngine
-    @Inject lateinit var bitmapManager: BitmapRepository
-    @Inject lateinit var qualityRepository: QualityRepository
-    @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
-    @Inject lateinit var settingsRepository: SettingsRepository
-    @Inject lateinit var externalLaunchRepository: ExternalLaunchRepository
-    @Inject lateinit var quickSettingsTileRepository: QuickSettingsTileRepository
+    @Inject lateinit var overlayManager: Lazy<OverlayManager>
+    @Inject lateinit var displayConfigManager: Lazy<DisplayConfigManager>
+    @Inject lateinit var smartProcessingRepository: Lazy<SmartProcessingRepository>
+    @Inject lateinit var smartRepository: Lazy<IRepository>
+    @Inject lateinit var simpleRepository: Lazy<IDumbRepository>
+    @Inject lateinit var dumbEngine: Lazy<DumbEngine>
+    @Inject lateinit var bitmapManager: Lazy<BitmapRepository>
+    @Inject lateinit var qualityRepository: Lazy<QualityRepository>
+    @Inject lateinit var qualityMetricsMonitor: Lazy<QualityMetricsMonitor>
+    @Inject lateinit var settingsRepository: Lazy<SettingsRepository>
+    @Inject lateinit var externalLaunchRepository: Lazy<ExternalLaunchRepository>
+    @Inject lateinit var quickSettingsTileSelectionStore: Lazy<QuickSettingsTileSelectionStore>
     @Inject lateinit var appComponentsProvider: AppComponentsProvider
-    @Inject lateinit var actionExecutor: AndroidActionExecutor
-    @Inject lateinit var debuggingRepository: DebuggingRepository
-    @Inject lateinit var tutorialRepository: TutorialRepository
+    @Inject lateinit var actionExecutor: Lazy<AndroidActionExecutor>
+    @Inject lateinit var debuggingRepository: Lazy<DebuggingRepository>
+    @Inject lateinit var tutorialRepository: Lazy<TutorialRepository>
 
     private var localSession: LocalService? = null
+    private var actionExecutorInitialized = false
+    private var displayMonitoringActive = false
+    private var foregroundStarted = false
+    private var hasActivatedScenario = false
+    private var smartActivated = false
+    private var dumbActivated = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -97,37 +105,40 @@ class SmartAutoClickerService : AccessibilityService() {
         if (previousSession != null && previousSession === localSession) return
         if (previousSession != null) {
             releaseConnection(previousSession)
-        } else if (!overlayManager.isEmpty() || smartProcessingRepository.scenarioId.value != null ||
-            !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized()
+        } else if (hasEverActivatedScenario.get() && (
+            !overlayManager.get().isEmpty() || smartProcessingRepository.get().scenarioId.value != null ||
+                !smartProcessingRepository.get().isFullyStopped() || dumbEngine.get().isInitialized()
+            )
         ) {
             // A service can disappear while the process and its singleton engines survive.
             Log.w(TAG, "Resetting stale scenario state after accessibility service reconnect")
-            cleanup("release Simple processing", dumbEngine::release)
-            cleanup("close scenario overlays") { overlayManager.closeAll(this) }
-            cleanup("stop screen capture", smartProcessingRepository::stopScreenRecord)
-            releaseLocalScenarioResources()
+            cleanup("release Simple processing") { dumbEngine.get().release() }
+            cleanup("close scenario overlays") { overlayManager.get().closeAll(this) }
+            cleanup("stop screen capture") { smartProcessingRepository.get().stopScreenRecord() }
+            releaseLocalScenarioResources(forceAll = true)
         }
 
-        qualityMetricsMonitor.onServiceConnected()
-        actionExecutor.init(this) { service ->
-            // Do not retain this service through the singleton executor's failure callback.
-            (service as SmartAutoClickerService).onGestureExecutionFailed()
-        }
+        qualityMetricsMonitor.get().onServiceConnected()
 
-        val session = LocalService(
+        val session = LocalService.lazy(
             context = this,
-            overlayManager = overlayManager,
+            overlayManager = overlayManager::get,
             appComponentsProvider = appComponentsProvider,
-            smartProcessingRepository = smartProcessingRepository,
-            smartRepository = smartRepository,
-            simpleRepository = simpleRepository,
-            dumbEngine = dumbEngine,
-            settingsRepository = settingsRepository,
-            debuggingRepository = debuggingRepository,
-            tutorialRepository = tutorialRepository,
+            smartProcessingRepository = smartProcessingRepository::get,
+            smartRepository = smartRepository::get,
+            simpleRepository = simpleRepository::get,
+            dumbEngine = dumbEngine::get,
+            settingsRepository = settingsRepository::get,
+            debuggingRepository = debuggingRepository::get,
+            tutorialRepository = tutorialRepository::get,
+            hasEverActivatedSmart = hasEverActivatedSmart::get,
+            hasEverActivatedDumb = hasEverActivatedDumb::get,
+            hasEverActivatedOverlay = hasEverActivatedScenario::get,
             onStart = ::onLocalServiceStarted,
             onScenarioChanged = ::onLocalScenarioChanged,
-            onScenarioStateChanged = externalLaunchRepository::notifyScenarioStateChanged,
+            onScenarioStateChanged = {
+                if (hasActivatedScenario) externalLaunchRepository.get().notifyScenarioStateChanged()
+            },
             onStop = ::releaseLocalScenarioResources,
             onAccessibilityLoss = ::releaseLocalScenarioResources,
         )
@@ -135,9 +146,22 @@ class SmartAutoClickerService : AccessibilityService() {
         localServiceConnection.onAccessibilityServiceStarted(session)
     }
 
+    private fun ensureActionExecutorInitialized() {
+        if (actionExecutorInitialized) return
+        actionExecutorInitialized = true
+        actionExecutor.get().init(this) { service ->
+            // Do not retain this service through the singleton executor's failure callback.
+            (service as SmartAutoClickerService).onGestureExecutionFailed()
+        }
+    }
+
     private fun onGestureExecutionFailed() {
-        if (smartProcessingRepository.isDetectionActive()) smartProcessingRepository.stopDetection()
-        if (dumbEngine.isRunning.value) dumbEngine.stopDumbScenario()
+        if (smartActivated && smartProcessingRepository.get().isDetectionActive()) {
+            smartProcessingRepository.get().stopDetection()
+        }
+        if (dumbActivated && dumbEngine.get().isRunning.value) {
+            dumbEngine.get().stopDumbScenario()
+        }
         Toast.makeText(
             this,
             io.github.vibhor1102.macrion.core.ui.R.string.message_gesture_execution_paused,
@@ -168,30 +192,59 @@ class SmartAutoClickerService : AccessibilityService() {
         if (!localServiceConnection.onAccessibilityServiceStopped(session)) return
 
         cleanup("shut down the accessibility session", session::shutdownForAccessibilityLoss)
-        cleanup("publish the disconnected state", externalLaunchRepository::notifyScenarioStateChanged)
-        cleanup("record accessibility disconnect", qualityMetricsMonitor::onServiceUnbind)
-        cleanup("clear the Android action executor", actionExecutor::clear)
+        if (hasActivatedScenario) {
+            cleanup("publish the disconnected state") { externalLaunchRepository.get().notifyScenarioStateChanged() }
+        }
+        cleanup("record accessibility disconnect") { qualityMetricsMonitor.get().onServiceUnbind() }
+        if (actionExecutorInitialized) {
+            actionExecutorInitialized = false
+            cleanup("clear the Android action executor") { actionExecutor.get().clear() }
+        }
     }
 
     private fun onLocalServiceStarted(scenarioId: Long, isSmart: Boolean, serviceNotification: Notification?) {
-        qualityMetricsMonitor.onServiceForegroundStart()
+        hasEverActivatedScenario.set(true)
+        hasActivatedScenario = true
+        if (isSmart) {
+            hasEverActivatedSmart.set(true)
+            smartActivated = true
+        } else {
+            hasEverActivatedDumb.set(true)
+            dumbActivated = true
+        }
+        foregroundStarted = true
+        ensureActionExecutorInitialized()
+        qualityMetricsMonitor.get().onServiceForegroundStart()
 
         serviceNotification?.let {
             startForegroundMediaProjectionServiceCompat(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, it)
         }
         requestFilterKeyEvents(true)
 
-        displayConfigManager.startMonitoring(this)
-        if (isSmart) quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
+        displayMonitoringActive = true
+        displayConfigManager.get().startMonitoring(this)
+        if (isSmart) quickSettingsTileSelectionStore.get().rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
 
-    private fun releaseLocalScenarioResources() {
-        cleanup("record the end of the foreground session", qualityMetricsMonitor::onServiceForegroundEnd)
-        cleanup("reset Android actions", actionExecutor::resetState)
+    private fun releaseLocalScenarioResources() = releaseLocalScenarioResources(forceAll = false)
+
+    private fun releaseLocalScenarioResources(forceAll: Boolean) {
+        if (forceAll || foregroundStarted) {
+            foregroundStarted = false
+            cleanup("record the end of the foreground session") { qualityMetricsMonitor.get().onServiceForegroundEnd() }
+        }
+        if (forceAll || actionExecutorInitialized) {
+            cleanup("reset Android actions") { actionExecutor.get().resetState() }
+        }
         cleanup("release key filtering") { requestFilterKeyEvents(false) }
         cleanup("stop the foreground service") { stopForeground(STOP_FOREGROUND_REMOVE) }
-        cleanup("stop display monitoring", displayConfigManager::stopMonitoring)
-        cleanup("clear cached bitmaps", bitmapManager::clearCache)
+        if (forceAll || displayMonitoringActive) {
+            displayMonitoringActive = false
+            cleanup("stop display monitoring") { displayConfigManager.get().stopMonitoring() }
+        }
+        if (forceAll || smartActivated) {
+            cleanup("clear cached bitmaps") { bitmapManager.get().clearCache() }
+        }
     }
 
     private inline fun cleanup(description: String, action: () -> Unit) {
@@ -203,7 +256,7 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun onLocalScenarioChanged(scenarioId: Long, isSmart: Boolean) {
-        quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
+        quickSettingsTileSelectionStore.get().rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
 
     @Suppress("DEPRECATION")
@@ -218,13 +271,20 @@ class SmartAutoClickerService : AccessibilityService() {
             TRIM_MEMORY_MODERATE,
             TRIM_MEMORY_COMPLETE -> {
                 Log.i(TAG, "Trimming memory, level=$level")
-                bitmapManager.clearCache()
+                if (smartActivated) {
+                    bitmapManager.get().clearCache()
+                }
             }
         }
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean =
-        localSession?.takeIf { it === localServiceConnection.getLocalService() }?.onKeyEvent(event) ?: super.onKeyEvent(event)
+        if (hasActivatedScenario) {
+            localSession?.takeIf { it === localServiceConnection.getLocalService() }?.onKeyEvent(event)
+                ?: super.onKeyEvent(event)
+        } else {
+            super.onKeyEvent(event)
+        }
 
     /**
      * Dump the state of the service via adb.
@@ -236,19 +296,34 @@ class SmartAutoClickerService : AccessibilityService() {
         writer.append("* SmartAutoClickerService:").println()
         writer.append(Dumpable.DUMP_DISPLAY_TAB)
             .append("- isStarted=").append("${localServiceConnection.isServiceStarted()}; ")
+            .append("hasActivatedScenario=$hasActivatedScenario; ")
             .println()
 
-        displayConfigManager.dump(writer)
-        bitmapManager.dump(writer)
-        overlayManager.dump(writer)
-        smartProcessingRepository.dump(writer)
-        dumbEngine.dump(writer)
-        actionExecutor.dump(writer)
-        qualityRepository.dump(writer)
+        if (!hasEverActivatedScenario.get()) {
+            writer.append(Dumpable.DUMP_DISPLAY_TAB)
+                .append("- scenario subsystems: not initialized (idle)")
+                .println()
+            return
+        }
+
+        displayConfigManager.get().dump(writer)
+        if (smartActivated) bitmapManager.get().dump(writer)
+        overlayManager.get().dump(writer)
+        if (smartActivated) smartProcessingRepository.get().dump(writer)
+        if (dumbActivated) dumbEngine.get().dump(writer)
+        if (actionExecutorInitialized) actionExecutor.get().dump(writer)
+        qualityRepository.get().dump(writer)
     }
 
     override fun onInterrupt() { /* Unused */ }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) { /* Unused */ }
+
+    companion object {
+        /** Tracks whether any scenario has been activated in this OS process so idle reconnects skip eager engine checks. */
+        internal val hasEverActivatedScenario = AtomicBoolean(false)
+        internal val hasEverActivatedSmart = AtomicBoolean(false)
+        internal val hasEverActivatedDumb = AtomicBoolean(false)
+    }
 }
 
 /** Tag for the logs. */

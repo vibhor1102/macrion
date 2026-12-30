@@ -65,23 +65,114 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-class LocalService(
+class LocalService private constructor(
     private val context: Context,
-    private val overlayManager: OverlayManager,
+    private val overlayManagerCap: LazyCapability<OverlayManager>,
     private val appComponentsProvider: AppComponentsProvider,
-    private val settingsRepository: SettingsRepository,
-    private val smartRepository: IRepository,
-    private val simpleRepository: IDumbRepository,
-    private val smartProcessingRepository: SmartProcessingRepository,
-    private val dumbEngine: DumbEngine,
-    private val tutorialRepository: TutorialRepository,
-    private val debuggingRepository: DebuggingRepository,
+    private val settingsRepositoryCap: LazyCapability<SettingsRepository>,
+    private val smartRepositoryCap: LazyCapability<IRepository>,
+    private val simpleRepositoryCap: LazyCapability<IDumbRepository>,
+    private val smartProcessingRepositoryCap: LazyCapability<SmartProcessingRepository>,
+    private val dumbEngineCap: LazyCapability<DumbEngine>,
+    private val tutorialRepositoryCap: LazyCapability<TutorialRepository>,
+    private val debuggingRepositoryCap: LazyCapability<DebuggingRepository>,
+    private val hasEverActivatedSmart: () -> Boolean,
+    private val hasEverActivatedDumb: () -> Boolean,
+    private val hasEverActivatedOverlay: () -> Boolean,
     private val onStart: (scenarioId: Long, isSmart: Boolean, foregroundNotification: Notification?) -> Unit,
     private val onScenarioChanged: (scenarioId: Long, isSmart: Boolean) -> Unit,
     private val onScenarioStateChanged: () -> Unit,
     private val onStop: () -> Unit,
     private val onAccessibilityLoss: () -> Unit,
 ) : LocalAccessibilityService {
+
+    constructor(
+        context: Context,
+        overlayManager: OverlayManager,
+        appComponentsProvider: AppComponentsProvider,
+        settingsRepository: SettingsRepository,
+        smartRepository: IRepository,
+        simpleRepository: IDumbRepository,
+        smartProcessingRepository: SmartProcessingRepository,
+        dumbEngine: DumbEngine,
+        tutorialRepository: TutorialRepository,
+        debuggingRepository: DebuggingRepository,
+        onStart: (scenarioId: Long, isSmart: Boolean, foregroundNotification: Notification?) -> Unit,
+        onScenarioChanged: (scenarioId: Long, isSmart: Boolean) -> Unit,
+        onScenarioStateChanged: () -> Unit,
+        onStop: () -> Unit,
+        onAccessibilityLoss: () -> Unit,
+    ) : this(
+        context = context,
+        overlayManagerCap = LazyCapability.eager(overlayManager),
+        appComponentsProvider = appComponentsProvider,
+        settingsRepositoryCap = LazyCapability.eager(settingsRepository),
+        smartRepositoryCap = LazyCapability.eager(smartRepository),
+        simpleRepositoryCap = LazyCapability.eager(simpleRepository),
+        smartProcessingRepositoryCap = LazyCapability.eager(smartProcessingRepository),
+        dumbEngineCap = LazyCapability.eager(dumbEngine),
+        tutorialRepositoryCap = LazyCapability.eager(tutorialRepository),
+        debuggingRepositoryCap = LazyCapability.eager(debuggingRepository),
+        hasEverActivatedSmart = { true },
+        hasEverActivatedDumb = { true },
+        hasEverActivatedOverlay = { true },
+        onStart = onStart,
+        onScenarioChanged = onScenarioChanged,
+        onScenarioStateChanged = onScenarioStateChanged,
+        onStop = onStop,
+        onAccessibilityLoss = onAccessibilityLoss,
+    )
+
+    companion object {
+        fun lazy(
+            context: Context,
+            overlayManager: () -> OverlayManager,
+            appComponentsProvider: AppComponentsProvider,
+            settingsRepository: () -> SettingsRepository,
+            smartRepository: () -> IRepository,
+            simpleRepository: () -> IDumbRepository,
+            smartProcessingRepository: () -> SmartProcessingRepository,
+            dumbEngine: () -> DumbEngine,
+            tutorialRepository: () -> TutorialRepository,
+            debuggingRepository: () -> DebuggingRepository,
+            hasEverActivatedSmart: () -> Boolean = { false },
+            hasEverActivatedDumb: () -> Boolean = { false },
+            hasEverActivatedOverlay: () -> Boolean = { false },
+            onStart: (scenarioId: Long, isSmart: Boolean, foregroundNotification: Notification?) -> Unit,
+            onScenarioChanged: (scenarioId: Long, isSmart: Boolean) -> Unit,
+            onScenarioStateChanged: () -> Unit,
+            onStop: () -> Unit,
+            onAccessibilityLoss: () -> Unit,
+        ): LocalService = LocalService(
+            context = context,
+            overlayManagerCap = LazyCapability(overlayManager),
+            appComponentsProvider = appComponentsProvider,
+            settingsRepositoryCap = LazyCapability(settingsRepository),
+            smartRepositoryCap = LazyCapability(smartRepository),
+            simpleRepositoryCap = LazyCapability(simpleRepository),
+            smartProcessingRepositoryCap = LazyCapability(smartProcessingRepository),
+            dumbEngineCap = LazyCapability(dumbEngine),
+            tutorialRepositoryCap = LazyCapability(tutorialRepository),
+            debuggingRepositoryCap = LazyCapability(debuggingRepository),
+            hasEverActivatedSmart = hasEverActivatedSmart,
+            hasEverActivatedDumb = hasEverActivatedDumb,
+            hasEverActivatedOverlay = hasEverActivatedOverlay,
+            onStart = onStart,
+            onScenarioChanged = onScenarioChanged,
+            onScenarioStateChanged = onScenarioStateChanged,
+            onStop = onStop,
+            onAccessibilityLoss = onAccessibilityLoss,
+        )
+    }
+
+    private val overlayManager: OverlayManager get() = overlayManagerCap.value
+    private val settingsRepository: SettingsRepository get() = settingsRepositoryCap.value
+    private val smartRepository: IRepository get() = smartRepositoryCap.value
+    private val simpleRepository: IDumbRepository get() = simpleRepositoryCap.value
+    private val smartProcessingRepository: SmartProcessingRepository get() = smartProcessingRepositoryCap.value
+    private val dumbEngine: DumbEngine get() = dumbEngineCap.value
+    private val tutorialRepository: TutorialRepository get() = tutorialRepositoryCap.value
+    private val debuggingRepository: DebuggingRepository get() = debuggingRepositoryCap.value
 
     /** Scope for this LocalService. */
     private val serviceScope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -90,14 +181,23 @@ class LocalService(
     /** Changes for every service start so stale picker work cannot affect a later session. */
     private var nextServiceSessionId: Long = 0L
 
-    private val smartPlayback = SmartPlaybackCoordinator(
-        context = context,
-        scope = serviceScope,
-        processing = smartProcessingRepository,
-        debugging = debuggingRepository,
-        overlays = overlayManager,
-        activeSessionId = ::activeSmartSessionId,
-    )
+    private var stateObserverJob: Job? = null
+    private var overlayTopObserverJob: Job? = null
+    private var observingSmart: Boolean = false
+    private var observingDumb: Boolean = false
+
+    private val smartPlayback: SmartPlaybackCoordinator by lazy {
+        smartPlaybackInitialized = true
+        SmartPlaybackCoordinator(
+            context = context,
+            scope = serviceScope,
+            processing = smartProcessingRepository,
+            debugging = debuggingRepository,
+            overlays = overlayManager,
+            activeSessionId = ::activeSmartSessionId,
+        )
+    }
+    private var smartPlaybackInitialized = false
 
     private val smartScenarioSwitcher: SmartScenarioSwitcher by lazy {
         SmartScenarioSwitcher(
@@ -113,13 +213,14 @@ class LocalService(
 
     /** Controls the notifications for the foreground service. */
     private val notificationController: ServiceNotificationController by lazy {
+        notificationControllerInitialized = true
         ServiceNotificationController(
             context = context,
             appComponentsProvider = appComponentsProvider,
             settingsRepository = settingsRepository,
             listener = object : ServiceNotificationListener {
                 override fun onPlay() = play()
-                override fun onPause()= pause()
+                override fun onPause() = pause()
                 override fun onShow() = showMenu()
                 override fun onHide() = hideMenu()
                 override fun onStop() = stopScenario()
@@ -131,6 +232,7 @@ class LocalService(
             }
         )
     }
+    private var notificationControllerInitialized = false
 
     /** State of this LocalService. */
     @Volatile private var state: LocalServiceState = LocalServiceState(sessionId = 0L)
@@ -142,34 +244,59 @@ class LocalService(
         state.takeIf { it.isSmartLoaded }?.sessionId
 
     override fun isSmartScreenRecordActive(): Boolean =
-        state.isStarted && state.isSmartLoaded && smartProcessingRepository.isScreenRecordActive()
+        state.isStarted && state.isSmartLoaded &&
+            smartProcessingRepositoryCap.isInitialized && smartProcessingRepository.isScreenRecordActive()
 
     override fun getSmartScenarioId(): Long? =
-        if (state.isSmartLoaded) smartProcessingRepository.scenarioId.value?.databaseId else null
+        if (state.isSmartLoaded && smartProcessingRepositoryCap.isInitialized) {
+            smartProcessingRepository.scenarioId.value?.databaseId
+        } else null
 
     override fun getDumbScenarioId(): Long? =
         (state.loadedScenario as? LoadedScenario.Simple)?.scenarioId
 
     override fun isScenarioRunning(): Boolean =
-        dumbEngine.isRunning.value || smartProcessingRepository.isDetectionActive()
+        (dumbEngineCap.isInitialized && dumbEngine.isRunning.value) ||
+            (smartProcessingRepositoryCap.isInitialized && smartProcessingRepository.isDetectionActive())
 
-    init {
-        combine(
-            dumbEngine.isRunning,
-            smartProcessingRepository.detectionState,
+    private fun ensureObservers(includeSmart: Boolean, includeDumb: Boolean) {
+        if (overlayTopObserverJob == null) {
+            overlayTopObserverJob = overlayManager.backStackTopFlow
+                .onEach { onScenarioStateChanged() }
+                .launchIn(serviceScope)
+        }
+
+        if (stateObserverJob != null && includeSmart == observingSmart && includeDumb == observingDumb) return
+
+        observingSmart = includeSmart
+        observingDumb = includeDumb
+        stateObserverJob?.cancel()
+
+        val dumbFlow = if (observingDumb) dumbEngine.isRunning else kotlinx.coroutines.flow.flowOf(false)
+        val smartFlow = if (observingSmart) smartProcessingRepository.detectionState else kotlinx.coroutines.flow.flowOf(DetectionState.INACTIVE)
+        stateObserverJob = combine(
+            dumbFlow,
+            smartFlow,
             overlayManager.isStackHidden,
         ) { dumbIsRunning, smartState, isStackHidden ->
-            notificationController.updateNotification(
-                context,
-                isRunning = dumbIsRunning || smartState == DetectionState.DETECTING,
-                isMenuVisible = !isStackHidden,
-            )
+            if (notificationControllerInitialized) {
+                notificationController.updateNotification(
+                    context,
+                    isRunning = dumbIsRunning || smartState == DetectionState.DETECTING,
+                    isMenuVisible = !isStackHidden,
+                )
+            }
             onScenarioStateChanged()
         }.launchIn(serviceScope)
+    }
 
-        overlayManager.backStackTopFlow
-            .onEach { onScenarioStateChanged() }
-            .launchIn(serviceScope)
+    private fun cancelObservers() {
+        stateObserverJob?.cancel()
+        stateObserverJob = null
+        overlayTopObserverJob?.cancel()
+        overlayTopObserverJob = null
+        observingSmart = false
+        observingDumb = false
     }
 
     override fun launchDumbScenario(scenarioId: Long): Boolean =
@@ -191,6 +318,7 @@ class LocalService(
                 return@startScenarioSession
             }
             dumbEngine.init(scenarioId)
+            ensureObservers(includeSmart = false, includeDumb = true)
             cleanupStep("remember the loaded Simple scenario") { onScenarioChanged(scenarioId, false) }
         }
 
@@ -244,6 +372,7 @@ class LocalService(
         )
 
         smartProcessingRepository.setScenarioId(scenario.id, markAsUsed = true)
+        ensureObservers(includeSmart = true, includeDumb = false)
 
         if (!overlayManager.navigateToRoot(context, mainMenu)) {
             stopFailedStartup(sessionId)
@@ -296,14 +425,18 @@ class LocalService(
         return true
     }
 
-    private fun isCleanForFreshLaunch(): Boolean =
-        canLaunchFreshScenario(
+    private fun isCleanForFreshLaunch(): Boolean {
+        val checkOverlay = overlayManagerCap.isInitialized || hasEverActivatedOverlay()
+        val checkSmart = smartProcessingRepositoryCap.isInitialized || hasEverActivatedSmart()
+        val checkDumb = dumbEngineCap.isInitialized || hasEverActivatedDumb()
+        return canLaunchFreshScenario(
             isServiceStarted = state.isStarted,
-            isOverlayStackEmpty = overlayManager.isEmpty(),
-            isScreenRecordActive = !smartProcessingRepository.isFullyStopped(),
-            hasSmartScenario = smartProcessingRepository.scenarioId.value != null,
-            hasDumbScenario = dumbEngine.isInitialized(),
+            isOverlayStackEmpty = !checkOverlay || overlayManager.isEmpty(),
+            isScreenRecordActive = checkSmart && !smartProcessingRepository.isFullyStopped(),
+            hasSmartScenario = checkSmart && smartProcessingRepository.scenarioId.value != null,
+            hasDumbScenario = checkDumb && dumbEngine.isInitialized(),
         )
+    }
 
     override fun stopScenario() = stopScenario(state.sessionId)
 
@@ -412,25 +545,35 @@ class LocalService(
         try {
             val closedScenario = state.loadedScenario
             state = state.copy(loadedScenario = null)
-            smartPlayback.cancelPendingRequests()
+            if (smartPlaybackInitialized) smartPlayback.cancelPendingRequests()
             cleanupStep("publish stopped scenario state", onScenarioStateChanged)
 
             startJob?.cancelAndJoin()
             startJob = null
 
             releaseScenarioEnginesAndOverlay()
+            cancelObservers()
             if (closedScenario is LoadedScenario.Smart) notifySmartScenarioClosed(closedScenario.scenarioId)
             cleanupStep("release service resources", onStop)
-            cleanupStep("release foreground notification") { notificationController.destroyNotification() }
+            if (notificationControllerInitialized) {
+                cleanupStep("release foreground notification") { notificationController.destroyNotification() }
+            }
 
-            return withTimeoutOrNull(SCENARIO_STOP_TIMEOUT_MS) {
-                combine(
-                    smartProcessingRepository.detectionState,
-                    overlayManager.backStackTopFlow,
-                ) { detectionState, topOverlay ->
-                    detectionState == DetectionState.INACTIVE && topOverlay == null
-                }.first { it }
-            } == true && isCleanForFreshLaunch()
+            return if (!overlayManagerCap.isInitialized && !smartProcessingRepositoryCap.isInitialized) {
+                isCleanForFreshLaunch()
+            } else {
+                withTimeoutOrNull(SCENARIO_STOP_TIMEOUT_MS) {
+                    val detectionFlow = if (smartProcessingRepositoryCap.isInitialized) {
+                        smartProcessingRepository.detectionState
+                    } else kotlinx.coroutines.flow.flowOf(DetectionState.INACTIVE)
+                    val topOverlayFlow = if (overlayManagerCap.isInitialized) {
+                        overlayManager.backStackTopFlow
+                    } else kotlinx.coroutines.flow.flowOf(null)
+                    combine(detectionFlow, topOverlayFlow) { detectionState, topOverlay ->
+                        detectionState == DetectionState.INACTIVE && topOverlay == null
+                    }.first { it }
+                } == true && isCleanForFreshLaunch()
+            }
         } finally {
             isStopping = false
         }
@@ -446,18 +589,24 @@ class LocalService(
      * synchronously before cancelling the scope.
      */
     override fun shutdownForAccessibilityLoss() {
-        val hadSession = state.isStarted || !overlayManager.isEmpty() ||
-            smartProcessingRepository.scenarioId.value != null ||
-            smartProcessingRepository.isScreenRecordActive() || dumbEngine.isInitialized()
+        val hadSession = state.isStarted ||
+            (overlayManagerCap.isInitialized && !overlayManager.isEmpty()) ||
+            (smartProcessingRepositoryCap.isInitialized && (
+                smartProcessingRepository.scenarioId.value != null ||
+                    smartProcessingRepository.isScreenRecordActive()
+                )) ||
+            (dumbEngineCap.isInitialized && dumbEngine.isInitialized())
 
         state = LocalServiceState(sessionId = ++nextServiceSessionId)
         startJob?.cancel()
         startJob = null
-        smartPlayback.cancelPendingRequests()
+        if (smartPlaybackInitialized) smartPlayback.cancelPendingRequests()
 
         try {
             releaseScenarioEnginesAndOverlay()
-            cleanupStep("release foreground notification") { notificationController.destroyNotification() }
+            if (notificationControllerInitialized) {
+                cleanupStep("release foreground notification") { notificationController.destroyNotification() }
+            }
             if (hadSession) cleanupStep("release service resources", onAccessibilityLoss)
             cleanupStep("publish stopped scenario state", onScenarioStateChanged)
         } finally {
@@ -466,9 +615,15 @@ class LocalService(
     }
 
     private fun releaseScenarioEnginesAndOverlay() {
-        cleanupStep("release Simple processing", dumbEngine::release)
-        cleanupStep("close scenario overlays") { overlayManager.closeAll(context) }
-        cleanupStep("stop screen capture", smartProcessingRepository::stopScreenRecord)
+        if (dumbEngineCap.isInitialized) {
+            cleanupStep("release Simple processing", dumbEngine::release)
+        }
+        if (overlayManagerCap.isInitialized) {
+            cleanupStep("close scenario overlays") { overlayManager.closeAll(context) }
+        }
+        if (smartProcessingRepositoryCap.isInitialized) {
+            cleanupStep("stop screen capture", smartProcessingRepository::stopScreenRecord)
+        }
     }
 
     private inline fun cleanupStep(description: String, cleanup: () -> Unit) {
@@ -483,6 +638,7 @@ class LocalService(
 
     internal fun onKeyEvent(event: KeyEvent?): Boolean {
         event ?: return false
+        if (!overlayManagerCap.isInitialized) return false
         return overlayManager.propagateKeyEvent(event)
     }
 
@@ -506,7 +662,7 @@ class LocalService(
     override fun runCurrentScenario() {
         val sessionId = state.sessionId
         serviceScope.launch {
-            if (state.sessionId != sessionId) return@launch
+            if (state.sessionId != sessionId || !state.isStarted) return@launch
             if (!canRunCurrentScenario(
                     isLoaded = state.isStarted,
                     isRunning = isScenarioRunning(),
@@ -527,10 +683,11 @@ class LocalService(
         val sessionId = state.sessionId
         serviceScope.launch {
             if (state.sessionId != sessionId) return@launch
-            smartPlayback.cancelPendingStart()
+            if (smartPlaybackInitialized) smartPlayback.cancelPendingStart()
             when {
-                dumbEngine.isRunning.value -> dumbEngine.stopDumbScenario()
-                smartProcessingRepository.isDetectionActive() -> smartProcessingRepository.stopDetection()
+                dumbEngineCap.isInitialized && dumbEngine.isRunning.value -> dumbEngine.stopDumbScenario()
+                smartProcessingRepositoryCap.isInitialized && smartProcessingRepository.isDetectionActive() ->
+                    smartProcessingRepository.stopDetection()
             }
         }
     }
@@ -652,4 +809,29 @@ private data class LocalServiceState(
 private sealed interface LoadedScenario {
     data class Smart(val scenarioId: Long) : LoadedScenario
     data class Simple(val scenarioId: Long) : LoadedScenario
+}
+
+private class LazyCapability<T>(
+    private val provider: () -> T,
+    initial: T? = null,
+) {
+    @Volatile var isInitialized: Boolean = initial != null
+        private set
+    @Volatile private var cached: T? = initial
+
+    val value: T
+        get() {
+            val existing = cached
+            if (existing != null) return existing
+            return synchronized(this) {
+                cached ?: provider().also {
+                    cached = it
+                    isInitialized = true
+                }
+            }
+        }
+
+    companion object {
+        fun <T> eager(instance: T): LazyCapability<T> = LazyCapability({ instance }, initial = instance)
+    }
 }
