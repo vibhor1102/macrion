@@ -51,6 +51,161 @@ size_t Detector::getPreparedTemplateCacheCount() const {
     return preparedTemplates.size();
 }
 
+void Detector::setCensusMatcherConfig(const CensusConfig& config) {
+    const bool templateDescriptorChanged =
+            censusConfig.minTemplateDim != config.minTemplateDim ||
+            censusConfig.coarseGradThreshold != config.coarseGradThreshold ||
+            censusConfig.midGradThreshold != config.midGradThreshold ||
+            censusConfig.fineGradThreshold != config.fineGradThreshold ||
+            censusConfig.minCoarseActiveBits != config.minCoarseActiveBits ||
+            censusConfig.minFineActiveBits != config.minFineActiveBits;
+    const bool screenDescriptorChanged =
+            censusConfig.minScreenGrad != config.minScreenGrad ||
+            config.maxScreenCacheBytes < censusScreenPyramid.byteSize;
+
+    censusConfig = config;
+    censusTemplates.setMaxBytes(config.enabled ? config.maxTemplateCacheBytes : 0);
+    if (!config.enabled || templateDescriptorChanged) {
+        censusTemplates.clear();
+    }
+    if (!config.enabled || screenDescriptorChanged) {
+        censusScreenPyramid.clear();
+    }
+}
+
+const CensusConfig& Detector::getCensusMatcherConfig() const {
+    return censusConfig;
+}
+
+const CensusMatchResult& Detector::getLastCensusResult() const {
+    return lastCensusResult;
+}
+
+void Detector::clearCensusCache() {
+    censusTemplates.clear();
+    censusScreenPyramid.clear();
+}
+
+size_t Detector::getCensusTemplateCacheBytes() const {
+    return censusTemplates.currentBytes();
+}
+
+size_t Detector::getCensusScreenCacheBytes() const {
+    return censusScreenPyramid.byteSize;
+}
+
+TemplateMatchingResult* Detector::detectImageWithCensus(
+        const std::string& cacheKey,
+        std::unique_ptr<cv::Mat> conditionMat,
+        int targetConditionWidth,
+        int targetConditionHeight,
+        const cv::Rect& roi,
+        int threshold
+) {
+    lastCensusResult = CensusMatchResult{};
+
+    const auto fallbackOrEmpty = [&](CensusFallbackReason reason) -> TemplateMatchingResult* {
+        lastCensusResult.fellBack = true;
+        lastCensusResult.fallbackReason = reason;
+        if (!conditionMat || conditionMat->empty()) {
+            templateMatcher->reset();
+            return templateMatcher->getMatchingResults();
+        }
+        return detectImage(std::move(conditionMat), targetConditionWidth, targetConditionHeight, roi, threshold);
+    };
+
+    if (!censusConfig.enabled) {
+        return fallbackOrEmpty(CensusFallbackReason::Disabled);
+    }
+
+    const cv::Mat& screenColor = screenImage->getColorMat();
+    const int screenChannels = screenColor.channels();
+    if (screenColor.empty() || screenColor.depth() != CV_8U ||
+        (screenChannels != 1 && screenChannels != 3 && screenChannels != 4)) {
+        return fallbackOrEmpty(CensusFallbackReason::InvalidRoi);
+    }
+
+    const bool pyrOk = censusScreenPyramid.build(
+            screenImage->getFrameId(),
+            screenColor.data,
+            screenColor.cols,
+            screenColor.rows,
+            screenColor.step,
+            screenChannels,
+            /*isBgrOrder=*/false,  // Android Bitmap / ScreenImage is RGBA
+            censusConfig.maxScreenCacheBytes,
+            censusConfig.minScreenGrad);
+    if (!pyrOk) {
+        return fallbackOrEmpty(CensusFallbackReason::CacheBudgetExceeded);
+    }
+
+    const census_detail::PreparedCensusTemplate* tmpl = censusTemplates.get(cacheKey);
+    census_detail::PreparedCensusTemplate localTmpl;
+    if (!tmpl || tmpl->width != targetConditionWidth || tmpl->height != targetConditionHeight) {
+        tmpl = nullptr;
+        if (!conditionMat || conditionMat->empty() || conditionMat->depth() != CV_8U ||
+            (conditionMat->channels() != 1 && conditionMat->channels() != 3 && conditionMat->channels() != 4) ||
+            targetConditionWidth <= 0 || targetConditionHeight <= 0) {
+            return fallbackOrEmpty(CensusFallbackReason::InvalidRoi);
+        }
+
+        cv::Mat resized;
+        const cv::Mat* srcMat = conditionMat.get();
+        if (conditionMat->cols != targetConditionWidth || conditionMat->rows != targetConditionHeight) {
+            cv::resize(*conditionMat, resized, cv::Size(targetConditionWidth, targetConditionHeight), 0, 0, cv::INTER_AREA);
+            srcMat = &resized;
+        }
+
+        localTmpl = census_detail::prepareTemplate(
+                srcMat->data,
+                srcMat->cols,
+                srcMat->rows,
+                srcMat->step,
+                srcMat->channels(),
+                /*isBgrOrder=*/false,
+                censusConfig);
+        if (!cacheKey.empty() && censusTemplates.maxBytes() > 0 && localTmpl.byteSize <= censusTemplates.maxBytes()) {
+            const size_t entryBytes = localTmpl.byteSize;
+            if (censusTemplates.put(cacheKey, std::move(localTmpl), entryBytes)) {
+                tmpl = censusTemplates.get(cacheKey);
+            }
+        } else {
+            tmpl = &localTmpl;
+        }
+    }
+
+    if (!tmpl) {
+        return fallbackOrEmpty(CensusFallbackReason::CacheBudgetExceeded);
+    }
+
+    lastCensusResult = census_detail::match(
+            censusScreenPyramid,
+            *tmpl,
+            screenColor.data,
+            screenColor.step,
+            screenChannels,
+            /*isBgrOrder=*/false,
+            roi.x,
+            roi.y,
+            roi.width,
+            roi.height,
+            threshold,
+            censusConfig);
+
+    if (lastCensusResult.fellBack) {
+        return fallbackOrEmpty(lastCensusResult.fallbackReason);
+    }
+
+    templateMatcher->reset();
+    auto* out = templateMatcher->getMatchingResults();
+    const cv::Rect matchArea(lastCensusResult.x, lastCensusResult.y, lastCensusResult.width, lastCensusResult.height);
+    out->updateResults(matchArea, lastCensusResult.confidence);
+    if (lastCensusResult.matched) {
+        out->markResultAsDetected();
+    }
+    return out;
+}
+
 TemplateMatchingResult* Detector::detectPreparedImage(
         const std::string& cacheKey,
         int targetConditionWidth,
