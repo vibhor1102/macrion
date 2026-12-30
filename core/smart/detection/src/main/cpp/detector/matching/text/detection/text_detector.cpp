@@ -46,6 +46,115 @@ bool TextDetector::init(const std::string& modelPath) {
 }
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
+    lastProposerStatus = FastTextProposerStatus::Ok;
+
+    if (fastPathMode == TextDetectorFastPathMode::FastProposerOnly ||
+        fastPathMode == TextDetectorFastPathMode::FastProposerHybridDbFallback) {
+        auto proposed = proposeFastTextLines(rgbScreenCrop, fastProposerWorkspace, fastProposerConfig);
+        lastProposerStatus = proposed.status;
+        if (fastPathMode == TextDetectorFastPathMode::FastProposerOnly ||
+            proposed.status == FastTextProposerStatus::Ok) {
+            return formatResults(rgbScreenCrop, proposed.boxes);
+        }
+        // Hybrid fallback: fall through to DBNet below when proposer signals empty/cluttered.
+    }
+
+    if (fastPathMode == TextDetectorFastPathMode::ExactFastPath ||
+        fastPathMode == TextDetectorFastPathMode::FastProposerHybridDbFallback) {
+        const auto layout = paddleDbCenteredInputLayout(rgbScreenCrop.cols, rgbScreenCrop.rows);
+        const cv::Size resizedSize(layout.resizedWidth, layout.resizedHeight);
+        ncnn::Mat input = paddleDbBuildNormalizedInput(rgbScreenCrop, layout, exactFastWorkspace);
+
+        ncnn::Mat detectionOutput;
+        ncnn::Extractor extractor = ncnnDetector->create_extractor();
+        if (extractor.input("in0", input) != 0 || extractor.extract("out0", detectionOutput) != 0) {
+            throw std::runtime_error("OCR text detection inference failed");
+        }
+        if (detectionOutput.empty() || detectionOutput.c != 1 || detectionOutput.elempack != 1 ||
+                detectionOutput.elemsize != sizeof(float) ||
+                (detectionOutput.dims != 2 && detectionOutput.dims != 3) ||
+                detectionOutput.w < layout.contentX + resizedSize.width ||
+                detectionOutput.h < layout.contentY + resizedSize.height) {
+            throw std::runtime_error("OCR text detection returned an invalid score map size");
+        }
+
+        const cv::Rect contentRect(layout.contentX, layout.contentY, resizedSize.width, resizedSize.height);
+        cv::Mat fullScoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
+        cv::Mat scoreMap = fullScoreMap(contentRect);
+
+        paddleDbThresholdDirectU8(scoreMap, 0.3f, exactFastWorkspace.rawBinary);
+        cv::morphologyEx(exactFastWorkspace.rawBinary, exactFastWorkspace.binary, cv::MORPH_CLOSE, kernelClose);
+        cv::dilate(exactFastWorkspace.binary, exactFastWorkspace.binary, kernelDilate);
+
+        auto contours = findContours(exactFastWorkspace.binary);
+        LOGD("TextDetector", "Contours found (exact fast path): %zu", contours.size());
+
+        const float scaleX = static_cast<float>(rgbScreenCrop.cols) / static_cast<float>(resizedSize.width);
+        const float scaleY = static_cast<float>(rgbScreenCrop.rows) / static_cast<float>(resizedSize.height);
+
+        std::vector<std::vector<cv::Point>> filtered;
+        filtered.reserve(contours.size());
+        for (const auto& contour : contours) {
+            cv::Rect box = cv::boundingRect(contour);
+            const auto w = static_cast<float>(box.width);
+            const auto h = static_cast<float>(box.height);
+            const float aspect = std::max(w, h) / std::max(1.f, std::min(w, h));
+            if (aspect > 50.f || std::min(w, h) < 6.f) continue;
+            if (box.x >= resizedSize.width || box.y >= resizedSize.height) continue;
+            box.x = std::max(0, box.x - 2);
+            box.y = std::max(0, box.y - 5);
+            box.width = std::min(scoreMap.cols - box.x, box.width + 4);
+            box.height = std::min(scoreMap.rows - box.y, box.height + 10);
+            if (!paddleDbContourPassesMaxScore(scoreMap, contour, box, 0.5f, exactFastWorkspace)) continue;
+            filtered.push_back(contour);
+        }
+
+        std::vector<cv::Rect> rawBoxes;
+        std::vector<cv::Rect> expandedBoxes;
+        rawBoxes.reserve(filtered.size());
+        expandedBoxes.reserve(filtered.size());
+        const cv::Rect contentBounds(0, 0, resizedSize.width, resizedSize.height);
+        for (const auto& contour : filtered) {
+            cv::Rect contourBounds = cv::boundingRect(contour) & contentBounds;
+            if (contourBounds.empty()) continue;
+            paddleDbCollectRawPointsInContour(
+                    exactFastWorkspace.rawBinary, contour, contourBounds, exactFastWorkspace,
+                    exactFastWorkspace.rawPoints);
+            if (!exactFastWorkspace.rawPoints.empty()) {
+                for (const auto& linePoints : paddleDbSplitStackedLinePoints(exactFastWorkspace.rawPoints)) {
+                    cv::Rect lineBox = cv::boundingRect(linePoints) & contentBounds;
+                    if (lineBox.empty()) continue;
+                    cv::RotatedRect lineDetected = cv::minAreaRect(linePoints);
+                    rawBoxes.push_back(lineBox);
+                    expandedBoxes.push_back(paddleDbExpandedCrop(lineBox, resizedSize.width, resizedSize.height,
+                                                                 lineDetected.size.width, lineDetected.size.height));
+                }
+            } else {
+                cv::RotatedRect detectedBox = cv::minAreaRect(contour);
+                rawBoxes.push_back(contourBounds);
+                expandedBoxes.push_back(paddleDbExpandedCrop(contourBounds, resizedSize.width, resizedSize.height,
+                                                             detectedBox.size.width, detectedBox.size.height));
+            }
+        }
+
+        std::vector<cv::Rect> boundingBoxes;
+        boundingBoxes.reserve(rawBoxes.size());
+        for (const auto& boundingBox : paddleDbSeparateNeighborCrops(rawBoxes, expandedBoxes)) {
+            const PaddleDbRect mapped = paddleDbScaleBoxOutward(
+                    {boundingBox.x, boundingBox.y, boundingBox.width, boundingBox.height},
+                    scaleX, scaleY, rgbScreenCrop.cols, rgbScreenCrop.rows);
+            if (mapped.width > 0 && mapped.height > 0) {
+                boundingBoxes.emplace_back(mapped.x, mapped.y, mapped.width, mapped.height);
+            }
+        }
+        auto results = formatResults(rgbScreenCrop, boundingBoxes);
+        saveScoreMap(scoreMap);
+        saveBinaryMap(exactFastWorkspace.binary);
+        saveVisualDebug(rgbScreenCrop, contours, scaleX, scaleY);
+        saveCrops(results);
+        return results;
+    }
+
     // Resize screen image for optimal detection, then center inside a
     // stride-32 canvas surrounded by background-matched padding on all 4 sides.
     const auto layout = paddleDbCenteredInputLayout(rgbScreenCrop.cols, rgbScreenCrop.rows);

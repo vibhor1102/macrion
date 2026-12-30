@@ -22,10 +22,27 @@
 #include <net.h>
 
 #include "text_detector_result.hpp"
+#include "paddle_db_fast_path.hpp"
+#include "ocr_fast_text_proposer.hpp"
 #include "../../../images/screen_image.hpp"
 
 
 namespace smartautoclicker {
+
+    /**
+     * Opt-in execution mode for TextDetector::detectText().
+     * Default is Baseline so existing production behavior is completely unchanged.
+     */
+    enum class TextDetectorFastPathMode {
+        /** Original unmodified PaddleOCR DBNet pipeline (default). */
+        Baseline,
+        /** Exact preprocess/postprocess fusion with identical DBNet inference and box parity. */
+        ExactFastPath,
+        /** Approximate detector-free horizontal gradient-energy text-line proposer (no DBNet). */
+        FastProposerOnly,
+        /** Hybrid cascade: fast text-line proposer with automatic DBNet fallback on empty/cluttered frames. */
+        FastProposerHybridDbFallback,
+    };
 
     /**
      * Handles the detection of text areas within an image.
@@ -53,6 +70,17 @@ namespace smartautoclicker {
          */
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
 
+        /** Opt-in fast-path selector (defaults to Baseline). */
+        void setFastPathMode(TextDetectorFastPathMode mode) { fastPathMode = mode; }
+        TextDetectorFastPathMode getFastPathMode() const { return fastPathMode; }
+
+        /** Optional configuration for the approximate fast text-line proposer. */
+        void setFastProposerConfig(const FastTextProposerConfig& cfg) { fastProposerConfig = cfg; }
+        const FastTextProposerConfig& getFastProposerConfig() const { return fastProposerConfig; }
+
+        /** Status from the most recent fast-proposer invocation (or Ok if not used). */
+        FastTextProposerStatus getLastFastProposerStatus() const { return lastProposerStatus; }
+
     private:
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
@@ -73,6 +101,13 @@ namespace smartautoclicker {
 
         /** NCNN text detector.*/
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
+
+        /** Opt-in fast-path state (default-OFF: Baseline). */
+        TextDetectorFastPathMode fastPathMode = TextDetectorFastPathMode::Baseline;
+        FastTextProposerConfig fastProposerConfig{};
+        FastTextProposerStatus lastProposerStatus = FastTextProposerStatus::Ok;
+        PaddleDbFastWorkspace exactFastWorkspace;
+        FastTextProposerWorkspace fastProposerWorkspace;
 
         /**
          * Performs the neural network inference.
