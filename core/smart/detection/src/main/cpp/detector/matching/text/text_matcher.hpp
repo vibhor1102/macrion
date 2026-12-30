@@ -31,6 +31,23 @@
 namespace smartautoclicker {
 
     /**
+     * Opt-in end-to-end OCR pipeline mode for TextMatcher.
+     * Strictly default-OFF (Baseline). Exact and approximate/fallback modes are kept explicit.
+     */
+    enum class OcrPipelineMode {
+        /** Unmodified baseline DBNet + fixed-320 SVTR (num_threads=1). */
+        Baseline,
+        /** Exact DBNet pre/post fusion + unmodified fixed-320 SVTR. */
+        ExactFast,
+        /** Exact DBNet pre/post fusion + #150 exact split-backbone SVTR (compTail=false, SHA-256 allowlisted). */
+        ExactSplitBackbone,
+        /** Approximate: detector-free fast text-line proposer + #132 SVTR-Pack (isolated dynamic fallback). */
+        FastProposerSvtrPack,
+        /** Approximate with DBNet fallback: hybrid proposer (DBNet on empty/cluttered) + #132 SVTR-Pack. */
+        HybridSvtrPack,
+    };
+
+    /**
      * Orchestrates the text matching process by combining text detection and recognition.
      * It locates text areas on the screen, converts them to strings using OCR, and compares
      * the results against a target condition using fuzzy string matching.
@@ -65,6 +82,12 @@ namespace smartautoclicker {
         uint64_t cachedFrameId = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
+
+        /** Default-OFF opt-in pipeline mode applied to detector and recognizer. */
+        OcrPipelineMode ocrPipelineMode = OcrPipelineMode::Baseline;
+        FastTextProposerConfig fastProposerConfig{};
+
+        void applyPipelineMode();
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.
@@ -123,6 +146,19 @@ namespace smartautoclicker {
         bool init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
 
         bool isInitialized() const;
+
+        /** Opt-in end-to-end OCR pipeline mode selector (defaults to Baseline). */
+        void setOcrPipelineMode(OcrPipelineMode mode);
+        [[nodiscard]] OcrPipelineMode getOcrPipelineMode() const { return ocrPipelineMode; }
+
+        /** Optional proposer tuning for FastProposerSvtrPack / HybridSvtrPack modes. */
+        void setFastProposerConfig(const FastTextProposerConfig& cfg);
+        [[nodiscard]] FastTextProposerStatus getLastDetectorProposerStatus() const {
+            return textLocator ? textLocator->getLastFastProposerStatus() : FastTextProposerStatus::Ok;
+        }
+        [[nodiscard]] TextRecognizerFastPathStats getLastRecognizerStats() const {
+            return textRecognizer ? textRecognizer->getLastStats() : TextRecognizerFastPathStats{};
+        }
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
 

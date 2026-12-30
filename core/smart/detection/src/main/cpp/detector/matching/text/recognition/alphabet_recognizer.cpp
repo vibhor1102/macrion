@@ -16,9 +16,11 @@
  */
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_dictionary.hpp"
+#include "../ocr_svtr_dynamic.hpp"
 #include "../../../../logs/log.h"
 
 #include <fstream>
+#include <sstream>
 
 using namespace smartautoclicker;
 
@@ -27,6 +29,10 @@ bool AlphabetRecognizer::loadModel(const std::string& modelId, const std::string
     ncnnRecognizer->opt.use_packing_layout = true;
     ncnnRecognizer->opt.lightmode = true;
     modelIdentifier = modelId;
+    modelDir = modelPath;
+    dynamicRecognizer.reset();
+    dynamicInitAttempted = false;
+    dynamicInitSucceeded = false;
 
     if (!loadModelParams(modelPath) || !loadDictionary(modelPath + "/dict.txt")) {
         LOGE("AlphabetRecognizer", "Initialization failed for %s", modelPath.c_str());
@@ -65,6 +71,43 @@ bool AlphabetRecognizer::loadDictionary(const std::string& dictionaryPath) {
 }
 
 ncnn::Extractor AlphabetRecognizer::create_extractor() const {
+    return ncnnRecognizer->create_extractor();
+}
+
+ncnn::Extractor AlphabetRecognizer::create_dynamic_extractor(bool& outIsDynamic) const {
+    if (!dynamicInitAttempted) {
+        dynamicInitAttempted = true;
+        dynamicInitSucceeded = false;
+        const std::string paramPath = modelDir + "/rec.ncnn.param";
+        const std::string binPath = modelDir + "/rec.ncnn.bin";
+        std::ifstream pf(paramPath);
+        if (pf.is_open()) {
+            std::ostringstream ss;
+            ss << pf.rdbuf();
+            const auto patch = ocrPatchSvtrParamForWidth(ss.str(), -1);
+            if (patch.ok) {
+                auto net = std::make_unique<ncnn::Net>();
+                net->opt.num_threads = 4;
+                net->opt.use_packing_layout = true;
+                net->opt.lightmode = true;
+                if (net->load_param_mem(patch.paramText.c_str()) == 0 &&
+                    net->load_model(binPath.c_str()) == 0) {
+                    dynamicRecognizer = std::move(net);
+                    dynamicInitSucceeded = true;
+                    LOGI("TextRecognizer", "Loaded dynamic-width SVTR net for %s (patched %d layers)",
+                         modelIdentifier.c_str(), patch.patchedLayers);
+                }
+            } else {
+                LOGE("AlphabetRecognizer", "Dynamic SVTR patch failed for %s: %s",
+                     modelIdentifier.c_str(), patch.error.c_str());
+            }
+        }
+    }
+    if (dynamicInitSucceeded && dynamicRecognizer) {
+        outIsDynamic = true;
+        return dynamicRecognizer->create_extractor();
+    }
+    outIsDynamic = false;
     return ncnnRecognizer->create_extractor();
 }
 

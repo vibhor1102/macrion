@@ -42,9 +42,49 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textLocator.swap(locator);
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
+    applyPipelineMode();
     ocrRoiCache.clear();
     cachedFrameId = 0;
     return true;
+}
+
+void TextMatcher::setOcrPipelineMode(OcrPipelineMode mode) {
+    ocrPipelineMode = mode;
+    applyPipelineMode();
+    ocrRoiCache.clear();
+}
+
+void TextMatcher::setFastProposerConfig(const FastTextProposerConfig& cfg) {
+    fastProposerConfig = cfg;
+    if (textLocator) textLocator->setFastProposerConfig(cfg);
+    ocrRoiCache.clear();
+}
+
+void TextMatcher::applyPipelineMode() {
+    if (!textLocator || !textRecognizer) return;
+    textLocator->setFastProposerConfig(fastProposerConfig);
+    switch (ocrPipelineMode) {
+        case OcrPipelineMode::Baseline:
+            textLocator->setFastPathMode(TextDetectorFastPathMode::Baseline);
+            textRecognizer->setFastPathMode(TextRecognizerFastPathMode::Baseline);
+            break;
+        case OcrPipelineMode::ExactFast:
+            textLocator->setFastPathMode(TextDetectorFastPathMode::ExactFastPath);
+            textRecognizer->setFastPathMode(TextRecognizerFastPathMode::Baseline);
+            break;
+        case OcrPipelineMode::ExactSplitBackbone:
+            textLocator->setFastPathMode(TextDetectorFastPathMode::ExactFastPath);
+            textRecognizer->setFastPathMode(TextRecognizerFastPathMode::ExactSplitBackbone);
+            break;
+        case OcrPipelineMode::FastProposerSvtrPack:
+            textLocator->setFastPathMode(TextDetectorFastPathMode::FastProposerOnly);
+            textRecognizer->setFastPathMode(TextRecognizerFastPathMode::SvtrPackWithIsolatedFallback);
+            break;
+        case OcrPipelineMode::HybridSvtrPack:
+            textLocator->setFastPathMode(TextDetectorFastPathMode::FastProposerHybridDbFallback);
+            textRecognizer->setFastPathMode(TextRecognizerFastPathMode::SvtrPackWithIsolatedFallback);
+            break;
+    }
 }
 
 bool TextMatcher::isInitialized() const {

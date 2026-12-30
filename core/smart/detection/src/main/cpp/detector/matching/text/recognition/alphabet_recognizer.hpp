@@ -31,6 +31,11 @@ namespace smartautoclicker {
 
         [[nodiscard]] ncnn::Extractor create_extractor() const;
 
+        /** Lazily initializes and returns an extractor on the #132 single dynamic-width SVTR net (opt-in only). */
+        [[nodiscard]] ncnn::Extractor create_dynamic_extractor(bool& outIsDynamic) const;
+
+        [[nodiscard]] const std::string& getModelDir() const { return modelDir; }
+
         [[nodiscard]] const std::vector<std::string>& getDictionary() const;
 
         [[nodiscard]] bool isRtlAlphabet() const;
@@ -38,8 +43,14 @@ namespace smartautoclicker {
     private:
         /** Unique identifier for the recognition model. */
         std::string modelIdentifier;
+        /** Directory containing rec.ncnn.param, rec.ncnn.bin, and dict.txt. */
+        std::string modelDir;
         /** NCNN text recognizer network. */
         std::unique_ptr<ncnn::Net> ncnnRecognizer = std::make_unique<ncnn::Net>();
+        /** Lazily loaded #132 dynamic-width SVTR network (never allocated in default Baseline mode). */
+        mutable std::unique_ptr<ncnn::Net> dynamicRecognizer;
+        mutable bool dynamicInitAttempted = false;
+        mutable bool dynamicInitSucceeded = false;
         /** Character dictionary used to map model indices to characters. */
         std::vector<std::string> dictionary;
 
