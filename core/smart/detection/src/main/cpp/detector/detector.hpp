@@ -58,6 +58,10 @@ namespace smartautoclicker {
         void clearTileWaveCache();
         void cancelTileWave();
         void resetTileWaveCancel();
+        void setOcrNumThreads(int threads);
+        void setOcrCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes);
+        void resetOcrTelemetry();
+        [[nodiscard]] const TextMatcher* getTextMatcher() const { return textMatcher.get(); }
         [[nodiscard]] size_t getTileWaveRetainedBytes() const { return tileWaveArena.retainedTileBytes(); }
         bool evaluateTileWaveBatch(
                 const std::vector<WaveQueryDescriptor>& queries,

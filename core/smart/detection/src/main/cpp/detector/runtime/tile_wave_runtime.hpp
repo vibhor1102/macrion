@@ -317,7 +317,7 @@ namespace smartautoclicker {
                             rec.centerY = q.roi.y + q.roi.height / 2;
                             rec.width = q.roi.width;
                             rec.height = q.roi.height;
-                            rec.confidence = c.detected ? 1.0 : 0.0;
+                            rec.confidence = 1.0 - c.diff;
                         } else if (evaluator) {
                             rec = evaluator(qIdx, q, mode);
                         }

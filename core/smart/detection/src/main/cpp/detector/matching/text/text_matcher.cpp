@@ -55,6 +55,57 @@ void TextMatcher::clearResults() {
     currentMatchingResult.reset();
 }
 
+void TextMatcher::setOcrRuntimeOptions(bool cropCacheEnabled, bool fastProposerEnabled) {
+    bool changed = false;
+    if (textRecognizer && textRecognizer->isCropCacheEnabled() != cropCacheEnabled) {
+        textRecognizer->setCropCacheEnabled(cropCacheEnabled);
+        changed = true;
+    }
+    if (textLocator && textLocator->isFastProposerEnabled() != fastProposerEnabled) {
+        textLocator->setFastProposerEnabled(fastProposerEnabled);
+        changed = true;
+    }
+    if (changed) {
+        clearCaches();
+    }
+}
+
+void TextMatcher::setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes) {
+    if (textRecognizer) {
+        textRecognizer->setCropCacheBudget(maxEntries, maxTotalBytes, maxSingleCropBytes);
+    }
+    clearCaches();
+}
+
+void TextMatcher::clearCaches() {
+    clearFrameRoiCache();
+    ++ocrConfigGen;
+    if (textRecognizer) {
+        textRecognizer->clearCropCache();
+    }
+}
+
+void TextMatcher::clearFrameRoiCache() {
+    ocrRoiCache.clear();
+    cachedFrameId = 0;
+    cachedFrameData = nullptr;
+    cachedFrameWidth = 0;
+    cachedFrameHeight = 0;
+    cachedFrameStride = 0;
+}
+
+void TextMatcher::setNumThreads(int threads) {
+    if (textLocator) textLocator->setNumThreads(threads);
+    if (textRecognizer) textRecognizer->setNumThreads(threads);
+}
+
+void TextMatcher::resetTelemetry() {
+    ocrRoiCacheHits = 0;
+    ocrRoiCacheMisses = 0;
+    if (textLocator) textLocator->resetCounters();
+    if (textRecognizer) textRecognizer->resetCounters();
+}
+
 TextMatchingResult* TextMatcher::matchText(
         const ScreenImage& screenImage,
         const std::string& conditionText,
@@ -239,16 +290,31 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const std::string& recognitionModelId
 ) {
     const uint64_t frameId = screenImage.getFrameId();
-    if (frameId != cachedFrameId) {
+    const cv::Mat& colorMat = screenImage.getColorMat();
+    const bool sameFrame =
+            frameId == cachedFrameId &&
+            colorMat.data == cachedFrameData &&
+            colorMat.cols == cachedFrameWidth &&
+            colorMat.rows == cachedFrameHeight &&
+            colorMat.step == cachedFrameStride &&
+            ocrConfigGen == cachedConfigGen;
+    if (!sameFrame) {
         ocrRoiCache.clear();
         cachedFrameId = frameId;
+        cachedFrameData = colorMat.data;
+        cachedFrameWidth = colorMat.cols;
+        cachedFrameHeight = colorMat.rows;
+        cachedFrameStride = colorMat.step;
+        cachedConfigGen = ocrConfigGen;
     } else {
         for (const auto& entry : ocrRoiCache) {
             if (entry.detectionArea == detectionArea && entry.recognitionModelId == recognitionModelId) {
+                ++ocrRoiCacheHits;
                 return entry.results;
             }
         }
     }
+    ++ocrRoiCacheMisses;
 
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);

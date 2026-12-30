@@ -28,6 +28,9 @@
 using namespace smartautoclicker;
 
 bool TextDetector::init(const std::string& modelPath) {
+    if (numThreads > 0) {
+        ncnnDetector->opt.num_threads = numThreads;
+    }
 
     std::string paramPath = modelPath + "/det.ncnn.param";
     std::string binPath = modelPath + "/det.ncnn.bin";
@@ -46,6 +49,15 @@ bool TextDetector::init(const std::string& modelPath) {
 }
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
+    if (fastProposerEnabled) {
+        FastTextProposerOutput prop = proposeFastTextLines(rgbScreenCrop, fastProposerWs);
+        if (prop.status == FastTextProposerStatus::Ok) {
+            ++fastProposerHits;
+            return formatResults(rgbScreenCrop, prop.boxes);
+        }
+    }
+    ++dbNetCalls;
+
     // Resize screen image for optimal detection, then center inside a
     // stride-32 canvas surrounded by background-matched padding on all 4 sides.
     const auto layout = paddleDbCenteredInputLayout(rgbScreenCrop.cols, rgbScreenCrop.rows);

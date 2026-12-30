@@ -48,6 +48,28 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     return true;
 }
 
+void TextRecognizer::setCropCacheEnabled(bool enabled) {
+    if (cropCacheEnabled == enabled) return;
+    cropCacheEnabled = enabled;
+    if (!cropCacheEnabled) {
+        cropCache.clear();
+    }
+}
+
+void TextRecognizer::setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes) {
+    cropCache = OcrPixelVerifiedCropCache(maxEntries, maxTotalBytes, maxSingleCropBytes);
+}
+
+void TextRecognizer::clearCropCache() {
+    cropCache.clear();
+}
+
+void TextRecognizer::setNumThreads(int threads) {
+    for (auto& [_, rec] : alphabetRecognizers) {
+        rec.setNumThreads(threads);
+    }
+}
+
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
         const std::vector<TextDetectorResult>& detectionResults)
@@ -65,6 +87,34 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
     for (const auto& detectionResult : detectionResults) {
         const cv::Mat& crop = detectionResult.crop;
         if (crop.empty()) continue;
+
+        uint64_t cropDigest = 0;
+        if (cropCacheEnabled) {
+            cropDigest = OcrPixelVerifiedCropCache::computeDigest(
+                    recognitionModelId,
+                    crop.data,
+                    crop.cols,
+                    crop.rows,
+                    crop.channels(),
+                    crop.step);
+            const auto cached = cropCache.get(
+                    recognitionModelId,
+                    crop.data,
+                    crop.cols,
+                    crop.rows,
+                    crop.channels(),
+                    crop.step,
+                    cropDigest);
+            if (cached.valid) {
+                ++cropCacheHits;
+                if (paddleCtcIsNonBlankRecognition(cached.text, cached.confidence)) {
+                    // Always preserve the ACTUAL current-frame bounding box!
+                    results.push_back({detectionResult.boundingBox, cached.text, cached.confidence});
+                }
+                continue;
+            }
+            ++cropCacheMisses;
+        }
 
         const int naturalWidth = paddleCtcNaturalWidth(crop.cols, crop.rows);
         const int interpolation = (naturalWidth < crop.cols || PADDLE_CTC_INPUT_HEIGHT < crop.rows)
@@ -89,6 +139,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
             extractor.set_light_mode(true);
 
             ncnn::Mat output;
+            ++svtrCalls;
             if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
                 throw std::runtime_error("OCR recognition inference failed");
             }
@@ -122,6 +173,18 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 : 0.f;
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
+        if (cropCacheEnabled) {
+            cropCache.put(
+                    recognitionModelId,
+                    crop.data,
+                    crop.cols,
+                    crop.rows,
+                    crop.channels(),
+                    crop.step,
+                    cropDigest,
+                    recognizedText,
+                    confidence);
+        }
         if (!paddleCtcIsNonBlankRecognition(recognizedText, confidence)) continue;
 
         results.push_back({detectionResult.boundingBox, recognizedText, confidence});

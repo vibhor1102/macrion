@@ -22,6 +22,7 @@
 #include <net.h>
 
 #include "text_detector_result.hpp"
+#include "ocr_fast_text_proposer.hpp"
 #include "../../../images/screen_image.hpp"
 
 
@@ -53,7 +54,19 @@ namespace smartautoclicker {
          */
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
 
+        void setFastProposerEnabled(bool enabled) { fastProposerEnabled = enabled; }
+        [[nodiscard]] bool isFastProposerEnabled() const { return fastProposerEnabled; }
+        void setNumThreads(int threads) { numThreads = threads > 0 ? threads : 0; }
+        [[nodiscard]] uint64_t getDbNetCalls() const { return dbNetCalls; }
+        [[nodiscard]] uint64_t getFastProposerHits() const { return fastProposerHits; }
+        void resetCounters() { dbNetCalls = 0; fastProposerHits = 0; }
+
     private:
+        bool fastProposerEnabled = false;
+        int numThreads = 0;
+        FastTextProposerWorkspace fastProposerWs;
+        mutable uint64_t dbNetCalls = 0;
+        uint64_t fastProposerHits = 0;
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
                 127.5f,

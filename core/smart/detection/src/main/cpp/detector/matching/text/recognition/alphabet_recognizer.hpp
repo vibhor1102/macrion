@@ -31,6 +31,10 @@ namespace smartautoclicker {
 
         [[nodiscard]] ncnn::Extractor create_extractor() const;
 
+        void setNumThreads(int threads);
+
+        [[nodiscard]] int getNumThreads() const { return numThreads; }
+
         [[nodiscard]] const std::vector<std::string>& getDictionary() const;
 
         [[nodiscard]] bool isRtlAlphabet() const;
@@ -38,6 +42,8 @@ namespace smartautoclicker {
     private:
         /** Unique identifier for the recognition model. */
         std::string modelIdentifier;
+        /** Thread count applied to created extractors (<=0 keeps library default). */
+        int numThreads = 1;
         /** NCNN text recognizer network. */
         std::unique_ptr<ncnn::Net> ncnnRecognizer = std::make_unique<ncnn::Net>();
         /** Character dictionary used to map model indices to characters. */

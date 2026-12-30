@@ -23,7 +23,7 @@
 using namespace smartautoclicker;
 
 bool AlphabetRecognizer::loadModel(const std::string& modelId, const std::string& modelPath) {
-    ncnnRecognizer->opt.num_threads = 1;
+    ncnnRecognizer->opt.num_threads = numThreads > 0 ? numThreads : 1;
     ncnnRecognizer->opt.use_packing_layout = true;
     ncnnRecognizer->opt.lightmode = true;
     modelIdentifier = modelId;
@@ -62,6 +62,10 @@ bool AlphabetRecognizer::loadDictionary(const std::string& dictionaryPath) {
     dictionary = readPaddleCtcDictionary(file);
 
     return true;
+}
+
+void AlphabetRecognizer::setNumThreads(int threads) {
+    numThreads = threads > 0 ? threads : 1;
 }
 
 ncnn::Extractor AlphabetRecognizer::create_extractor() const {

@@ -22,6 +22,7 @@
 #include <net.h>
 
 #include "../detection/text_detector_result.hpp"
+#include "../ocr_pixel_verified_crop_cache.hpp"
 #include "alphabet_recognizer.hpp"
 #include "paddle_ctc_input.hpp"
 #include "text_recognizer_result.hpp"
@@ -56,7 +57,23 @@ namespace smartautoclicker {
                 const std::string& recognitionModelId,
                 const std::vector<TextDetectorResult>& detectionResults);
 
+        void setCropCacheEnabled(bool enabled);
+        [[nodiscard]] bool isCropCacheEnabled() const { return cropCacheEnabled; }
+        void setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes);
+        void clearCropCache();
+        void setNumThreads(int threads);
+        [[nodiscard]] uint64_t getCropCacheHits() const { return cropCacheHits; }
+        [[nodiscard]] uint64_t getCropCacheMisses() const { return cropCacheMisses; }
+        [[nodiscard]] size_t getCropCacheBytes() const { return cropCache.totalBytes(); }
+        [[nodiscard]] uint64_t getSvtrCalls() const { return svtrCalls; }
+        void resetCounters() { cropCacheHits = 0; cropCacheMisses = 0; svtrCalls = 0; }
+
     private:
+        bool cropCacheEnabled = false;
+        OcrPixelVerifiedCropCache cropCache;
+        uint64_t cropCacheHits = 0;
+        uint64_t cropCacheMisses = 0;
+        uint64_t svtrCalls = 0;
 
         /** PP-OCR normalization mean values. */
         static constexpr float meanVals[3] = {

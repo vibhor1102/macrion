@@ -50,6 +50,7 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
 
 void Detector::releaseScreenImage() {
     tileWaveArena.endFrame();
+    textMatcher->clearFrameRoiCache();
 }
 
 void Detector::setTileWaveMode(TileWaveMode mode) {
@@ -58,12 +59,30 @@ void Detector::setTileWaveMode(TileWaveMode mode) {
     tileWaveArena.bumpConfigGeneration();
     templateMatcher->setAdaptiveHsvVerifierEnabled(mode != TileWaveMode::Baseline);
     if (mode == TileWaveMode::Baseline) {
+        textMatcher->setOcrRuntimeOptions(/*cropCacheEnabled=*/false, /*fastProposerEnabled=*/false);
         tileWaveArena.resetAll();
+    } else if (mode == TileWaveMode::ApproxFastVision) {
+        textMatcher->setOcrRuntimeOptions(/*cropCacheEnabled=*/true, /*fastProposerEnabled=*/true);
+    } else {
+        textMatcher->setOcrRuntimeOptions(/*cropCacheEnabled=*/true, /*fastProposerEnabled=*/false);
     }
 }
 
 void Detector::clearTileWaveCache() {
     tileWaveArena.resetAll();
+    textMatcher->clearCaches();
+}
+
+void Detector::setOcrNumThreads(int threads) {
+    textMatcher->setNumThreads(threads);
+}
+
+void Detector::setOcrCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes) {
+    textMatcher->setCropCacheBudget(maxEntries, maxTotalBytes, maxSingleCropBytes);
+}
+
+void Detector::resetOcrTelemetry() {
+    textMatcher->resetTelemetry();
 }
 
 void Detector::cancelTileWave() {
