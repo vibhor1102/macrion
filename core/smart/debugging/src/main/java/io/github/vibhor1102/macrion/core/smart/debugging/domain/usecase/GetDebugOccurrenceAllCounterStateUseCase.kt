@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.IndexedDebugStateRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
@@ -33,8 +34,9 @@ import javax.inject.Inject
  */
 class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(private val debuggingRepository: DebuggingRepository) {
 
-    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceCounterState>> =
-        debuggingRepository.getLastReportActivity().map { report ->
+    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceCounterState>> {
+        (debuggingRepository as? IndexedDebugStateRepository)?.getOccurrenceCounterState(selection)?.let { return it }
+        return debuggingRepository.getLastReportActivity().map { report ->
             if (report == null || !report.contains(selection)) return@map emptyList()
             val occurrenceIndex = selection.index
             val initialValues = report.initialCounters.associate { it.counterName to it.initialValue }
@@ -62,5 +64,6 @@ class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(private val d
                 )
             }
         }
+    }
 
 }

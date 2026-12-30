@@ -61,6 +61,7 @@ internal class IndexedDebugReportWriter(
         require(checkpointInterval > 0) { "checkpointInterval must be positive" }
     }
 
+    private val fileOutputStream: FileOutputStream
     private val output: BufferedOutputStream
     private val chunkIndexSidecar = File(file.parentFile, "${file.name}.chunkidx.tmp")
     private val checkpointSidecar = File(file.parentFile, "${file.name}.ckpt.tmp")
@@ -114,11 +115,14 @@ internal class IndexedDebugReportWriter(
     private val eventSummaries = LinkedHashMap<Pair<Long, Boolean>, MutableEventSummary>()
 
     init {
+        var openedFos: FileOutputStream? = null
         var openedOutput: BufferedOutputStream? = null
         try {
-            openedOutput = BufferedOutputStream(FileOutputStream(file), IO_BUFFER_SIZE)
+            openedFos = FileOutputStream(file)
+            openedOutput = BufferedOutputStream(openedFos, IO_BUFFER_SIZE)
             chunkIndexOut = BufferedOutputStream(FileOutputStream(chunkIndexSidecar), 16 * 1024)
             checkpointOut = BufferedOutputStream(FileOutputStream(checkpointSidecar), 16 * 1024)
+            fileOutputStream = openedFos
             output = openedOutput
 
             val header = ByteBuffer.allocate(IndexedDebugReportFormat.HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
@@ -137,6 +141,10 @@ internal class IndexedDebugReportWriter(
                 try {
                     openedOutput?.close()
                 } catch (_: Throwable) {
+                    try {
+                        openedFos?.close()
+                    } catch (_: Throwable) {
+                    }
                 }
             }
             throw error
@@ -256,6 +264,7 @@ internal class IndexedDebugReportWriter(
 
         writeRaw(footerBytes)
         output.flush()
+        fileOutputStream.fd.sync()
         close()
     }
 

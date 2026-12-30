@@ -43,28 +43,32 @@ class IndexedDebugReportEndToEndBenchmarkTest {
     @get:Rule val tempDir = TemporaryFolder()
 
     @Test
-    fun benchmarkEndToEnd20kAnd100k() = runBlocking {
-        runScaleBenchmark(occurrenceCount = 20_000, runRepoUseCases = true)
-        runScaleBenchmark(occurrenceCount = 100_000, runRepoUseCases = false)
+    fun benchmarkFairRepoEndToEnd20kAnd100k() = runBlocking {
+        // Warm up both writers on a tiny fixture before measuring so classloading/JIT do not bias ordering.
+        runWriteWarmup()
+        runScaleBenchmark(occurrenceCount = 20_000)
+        runScaleBenchmark(occurrenceCount = 100_000)
     }
 
-    private suspend fun runScaleBenchmark(occurrenceCount: Int, runRepoUseCases: Boolean) {
+    private suspend fun runWriteWarmup() {
+        val counterNames = List(4) { "warm_c$it" }
+        val overview = makeOverview(200, counterNames, emptyList())
+        val legacy = DebugReportLocalDataSource(tempDir.newFolder("warm-legacy"), DebugReportStorageMode.LEGACY_PROTO)
+        val v2 = DebugReportLocalDataSource(tempDir.newFolder("warm-v2"), DebugReportStorageMode.INDEXED_V2)
+        for (store in listOf(legacy, v2)) {
+            assertTrue(store.startReportWrite())
+            for (i in 0 until 200) store.writeEventOccurrenceToReport(makeOccurrence(i, counterNames))
+            store.stopReportWrite(overview)
+        }
+        v2.closeSession()
+    }
+
+    private suspend fun runScaleBenchmark(occurrenceCount: Int) {
         val counterNames = List(8) { "counter_${it}_metric_name" }
         val initialEvents = List(24) { i ->
             DebugInitialEvent(100L + i, "Event_$i", if (i < 18) i else null, i % 2 == 0)
         }
-        val overview = DebugReportOverview(
-            scenarioId = 1L,
-            duration = (occurrenceCount * 20L).milliseconds,
-            frameCount = occurrenceCount.toLong(),
-            averageFrameProcessingDuration = 12.milliseconds,
-            imageEventFulfilledCount = occurrenceCount * 3 / 4,
-            triggerEventFulfilledCount = occurrenceCount / 4,
-            counterNames = counterNames.toSet(),
-            activeDetectionDuration = (occurrenceCount * 15_000_000L).nanoseconds,
-            executionLimiterWaitDuration = (occurrenceCount * 5_000_000L).nanoseconds,
-            initialEvents = initialEvents,
-        )
+        val overview = makeOverview(occurrenceCount, counterNames, initialEvents)
         val countersInit = debugReportMessage {
             countersInitMessage = countersInitMessage {
                 initialValues.addAll(counterNames.mapIndexed { idx, name ->
@@ -88,122 +92,140 @@ class IndexedDebugReportEndToEndBenchmarkTest {
             }
         }
 
-        val legacyDir = tempDir.newFolder("e2e-legacy-$occurrenceCount")
-        val v2Dir = tempDir.newFolder("e2e-v2-$occurrenceCount")
+        val legacyDir = tempDir.newFolder("fair-legacy-$occurrenceCount")
+        val v2Dir = tempDir.newFolder("fair-v2-$occurrenceCount")
         val legacy = DebugReportLocalDataSource(legacyDir, DebugReportStorageMode.LEGACY_PROTO)
         val v2Cold = DebugReportLocalDataSource(v2Dir, DebugReportStorageMode.INDEXED_V2, maxCachedChunks = 0)
 
-        // Stream-generate occurrences so the benchmark itself doesn't hold all 100k inputs twice.
-        val heapBeforeLegacyWrite = settledUsedBytes()
-        val legacyWriteNs = measureNanoTime {
-            assertTrue(legacy.startReportWrite())
-            assertTrue(legacy.writeMessageToReport(countersInit))
-            for (i in 0 until occurrenceCount) {
-                legacy.writeEventOccurrenceToReport(makeOccurrence(i, counterNames))
-            }
-            assertTrue(legacy.writeMessageToReport(conditionProfile))
-            legacy.stopReportWrite(overview)
-        }
-        val heapAfterLegacyWrite = settledUsedBytes()
-
-        val heapBeforeV2Write = settledUsedBytes()
         val v2WriteNs = measureNanoTime {
             assertTrue(v2Cold.startReportWrite())
             assertTrue(v2Cold.writeMessageToReport(countersInit))
-            for (i in 0 until occurrenceCount) {
-                v2Cold.writeEventOccurrenceToReport(makeOccurrence(i, counterNames))
-            }
+            for (i in 0 until occurrenceCount) v2Cold.writeEventOccurrenceToReport(makeOccurrence(i, counterNames))
             assertTrue(v2Cold.writeMessageToReport(conditionProfile))
             v2Cold.stopReportWrite(overview)
         }
-        val heapAfterV2Write = settledUsedBytes()
+        val legacyWriteNs = measureNanoTime {
+            assertTrue(legacy.startReportWrite())
+            assertTrue(legacy.writeMessageToReport(countersInit))
+            for (i in 0 until occurrenceCount) legacy.writeEventOccurrenceToReport(makeOccurrence(i, counterNames))
+            assertTrue(legacy.writeMessageToReport(conditionProfile))
+            legacy.stopReportWrite(overview)
+        }
 
-        // Measure retained heap of full activity vs bounded paged session.
-        val retainedLegacyActivity = requireNotNull(legacy.readActivity())
-        val heapLegacyActivityBytes = (settledUsedBytes() - heapAfterV2Write).coerceAtLeast(0L)
-        @Suppress("UNUSED_VARIABLE")
-        val keepLegacyAlive = retainedLegacyActivity.occurrences.size
-
-        // Reopen a fresh cached session against the completed v2 report.
-        val v2Cached = DebugReportLocalDataSource(v2Dir, DebugReportStorageMode.INDEXED_V2, maxCachedChunks = 4)
-
-        // Trigger v2 cached session page read (holds <= 4 decoded chunks).
+        val v2Session = DebugReportLocalDataSource(v2Dir, DebugReportStorageMode.INDEXED_V2, maxCachedChunks = 4)
         val v2PageIndex = (occurrenceCount * 9) / 10
         val v2ProbeIdx = occurrenceCount - 500
         val v2Filter = DebugReportOccurrenceFilter(minTimestampMs = (occurrenceCount - occurrenceCount / 10) * 20L)
 
-        // Equal-work parity check
-        assertEquals(legacy.readOccurrenceWindow(v2PageIndex, 50), v2Cached.readOccurrenceWindow(v2PageIndex, 50))
-        assertEquals(legacy.queryCounterStateAt(v2ProbeIdx), v2Cached.queryCounterStateAt(v2ProbeIdx))
-        assertEquals(legacy.queryEventStateAt(v2ProbeIdx, initialEvents), v2Cached.queryEventStateAt(v2ProbeIdx, initialEvents))
+        // Honest whole-report retained heap: legacy full DebugReportActivity vs v2 entire session
+        // (including parsed stringDict, chunkIndex, checkpoints, overview, summaries, profiles, and 4 cached chunks).
+        val baseHeapLegacy = settledUsedBytes()
+        val retainedLegacyActivity = requireNotNull(legacy.readActivity())
+        val legacyRetainedBytes = (settledUsedBytes() - baseHeapLegacy).coerceAtLeast(0L)
+        @Suppress("UNUSED_VARIABLE")
+        val keepLegacy = retainedLegacyActivity.occurrences.size
+
+        val baseHeapV2 = settledUsedBytes()
+        val v2Overview = v2Session.readOverview()
+        val v2Timings = v2Session.readConditionTimings()
+        val v2Summaries = v2Session.readEventSummaries()
+        val v2Page = v2Session.readOccurrenceWindow(v2PageIndex, 50)
+        val v2Counter = v2Session.queryCounterStateAt(v2ProbeIdx)
+        val v2Event = v2Session.queryEventStateAt(v2ProbeIdx, initialEvents)
+        val v2SessionRetainedBytes = (settledUsedBytes() - baseHeapV2).coerceAtLeast(0L)
+        @Suppress("UNUSED_VARIABLE")
+        val keepV2 = (v2Overview?.scenarioId ?: 0L) + (v2Timings?.profiles?.size ?: 0) +
+            (v2Summaries?.size ?: 0) + (v2Page?.size ?: 0) + (v2Counter?.size ?: 0) + (v2Event?.size ?: 0)
+
+        // Apples-to-apples repository + Flow + UseCase interface parity for BOTH formats.
+        val engine = mockk<DebugEngine> {
+            every { isDebuggingSession } returns MutableStateFlow(false)
+            every { lastEventProcessed } returns MutableStateFlow(null)
+        }
+        val legacyRepo = DebuggingRepositoryImpl(Dispatchers.IO, engine, mockk(relaxed = true), legacy)
+        val v2ColdRepo = DebuggingRepositoryImpl(Dispatchers.IO, engine, mockk(relaxed = true), v2Cold)
+        val v2SessionRepo = DebuggingRepositoryImpl(Dispatchers.IO, engine, mockk(relaxed = true), v2Session)
+
+        val legacyCounterUC = GetDebugOccurrenceAllCounterStateUseCase(legacyRepo)
+        val legacyEventUC = GetDebugOccurrenceAllEventStateUseCase(mockk(relaxed = true), legacyRepo)
+        val v2ColdCounterUC = GetDebugOccurrenceAllCounterStateUseCase(v2ColdRepo)
+        val v2ColdEventUC = GetDebugOccurrenceAllEventStateUseCase(mockk(relaxed = true), v2ColdRepo)
+        val v2SessionCounterUC = GetDebugOccurrenceAllCounterStateUseCase(v2SessionRepo)
+        val v2SessionEventUC = GetDebugOccurrenceAllEventStateUseCase(mockk(relaxed = true), v2SessionRepo)
+
+        val probeOccurrence = retainedLegacyActivity.occurrences[v2ProbeIdx]
+        val legacySelection = DebugReportOccurrenceSelection(overview.scenarioId, v2ProbeIdx, probeOccurrence, legacy.reportRevision.value)
+        val v2ColdSelection = DebugReportOccurrenceSelection(overview.scenarioId, v2ProbeIdx, probeOccurrence, v2Cold.reportRevision.value)
+        val v2SessionSelection = DebugReportOccurrenceSelection(overview.scenarioId, v2ProbeIdx, probeOccurrence, v2Session.reportRevision.value)
+
+        // Strict parity through the real UseCase APIs!
+        assertEquals(legacyCounterUC(legacySelection).first(), v2ColdCounterUC(v2ColdSelection).first())
+        assertEquals(legacyCounterUC(legacySelection).first(), v2SessionCounterUC(v2SessionSelection).first())
+        assertEquals(legacyEventUC(legacySelection).first(), v2ColdEventUC(v2ColdSelection).first())
+        assertEquals(legacyEventUC(legacySelection).first(), v2SessionEventUC(v2SessionSelection).first())
+
+        val warmup = 2
+        val runs = 5
+
+        // Data-source queries (legacy cold disk vs v2 cold uncached vs v2 persistent session)
+        val legacyTimingsNs = medianNs(warmup, runs) { legacy.readConditionTimings() }
+        val v2ColdTimingsNs = medianNs(warmup, runs) { v2Cold.readConditionTimings() }
+        val v2SessionTimingsNs = medianNs(warmup, runs) { v2Session.readConditionTimings() }
+
+        val legacySummariesNs = medianNs(warmup, runs) { legacy.readEventSummaries() }
+        val v2ColdSummariesNs = medianNs(warmup, runs) { v2Cold.readEventSummaries() }
+        val v2SessionSummariesNs = medianNs(warmup, runs) { v2Session.readEventSummaries() }
+
+        val legacyWindowNs = medianNs(warmup, runs) { legacy.readOccurrenceWindow(v2PageIndex, 50) }
+        val v2ColdWindowNs = medianNs(warmup, runs) { v2Cold.readOccurrenceWindow(v2PageIndex, 50) }
+        val v2SessionWindowNs = medianNs(warmup, runs) { v2Session.readOccurrenceWindow(v2PageIndex, 50) }
+
+        val legacyFilterNs = medianNs(warmup, runs) { legacy.readFilteredWindow(v2Filter, 0, 50) }
+        val v2ColdFilterNs = medianNs(warmup, runs) { v2Cold.readFilteredWindow(v2Filter, 0, 50) }
+        val v2SessionFilterNs = medianNs(warmup, runs) { v2Session.readFilteredWindow(v2Filter, 0, 50) }
+
+        // Apples-to-apples UseCase timings (same Repository + Flow + UseCase interface!)
+        val legacyMemCounterUcNs = medianNs(warmup, runs) { legacyCounterUC(legacySelection).first() }
+        val v2ColdCounterUcNs = medianNs(warmup, runs) { v2ColdCounterUC(v2ColdSelection).first() }
+        val v2SessionCounterUcNs = medianNs(warmup, runs) { v2SessionCounterUC(v2SessionSelection).first() }
+
+        val legacyMemEventUcNs = medianNs(warmup, runs) { legacyEventUC(legacySelection).first() }
+        val v2ColdEventUcNs = medianNs(warmup, runs) { v2ColdEventUC(v2ColdSelection).first() }
+        val v2SessionEventUcNs = medianNs(warmup, runs) { v2SessionEventUC(v2SessionSelection).first() }
 
         val legacyBytes = legacyDir.resolve("DebugReportMessages.pb").length()
         val v2Bytes = v2Dir.resolve("DebugReportMessages.midr").length()
 
-        val runs = if (occurrenceCount >= 100_000) 3 else 5
-        val warmup = 1
+        println("=== Fair Repo/UseCase Benchmark (N=$occurrenceCount, warmup=$warmup runs=$runs, warm OS page cache) ===")
+        println(String.format(Locale.US, "Disk size:               legacy=%d B  v2=%d B (%.2fx smaller)", legacyBytes, v2Bytes, legacyBytes.toDouble() / v2Bytes))
+        println(String.format(Locale.US, "Write+fsync+publish:     legacy=%.2f ms  v2=%.2f ms (%.2fx)", legacyWriteNs / 1e6, v2WriteNs / 1e6, legacyWriteNs.toDouble() / v2WriteNs))
+        println(String.format(Locale.US, "Whole-report heap:       legacy=%.2f MiB  v2-session=%.2f MiB (incl. ALL indices/metadata/4 chunks)", legacyRetainedBytes / 1048576.0, v2SessionRetainedBytes / 1048576.0))
+        printRow("readConditionTimings", legacyTimingsNs, v2ColdTimingsNs, v2SessionTimingsNs)
+        printRow("readEventSummaries", legacySummariesNs, v2ColdSummariesNs, v2SessionSummariesNs)
+        printRow("readOccurrenceWindow", legacyWindowNs, v2ColdWindowNs, v2SessionWindowNs)
+        printRow("readFilteredWin(50)", legacyFilterNs, v2ColdFilterNs, v2SessionFilterNs)
+        printRow("UseCase.counterState", legacyMemCounterUcNs, v2ColdCounterUcNs, v2SessionCounterUcNs, legacyLabel = "legacy-mem")
+        printRow("UseCase.eventState", legacyMemEventUcNs, v2ColdEventUcNs, v2SessionEventUcNs, legacyLabel = "legacy-mem")
 
-        val legacyTimingsNs = medianNs(warmup, runs) { legacy.readConditionTimings() }
-        val v2ColdTimingsNs = medianNs(warmup, runs) { v2Cold.readConditionTimings() }
-        val v2CachedTimingsNs = medianNs(warmup, runs) { v2Cached.readConditionTimings() }
-
-        val legacySummariesNs = medianNs(warmup, runs) { legacy.readEventSummaries() }
-        val v2ColdSummariesNs = medianNs(warmup, runs) { v2Cold.readEventSummaries() }
-        val v2CachedSummariesNs = medianNs(warmup, runs) { v2Cached.readEventSummaries() }
-
-        val legacyWindowNs = medianNs(warmup, runs) { legacy.readOccurrenceWindow(v2PageIndex, 50) }
-        val v2ColdWindowNs = medianNs(warmup, runs) { v2Cold.readOccurrenceWindow(v2PageIndex, 50) }
-        val v2CachedWindowNs = medianNs(warmup, runs) { v2Cached.readOccurrenceWindow(v2PageIndex, 50) }
-        val v2SummaryWinNs = medianNs(warmup, runs) { v2Cached.readOccurrenceSummaryWindow(v2PageIndex, 50) }
-
-        val legacyFilterNs = medianNs(warmup, runs) { legacy.readFilteredWindow(v2Filter, 0, 50) }
-        val v2ColdFilterNs = medianNs(warmup, runs) { v2Cold.readFilteredWindow(v2Filter, 0, 50) }
-        val v2CachedFilterNs = medianNs(warmup, runs) { v2Cached.readFilteredWindow(v2Filter, 0, 50) }
-
-        val legacyCounterNs = medianNs(warmup, runs) { legacy.queryCounterStateAt(v2ProbeIdx) }
-        val v2ColdCounterNs = medianNs(warmup, runs) { v2Cold.queryCounterStateAt(v2ProbeIdx) }
-        val v2CachedCounterNs = medianNs(warmup, runs) { v2Cached.queryCounterStateAt(v2ProbeIdx) }
-
-        val legacyEventNs = medianNs(warmup, runs) { legacy.queryEventStateAt(v2ProbeIdx, initialEvents) }
-        val v2ColdEventNs = medianNs(warmup, runs) { v2Cold.queryEventStateAt(v2ProbeIdx, initialEvents) }
-        val v2CachedEventNs = medianNs(warmup, runs) { v2Cached.queryEventStateAt(v2ProbeIdx, initialEvents) }
-
-        println("=== MIDR v2 End-to-End Benchmark (N=$occurrenceCount, warm FS cache; cold=uncached reader session) ===")
-        println(String.format(Locale.US, "Disk size:            legacy=%d B  v2=%d B (%.2fx smaller)", legacyBytes, v2Bytes, legacyBytes.toDouble() / v2Bytes))
-        println(String.format(Locale.US, "Write + publish:      legacy=%.2f ms  v2=%.2f ms (%.2fx faster)", legacyWriteNs / 1e6, v2WriteNs / 1e6, legacyWriteNs.toDouble() / v2WriteNs))
-        println(String.format(Locale.US, "Write heap delta:     legacy=%+.2f MiB  v2=%+.2f MiB", (heapAfterLegacyWrite - heapBeforeLegacyWrite) / 1048576.0, (heapAfterV2Write - heapBeforeV2Write) / 1048576.0))
-        println(String.format(Locale.US, "Full activity heap:   legacy≈%.2f MiB (retained %d rows)", heapLegacyActivityBytes / 1048576.0, keepLegacyAlive))
-        printRow("readConditionTimings", legacyTimingsNs, v2ColdTimingsNs, v2CachedTimingsNs)
-        printRow("readEventSummaries", legacySummariesNs, v2ColdSummariesNs, v2CachedSummariesNs)
-        printRow("readOccurrenceWindow", legacyWindowNs, v2ColdWindowNs, v2CachedWindowNs)
-        println(String.format(Locale.US, "%-22s v2-summary-win=%8.4f ms (no sublist allocs)", "summaryWindow(50)", v2SummaryWinNs / 1e6))
-        printRow("readFilteredWin(50)", legacyFilterNs, v2ColdFilterNs, v2CachedFilterNs)
-        printRow("queryCounterStateAt", legacyCounterNs, v2ColdCounterNs, v2CachedCounterNs)
-        printRow("queryEventStateAt", legacyEventNs, v2ColdEventNs, v2CachedEventNs)
-
-        if (runRepoUseCases) {
-            val engine = mockk<DebugEngine> {
-                every { isDebuggingSession } returns MutableStateFlow(false)
-                every { lastEventProcessed } returns MutableStateFlow(null)
-            }
-            val legacyRepo = DebuggingRepositoryImpl(Dispatchers.IO, engine, mockk(relaxed = true), legacy)
-            val counterUseCase = GetDebugOccurrenceAllCounterStateUseCase(legacyRepo)
-            val eventUseCase = GetDebugOccurrenceAllEventStateUseCase(mockk(relaxed = true), legacyRepo)
-            val selection = DebugReportOccurrenceSelection(
-                scenarioId = overview.scenarioId,
-                index = v2ProbeIdx,
-                occurrence = retainedLegacyActivity.occurrences[v2ProbeIdx],
-                reportRevision = legacy.reportRevision.value,
-            )
-            // Measure real repository + use-case linear replay (warm in-memory cache!) vs v2 cached session.
-            val legacyUcCounterNs = medianNs(warmup, runs) { counterUseCase(selection).first() }
-            val legacyUcEventNs = medianNs(warmup, runs) { eventUseCase(selection).first() }
-            println(String.format(Locale.US, "UseCase counter (mem) legacy=%.3f ms  v2-cached=%.4f ms (%.1fx)", legacyUcCounterNs / 1e6, v2CachedCounterNs / 1e6, legacyUcCounterNs.toDouble() / v2CachedCounterNs))
-            println(String.format(Locale.US, "UseCase event   (mem) legacy=%.3f ms  v2-cached=%.4f ms (%.1fx)", legacyUcEventNs / 1e6, v2CachedEventNs / 1e6, legacyUcEventNs.toDouble() / v2CachedEventNs))
-        }
-
-        v2Cached.closeSession()
+        v2Session.closeSession()
     }
+
+    private fun makeOverview(
+        occurrenceCount: Int,
+        counterNames: List<String>,
+        initialEvents: List<DebugInitialEvent>,
+    ): DebugReportOverview = DebugReportOverview(
+        scenarioId = 1L,
+        duration = (occurrenceCount * 20L).milliseconds,
+        frameCount = occurrenceCount.toLong(),
+        averageFrameProcessingDuration = 12.milliseconds,
+        imageEventFulfilledCount = occurrenceCount * 3 / 4,
+        triggerEventFulfilledCount = occurrenceCount / 4,
+        counterNames = counterNames.toSet(),
+        activeDetectionDuration = (occurrenceCount * 15_000_000L).nanoseconds,
+        executionLimiterWaitDuration = (occurrenceCount * 5_000_000L).nanoseconds,
+        initialEvents = initialEvents,
+    )
 
     private fun makeOccurrence(i: Int, counterNames: List<String>): DebugReportEventOccurrence {
         val ts = i * 20L
@@ -254,17 +276,24 @@ class IndexedDebugReportEndToEndBenchmarkTest {
         return samples[runs / 2]
     }
 
-    private fun printRow(label: String, legacyNs: Long, v2ColdNs: Long, v2CachedNs: Long) {
+    private fun printRow(
+        label: String,
+        legacyNs: Long,
+        v2ColdNs: Long,
+        v2SessionNs: Long,
+        legacyLabel: String = "legacy",
+    ) {
         println(
             String.format(
                 Locale.US,
-                "%-22s legacy=%7.2f ms  v2-cold=%7.3f ms (%6.1fx)  v2-cached=%7.4f ms (%7.1fx)",
+                "%-22s %s=%7.2f ms  v2-cold=%7.3f ms (%6.1fx)  v2-session=%7.3f ms (%7.1fx)",
                 label,
+                legacyLabel,
                 legacyNs / 1e6,
                 v2ColdNs / 1e6,
                 legacyNs.toDouble() / v2ColdNs.coerceAtLeast(1L),
-                v2CachedNs / 1e6,
-                legacyNs.toDouble() / v2CachedNs.coerceAtLeast(1L),
+                v2SessionNs / 1e6,
+                legacyNs.toDouble() / v2SessionNs.coerceAtLeast(1L),
             ),
         )
     }

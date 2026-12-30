@@ -106,6 +106,9 @@ internal class DebugReportLocalDataSource internal constructor(
         }
     }
 
+    internal val isIndexedStorageEnabled: Boolean
+        get() = storageMode == DebugReportStorageMode.INDEXED_V2
+
     private fun shouldUseIndexedForRead(): Boolean =
         storageMode == DebugReportStorageMode.INDEXED_V2 && indexedFile.isFile
 

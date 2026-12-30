@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.smart.debugging.data.indexed
 
+import android.os.Build
 import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
 import io.github.vibhor1102.macrion.core.smart.debugging.DebugReportMessage as ProtoDebugReportMessage
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toCountersInitialValues
@@ -9,6 +10,9 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -16,8 +20,9 @@ import kotlin.coroutines.EmptyCoroutineContext
  * Streams a legacy delimited-protobuf report directly into a validated MIDR v2 container
  * without materializing all occurrences in memory.
  *
- * The source file is never modified or deleted until the staged target file passes
- * footer/overview validation and atomic rename completes.
+ * The source file and any pre-existing target file are never deleted before an atomic
+ * replacement succeeds. On any error or cancellation, the staged file is removed and both
+ * original files remain untouched.
  */
 internal object IndexedDebugReportMigrator {
 
@@ -26,6 +31,7 @@ internal object IndexedDebugReportMigrator {
         targetFile: File,
         overview: DebugReportOverview,
         context: CoroutineContext = EmptyCoroutineContext,
+        atomicReplace: (staged: File, target: File) -> Boolean = ::defaultAtomicReplace,
     ): Boolean {
         if (!legacyFile.isFile) return false
         val stagedFile = File(targetFile.parentFile, "${targetFile.name}.migrate.tmp")
@@ -52,7 +58,7 @@ internal object IndexedDebugReportMigrator {
                     }
                 }
                 context.ensureActive()
-                writer.finish(overview)
+                writer.finish(overview) // flushes, fsyncs, and closes stagedFile
                 writerCompleted = true
             }
 
@@ -65,22 +71,31 @@ internal object IndexedDebugReportMigrator {
                 }
             }
             context.ensureActive()
-            // On POSIX/Android, renameTo replaces an existing destination atomically without pre-deleting it.
-            if (!stagedFile.renameTo(targetFile)) {
-                if (targetFile.exists() && !targetFile.delete()) {
-                    throw IOException("Could not replace existing indexed report ${targetFile.name}")
-                }
-                if (!stagedFile.renameTo(targetFile)) {
-                    throw IOException("Could not publish migrated report ${targetFile.name}")
-                }
+            // Never delete targetFile before replacement succeeds.
+            if (!atomicReplace(stagedFile, targetFile)) {
+                throw IOException("Atomic replacement failed for ${targetFile.name}; existing files preserved")
             }
             return true
-        } catch (error: IOException) {
-            stagedFile.safeDelete()
-            throw error
         } catch (error: Throwable) {
             stagedFile.safeDelete()
             throw error
         }
     }
+
+    private fun defaultAtomicReplace(staged: File, target: File): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Files.move(
+                    staged.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+                true
+            } catch (_: AtomicMoveNotSupportedException) {
+                staged.renameTo(target)
+            }
+        } else {
+            staged.renameTo(target)
+        }
 }

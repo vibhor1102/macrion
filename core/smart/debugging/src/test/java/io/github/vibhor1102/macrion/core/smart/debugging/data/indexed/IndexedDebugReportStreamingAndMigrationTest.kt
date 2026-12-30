@@ -146,6 +146,48 @@ class IndexedDebugReportStreamingAndMigrationTest {
     }
 
     @Test
+    fun injectedAtomicReplaceFailurePreservesLegacyAndPreExistingTargetAndAllowsRestart() = runTest {
+        val dir = tempDir.newFolder("migrate-replace-fail")
+        val legacy = DebugReportLocalDataSource(dir, DebugReportStorageMode.LEGACY_PROTO)
+        val overview = baseOverview(emptyList())
+        assertTrue(legacy.startReportWrite())
+        repeat(80) { i -> legacy.writeEventOccurrenceToReport(triggerOccurrence(1L, i * 10L)) }
+        legacy.stopReportWrite(overview)
+
+        val legacyFile = dir.resolve("DebugReportMessages.pb")
+        val targetFile = dir.resolve("DebugReportMessages.midr")
+        val originalLegacyBytes = legacyFile.readBytes()
+        val sentinelTargetBytes = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55)
+        targetFile.writeBytes(sentinelTargetBytes)
+
+        // Inject atomic replacement failure: neither legacyFile nor targetFile may be modified or deleted.
+        try {
+            IndexedDebugReportMigrator.migrate(
+                legacyFile = legacyFile,
+                targetFile = targetFile,
+                overview = overview,
+                atomicReplace = { _, _ -> false },
+            )
+            fail("Expected IOException on failed atomic replacement")
+        } catch (_: java.io.IOException) {
+            // expected
+        }
+        assertTrue(legacyFile.readBytes().contentEquals(originalLegacyBytes))
+        assertTrue(targetFile.readBytes().contentEquals(sentinelTargetBytes))
+        assertNoTempFiles(dir)
+
+        // Restarting migration succeeds cleanly and replaces targetFile atomically.
+        assertTrue(IndexedDebugReportMigrator.migrate(legacyFile, targetFile, overview))
+        assertNoTempFiles(dir)
+        IndexedDebugReportReader.open(targetFile).use { reader ->
+            assertEquals(80, reader.totalOccurrences)
+            assertEquals(overview, reader.readOverview())
+        }
+        // Source legacy file is untouched by migrator itself until caller deletes it after success.
+        assertTrue(legacyFile.readBytes().contentEquals(originalLegacyBytes))
+    }
+
+    @Test
     fun writerCleansSidecarsAndReaderRespectsBoundedLruCache() = runTest {
         val dir = tempDir.newFolder("lru-cache")
         val file = dir.resolve("report.midr")
