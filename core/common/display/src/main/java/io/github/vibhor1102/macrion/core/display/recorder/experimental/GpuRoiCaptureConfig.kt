@@ -13,7 +13,7 @@ data class GpuRoiCaptureConfig(
     val forceBaseline: Boolean = false,
     /** GL_PACK_ALIGNMENT value (1, 2, 4, or 8 bytes). */
     val rowAlignment: Int = 4,
-    /** Fall back to full baseline RGBA when unique requested ROI pixels exceed this fraction. */
+    /** Fall back to full baseline RGBA when summed requested ROI areas exceed this fraction. */
     val maxCoverageFraction: Double = 0.50,
     /** Fall back to full baseline RGBA when effective packed readback reaches this ratio. */
     val maxByteRatio: Double = 0.65,
@@ -50,6 +50,7 @@ enum class FallbackReason {
     ATLAS_EXCEEDS_MAX_TEXTURE_SIZE,
     BYTE_SAVINGS_BELOW_THRESHOLD,
     INVALID_FRAME_DIMENSIONS,
+    INTEGER_OVERFLOW,
     DRIVER_ERROR,
 }
 

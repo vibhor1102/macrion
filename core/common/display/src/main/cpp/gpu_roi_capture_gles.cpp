@@ -3,6 +3,7 @@
 #include <android/api-level.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <cerrno>
 #include <poll.h>
 #include <unistd.h>
 
@@ -98,8 +99,13 @@ bool waitFdReadable(int fd, int timeoutMs) {
     struct pollfd pfd{};
     pfd.fd = fd;
     pfd.events = POLLIN;
-    const int ret = poll(&pfd, 1, timeoutMs);
-    return ret > 0 && (pfd.revents & POLLIN) != 0;
+    int ret = -1;
+    do {
+        ret = poll(&pfd, 1, timeoutMs);
+    } while (ret < 0 && errno == EINTR);
+    if (ret <= 0) return false;
+    if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) return false;
+    return (pfd.revents & POLLIN) != 0;
 }
 
 }  // namespace
@@ -154,7 +160,9 @@ bool GpuRoiCaptureEngine::initEglContext(std::string* outError) {
         return false;
     }
     report_.supportsFenceSync = hasExtension(eglExts, "EGL_KHR_fence_sync");
+    report_.supportsWaitSync = hasExtension(eglExts, "EGL_KHR_wait_sync");
     report_.supportsNativeFenceSync = report_.supportsFenceSync &&
+            report_.supportsWaitSync &&
             hasExtension(eglExts, "EGL_ANDROID_native_fence_sync");
     report_.supportsSurfacelessContext = hasExtension(eglExts, "EGL_KHR_surfaceless_context");
 
@@ -171,7 +179,7 @@ bool GpuRoiCaptureEngine::initEglContext(std::string* outError) {
         *outError = "Failed to resolve EGLImage/AHB extension function pointers";
         return false;
     }
-    if (report_.supportsFenceSync) {
+    if (report_.supportsFenceSync && report_.supportsWaitSync) {
         fnCreateSyncKhr_ = reinterpret_cast<PFNEGLCREATESYNCKHRPROC>(
                 eglGetProcAddress("eglCreateSyncKHR"));
         fnWaitSyncKhr_ = reinterpret_cast<PFNEGLWAITSYNCKHRPROC>(
@@ -180,6 +188,7 @@ bool GpuRoiCaptureEngine::initEglContext(std::string* outError) {
                 eglGetProcAddress("eglDestroySyncKHR"));
         if (!fnCreateSyncKhr_ || !fnWaitSyncKhr_ || !fnDestroySyncKhr_) {
             report_.supportsFenceSync = false;
+            report_.supportsWaitSync = false;
             report_.supportsNativeFenceSync = false;
         }
     }
@@ -290,7 +299,43 @@ bool GpuRoiCaptureEngine::compilePrograms(std::string* outError) {
     glTexParameteri(sourceTexTarget_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(sourceTexTarget_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(sourceTexTarget_, 0);
-    return glGetError() == GL_NO_ERROR;
+    if (glGetError() != GL_NO_ERROR) {
+        *outError = "GL error configuring source texture";
+        return false;
+    }
+
+    // Verify GL_RED/GL_UNSIGNED_BYTE readback support on GL_R8 FBO (not mandated by GLES 3.0).
+    GLuint probeFbo = 0;
+    GLuint probeTex = 0;
+    glGenFramebuffers(1, &probeFbo);
+    glGenTextures(1, &probeTex);
+    glBindTexture(GL_TEXTURE_2D, probeTex);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R8, 4, 4);
+    glBindFramebuffer(GL_FRAMEBUFFER, probeFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, probeTex, 0);
+    bool r8ReadbackOk = false;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        GLint implFmt = 0;
+        GLint implType = 0;
+        glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &implFmt);
+        glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &implType);
+        if (implFmt == GL_RED && implType == GL_UNSIGNED_BYTE) {
+            uint8_t scratch[16] = {};
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, 4, 4, GL_RED, GL_UNSIGNED_BYTE, scratch);
+            r8ReadbackOk = (glGetError() == GL_NO_ERROR);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteFramebuffers(1, &probeFbo);
+    glDeleteTextures(1, &probeTex);
+    report_.supportsDirectR8Readback = r8ReadbackOk;
+    if (!r8ReadbackOk) {
+        *outError = "Driver does not report GL_RED/GL_UNSIGNED_BYTE readback for GL_R8 FBO";
+        return false;
+    }
+    return true;
 }
 
 GpuCapabilityReport GpuRoiCaptureEngine::initializeAndProbe() {
@@ -412,6 +457,8 @@ bool GpuRoiCaptureEngine::ensureFboCapacity(
     }
     if (*fbo == 0) glGenFramebuffers(1, fbo);
     // glTexStorage2D allocates immutable storage; recreate the texture object when growing.
+    *curWidth = 0;
+    *curHeight = 0;
     if (*colorTex != 0) {
         glDeleteTextures(1, colorTex);
         *colorTex = 0;
@@ -499,6 +546,21 @@ bool GpuRoiCaptureEngine::drawAndReadSlotList(
     glDisable(GL_DEPTH_TEST);
 
     for (const auto& slot : slots) {
+        if (slot.width <= 0 || slot.height <= 0 ||
+                slot.srcX < 0 || slot.srcY < 0 ||
+                slot.dstX < 0 || slot.dstY < 0 ||
+                static_cast<int64_t>(slot.srcX) + slot.width > frameWidth ||
+                static_cast<int64_t>(slot.srcY) + slot.height > frameHeight ||
+                static_cast<int64_t>(slot.dstX) + slot.width > atlasWidth ||
+                static_cast<int64_t>(slot.dstY) + slot.height > atlasHeight) {
+            glBindVertexArray(0);
+            glBindTexture(sourceTexTarget_, 0);
+            glUseProgram(0);
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            *outError = "Slot bounds exceed frame or atlas dimensions";
+            return false;
+        }
         glViewport(slot.dstX, slot.dstY, slot.width, slot.height);
         glScissor(slot.dstX, slot.dstY, slot.width, slot.height);
         glUniform2i(prog.uSrcOrigin, slot.srcX, slot.srcY);
@@ -573,8 +635,8 @@ bool GpuRoiCaptureEngine::extractLumaAtlas(
 }
 
 bool GpuRoiCaptureEngine::extractSingleRgbaRoi(
-        int32_t frameWidth,
-        int32_t frameHeight,
+        int32_t /* frameWidth */,
+        int32_t /* frameHeight */,
         int32_t roiX,
         int32_t roiY,
         int32_t roiWidth,
@@ -584,6 +646,10 @@ bool GpuRoiCaptureEngine::extractSingleRgbaRoi(
         uint8_t* outRgbaBuffer,
         int64_t outCapacityBytes,
         std::string* outError) {
+    if (!hasImportedFrame()) {
+        *outError = "No active imported AHardwareBuffer frame";
+        return false;
+    }
     RoiRequest req;
     req.x = roiX;
     req.y = roiY;
@@ -592,13 +658,26 @@ bool GpuRoiCaptureEngine::extractSingleRgbaRoi(
     req.format = RoiPixelFormat::Rgba8888;
     req.requiresColorOrHsv = true;
     RoiRequest clamped;
-    if (!clampRoiToFrame(req, frameWidth, frameHeight, &clamped)) {
+    if (!clampRoiToFrame(req, activeFrameWidth_, activeFrameHeight_, &clamped)) {
         *outError = "Candidate ROI is empty after clamping";
         return false;
     }
+    if (clamped.width > report_.maxTextureSize || clamped.height > report_.maxTextureSize) {
+        *outError = "Candidate ROI exceeds GL_MAX_TEXTURE_SIZE";
+        return false;
+    }
     const int32_t align = isValidAlignment(rowAlignment) ? rowAlignment : 4;
-    const int32_t stride = static_cast<int32_t>(
-            alignUp(static_cast<int64_t>(clamped.width) * 4, align));
+    int64_t unalignedStride = 0;
+    if (!checkedMulInt64(clamped.width, 4, &unalignedStride)) {
+        *outError = "Candidate ROI stride overflow";
+        return false;
+    }
+    const int64_t stride64 = alignUp(unalignedStride, align);
+    if (stride64 <= 0 || stride64 > std::numeric_limits<int32_t>::max()) {
+        *outError = "Candidate ROI stride exceeds int32_t";
+        return false;
+    }
+    const int32_t stride = static_cast<int32_t>(stride64);
     PackedRoiSlot slot;
     slot.srcX = clamped.x;
     slot.srcY = clamped.y;
@@ -611,8 +690,8 @@ bool GpuRoiCaptureEngine::extractSingleRgbaRoi(
     slot.rowStrideBytes = stride;
     return drawAndReadSlotList(
             {slot},
-            frameWidth,
-            frameHeight,
+            activeFrameWidth_,
+            activeFrameHeight_,
             clamped.width,
             clamped.height,
             stride,
@@ -667,7 +746,8 @@ void GpuRoiCaptureEngine::destroy() {
             eglDestroyContext(display_, context_);
             context_ = EGL_NO_CONTEXT;
         }
-        eglTerminate(display_);
+        // Do NOT call eglTerminate(EGL_DEFAULT_DISPLAY): Android shares the default EGL display
+        // across HWUI/Compose/Skia in the same process.
         display_ = EGL_NO_DISPLAY;
     }
     if (libAndroid_ != nullptr) {

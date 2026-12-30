@@ -42,6 +42,7 @@ class GpuRoiCaptureProducer(
 ) {
 
     private var nativeHandle: Long = 0L
+    private var ownerThreadId: Long = -1L
     private var capabilityReport: GpuCapabilityReport = GpuCapabilityReport(
         supported = false,
         maxTextureSize = 0,
@@ -94,7 +95,10 @@ class GpuRoiCaptureProducer(
             return capabilityReport
         }
         if (nativeHandle == 0L) {
+            ownerThreadId = Thread.currentThread().id
             nativeHandle = GpuRoiCaptureNative.createEngineAndProbe()
+        } else {
+            checkOwnerThread("probeCapabilities")
         }
         capabilityReport = GpuRoiCaptureNative.probeReport(nativeHandle)
         if (!capabilityReport.supported) {
@@ -158,6 +162,7 @@ class GpuRoiCaptureProducer(
         requiresOcr: Boolean = false,
     ): GpuRoiFrameResult? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || isUsingFallback) return null
+        checkOwnerThread("acquireAndExtractLatest")
         val reader = imageReader ?: return null
 
         val plan = GpuRoiCapturePlanner.plan(
@@ -296,6 +301,7 @@ class GpuRoiCaptureProducer(
         outBuffer: ByteBuffer,
     ): Boolean {
         if (nativeHandle == 0L || activeHardwareBuffer == null) return false
+        checkOwnerThread("readCandidateRgbaRoi")
         return GpuRoiCaptureNative.extractCandidateRgbaRoi(
             handle = nativeHandle,
             frameWidth = frameWidth,
@@ -316,6 +322,7 @@ class GpuRoiCaptureProducer(
      */
     fun releaseActiveFrame() {
         if (nativeHandle != 0L) {
+            checkOwnerThread("releaseActiveFrame")
             GpuRoiCaptureNative.releaseActiveFrame(nativeHandle)
         }
         try {
@@ -341,8 +348,17 @@ class GpuRoiCaptureProducer(
         lumaReadbackBuffer = null
         reader?.close()
         if (nativeHandle != 0L) {
+            checkOwnerThread("close")
             GpuRoiCaptureNative.destroyEngine(nativeHandle)
             nativeHandle = 0L
+            ownerThreadId = -1L
+        }
+    }
+
+    private fun checkOwnerThread(op: String) {
+        val current = Thread.currentThread().id
+        check(ownerThreadId == -1L || ownerThreadId == current) {
+            "GpuRoiCaptureProducer.$op must be called on EGL owner thread $ownerThreadId (called from $current)"
         }
     }
 

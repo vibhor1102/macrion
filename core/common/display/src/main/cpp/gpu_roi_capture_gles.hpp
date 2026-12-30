@@ -18,6 +18,8 @@ struct GpuCapabilityReport {
     bool usesExternalOes = false;
     bool supportsNativeFenceSync = false;
     bool supportsFenceSync = false;
+    bool supportsWaitSync = false;
+    bool supportsDirectR8Readback = false;
     bool supportsSurfacelessContext = false;
     int32_t maxTextureSize = 0;
     int32_t eglMajor = 0;
@@ -37,8 +39,8 @@ struct AhbImportResult {
 };
 
 // Android API 29+ EGL/GLES 3.0 + AHardwareBuffer ROI/Luma pre-pass engine.
-// Threading contract: all methods except probeStaticApiSupport() must be called on the same
-// single owner thread that holds the EGL context (or serialized externally with a mutex).
+// Threading contract: all methods must be called on the same single owner thread
+// that holds the EGL context (or serialized externally with a mutex).
 class GpuRoiCaptureEngine {
 public:
     GpuRoiCaptureEngine() = default;

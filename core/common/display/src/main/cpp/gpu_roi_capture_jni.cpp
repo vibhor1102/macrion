@@ -31,21 +31,22 @@ AhbFromJavaFn resolveAhbFromJava() {
     return fn;
 }
 
-std::vector<PackedRoiSlot> unpackSlots(
+bool unpackSlots(
         JNIEnv* env,
         jintArray packedSlots,
         RoiPixelFormat format,
-        int32_t rowStrideBytes) {
-    std::vector<PackedRoiSlot> slots;
-    if (packedSlots == nullptr) return slots;
+        int32_t rowStrideBytes,
+        std::vector<PackedRoiSlot>* outSlots) {
+    outSlots->clear();
+    if (packedSlots == nullptr) return false;
     const jsize len = env->GetArrayLength(packedSlots);
     constexpr jsize kFieldsPerSlot = 7;  // id, srcX, srcY, dstX, dstY, width, height
-    if (len <= 0 || (len % kFieldsPerSlot) != 0) return slots;
+    if (len <= 0 || (len % kFieldsPerSlot) != 0) return false;
 
     std::vector<jint> raw(static_cast<size_t>(len));
     env->GetIntArrayRegion(packedSlots, 0, len, raw.data());
     const size_t count = static_cast<size_t>(len / kFieldsPerSlot);
-    slots.reserve(count);
+    outSlots->reserve(count);
     for (size_t i = 0; i < count; ++i) {
         const size_t base = i * static_cast<size_t>(kFieldsPerSlot);
         PackedRoiSlot s;
@@ -59,9 +60,9 @@ std::vector<PackedRoiSlot> unpackSlots(
         s.format = format;
         s.pixelStrideBytes = format == RoiPixelFormat::Rgba8888 ? 4 : 1;
         s.rowStrideBytes = rowStrideBytes;
-        slots.push_back(s);
+        outSlots->push_back(s);
     }
-    return slots;
+    return true;
 }
 
 }  // namespace
@@ -170,13 +171,17 @@ Java_io_github_vibhor1102_macrion_core_display_recorder_experimental_GpuRoiCaptu
         plan.lumaAtlasWidth = atlasWidth;
         plan.lumaAtlasHeight = atlasHeight;
         plan.lumaRowStrideBytes = rowStrideBytes;
-        plan.lumaSlots = unpackSlots(env, packedSlots, RoiPixelFormat::Luma8, rowStrideBytes);
+        if (!unpackSlots(env, packedSlots, RoiPixelFormat::Luma8, rowStrideBytes, &plan.lumaSlots)) {
+            return JNI_FALSE;
+        }
         return engine->extractLumaAtlas(plan, dst, capacity, flipY, &error) ? JNI_TRUE : JNI_FALSE;
     } else {
         plan.rgbaAtlasWidth = atlasWidth;
         plan.rgbaAtlasHeight = atlasHeight;
         plan.rgbaRowStrideBytes = rowStrideBytes;
-        plan.rgbaSlots = unpackSlots(env, packedSlots, RoiPixelFormat::Rgba8888, rowStrideBytes);
+        if (!unpackSlots(env, packedSlots, RoiPixelFormat::Rgba8888, rowStrideBytes, &plan.rgbaSlots)) {
+            return JNI_FALSE;
+        }
         return engine->extractRgbaAtlas(plan, dst, capacity, flipY, &error) ? JNI_TRUE : JNI_FALSE;
     }
 }

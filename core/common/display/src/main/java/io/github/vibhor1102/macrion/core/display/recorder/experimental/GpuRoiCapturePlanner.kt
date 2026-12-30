@@ -10,10 +10,18 @@ import kotlin.math.min
 object GpuRoiCapturePlanner {
 
     fun alignUp(value: Long, alignment: Int): Long {
-        if (alignment <= 1) return value
+        if (alignment <= 1 || value <= 0L) return value
         val a = alignment.toLong()
         val rem = value % a
-        return if (rem == 0L) value else value + (a - rem)
+        if (rem == 0L) return value
+        val pad = a - rem
+        return if (value > Long.MAX_VALUE - pad) Long.MAX_VALUE else value + pad
+    }
+
+    private fun checkedMul(a: Long, b: Long): Long? {
+        if (a < 0L || b < 0L) return null
+        if (a == 0L || b == 0L) return 0L
+        return if (a > Long.MAX_VALUE / b) null else a * b
     }
 
     /** Exact OpenCV BT.601 fixed-point RGBA -> Luma8 conversion (shift = 14). */
@@ -32,8 +40,10 @@ object GpuRoiCapturePlanner {
         if (frameWidth <= 0 || frameHeight <= 0) {
             return baseline(frameWidth, frameHeight, 0L, FallbackReason.INVALID_FRAME_DIMENSIONS, alignment)
         }
-        val framePixels = frameWidth.toLong() * frameHeight.toLong()
-        val baselineBytes = framePixels * 4L
+        val framePixels = checkedMul(frameWidth.toLong(), frameHeight.toLong())
+            ?: return baseline(frameWidth, frameHeight, 0L, FallbackReason.INTEGER_OVERFLOW, alignment)
+        val baselineBytes = checkedMul(framePixels, 4L)
+            ?: return baseline(frameWidth, frameHeight, 0L, FallbackReason.INTEGER_OVERFLOW, alignment)
 
         if (!needs.config.enabled) {
             return baseline(frameWidth, frameHeight, baselineBytes, FallbackReason.DISABLED_BY_DEFAULT, alignment)

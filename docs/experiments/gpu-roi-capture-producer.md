@@ -30,7 +30,7 @@ This experiment changes the **capture producer itself**:
 | Full-frame metadata required | Full baseline RGBA | `METADATA_REQUIRES_FULL_FRAME` |
 | OCR / text detection required | Full baseline RGBA | `OCR_REQUIRES_FULL_FRAME` |
 | ROI requires original alpha or color/HSV | Upgraded to lossless `RGBA_8888` ROI slot | Never silently drops alpha/color |
-| Requested ROI coverage > 50% of frame | Full baseline RGBA | `COVERAGE_EXCEEDS_THRESHOLD` |
+| Requested ROI area sum > 50% of frame (conservative for overlaps) | Full baseline RGBA | `COVERAGE_EXCEEDS_THRESHOLD` |
 | Effective readback >= 65% of full RGBA frame | Full baseline RGBA | `BYTE_SAVINGS_BELOW_THRESHOLD` |
 | Atlas exceeds `GL_MAX_TEXTURE_SIZE` | Full baseline RGBA | `ATLAS_EXCEEDS_MAX_TEXTURE_SIZE` |
 | Any driver/import/extraction runtime error | Full baseline RGBA (sticky) | `DRIVER_ERROR` |

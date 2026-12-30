@@ -118,10 +118,15 @@ inline int32_t bytesPerPixel(RoiPixelFormat format) {
 }
 
 inline int64_t alignUp(int64_t value, int32_t alignment) {
-    if (alignment <= 1) return value;
+    if (alignment <= 1 || value <= 0) return value;
     const int64_t a = static_cast<int64_t>(alignment);
     const int64_t rem = value % a;
-    return rem == 0 ? value : value + (a - rem);
+    if (rem == 0) return value;
+    const int64_t pad = a - rem;
+    if (value > std::numeric_limits<int64_t>::max() - pad) {
+        return std::numeric_limits<int64_t>::max();
+    }
+    return value + pad;
 }
 
 inline bool isValidAlignment(int32_t alignment) {
