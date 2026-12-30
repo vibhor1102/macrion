@@ -107,10 +107,11 @@ internal class MediaProjectionProxy @Inject constructor() {
         }
     }
 
-    private suspend fun getMediaProjectionWithRetryDelay(
+    internal suspend fun getMediaProjectionWithRetryDelay(
         projectionManager: MediaProjectionManager,
         resultCode: Int,
         data: Intent,
+        retryDelayMs: (attempt: Int) -> Long = ::projectionRetryDelayMs,
     ): MediaProjection? {
         // On some devices the foreground service takes longer to become ready for projection.
         repeat(GET_PROJECTION_RETRY_MAX_COUNT + 1) { attempt ->
@@ -122,8 +123,9 @@ internal class MediaProjectionProxy @Inject constructor() {
                     return null
                 }
 
-                Log.w(TAG, "Foreground service is not started yet, retrying...")
-                delay(GET_PROJECTION_RETRY_DELAY_MS)
+                val delayMs = retryDelayMs(attempt)
+                Log.w(TAG, "Foreground service is not started yet, retrying in ${delayMs}ms...")
+                delay(delayMs)
             }
         }
         return null
@@ -133,7 +135,11 @@ internal class MediaProjectionProxy @Inject constructor() {
 private fun Context.getAndroidMediaProjectionManager(): MediaProjectionManager =
     (getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager)
 
-private const val GET_PROJECTION_RETRY_DELAY_MS = 500L
+/** Exponential backoff starting at 16ms instead of a flat 500ms sleep on every attempt. */
+internal fun projectionRetryDelayMs(attempt: Int): Long =
+    PROJECTION_RETRY_BACKOFF_MS[attempt.coerceIn(0, PROJECTION_RETRY_BACKOFF_MS.lastIndex)]
+
+private val PROJECTION_RETRY_BACKOFF_MS = longArrayOf(16L, 32L, 64L, 128L, 250L, 500L, 500L, 500L, 500L, 500L)
 private const val GET_PROJECTION_RETRY_MAX_COUNT = 10
 
 /** Name of the virtual display generating [Image]. */

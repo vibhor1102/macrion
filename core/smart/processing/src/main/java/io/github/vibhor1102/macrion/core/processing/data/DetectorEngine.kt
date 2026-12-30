@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
@@ -346,6 +347,16 @@ class DetectorEngine @Inject constructor(
                     canDispatchFixedGesture = {
                         // Saved coordinates belong to the action, so they can target the new display before
                         // the capture is resized. The old frame must still drain before capture is rebuilt.
+                        _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
+                            displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible()
+                    },
+                    awaitFixedGestureReady = {
+                        // Wake immediately on display geometry or state changes instead of polling every 20 ms.
+                        combine(_state, displayConfigManager.displayConfigFlow) { state, _ -> state }
+                            .first { state ->
+                                state != DetectorState.DETECTING || isRecordingStopPending ||
+                                    (displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible())
+                            }
                         _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
                             displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible()
                     },
