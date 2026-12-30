@@ -85,15 +85,36 @@ void TemplateMatcher::matchTemplate(
     const int effectiveThreshold = std::max(threshold, 1);
     const cv::Mat& conditionGray = condition.getGrayMat();
     bool flatTemplate;
+    double conditionStdDev = -1.0;
     if (condition.hasPreparedMetadata()) {
         flatTemplate = condition.isPreparedFlat();
     } else {
         cv::Scalar mean, deviation;
         cv::meanStdDev(conditionGray, mean, deviation);
+        conditionStdDev = deviation[0];
         flatTemplate = deviation[0] == 0.0;
     }
 
     if (lowRamMode != LowRamMatchMode::DISABLED) {
+        // Low-contrast templates amplify OpenCV TM_CCOEFF_NORMED float32 DFT rounding relative to
+        // template variance (measured up to ~0.005 diff on identical stddev=0.82 copies over
+        // textured 0..255 backgrounds). In EXACT_FALLBACK mode, route low-contrast non-flat
+        // templates directly to full-frame OpenCV matching for exact parity.
+        constexpr double LOW_CONTRAST_EXACT_FALLBACK_STDDEV = 5.0;
+        if (lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK && !flatTemplate) {
+            if (conditionStdDev < 0.0) {
+                cv::Scalar mean, deviation;
+                cv::meanStdDev(conditionGray, mean, deviation);
+                conditionStdDev = deviation[0];
+            }
+        }
+        const bool isLowContrastFallback = lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK
+                && !flatTemplate
+                && conditionStdDev < LOW_CONTRAST_EXACT_FALLBACK_STDDEV;
+
+        if (isLowContrastFallback) {
+            lastMatchUsedExactFallback = true;
+        } else {
         const cv::Mat colorCrop = screenImage.cropColor(detectionArea);
         if (colorCrop.empty()) {
             LOGE("TemplateMatcher", "colorCrop is empty in low-RAM template matching.");
@@ -127,14 +148,14 @@ void TemplateMatcher::matchTemplate(
         lastMatchPeakScratchBytes = boundedOut.peakScratchBytes;
 
         // Optional exact fallback for non-flat stripped matches near threshold boundaries,
-        // cross-strip near-ties, or non-finite ranks where DFT rounding can flip tie-breaking.
+        // same-strip or cross-strip near-ties, or non-finite ranks where DFT rounding can flip.
         const bool needExactFallback = lowRamMode == LowRamMatchMode::BOUNDED_STRIP_EXACT_FALLBACK
                 && !flatTemplate
                 && boundedOut.stripsProcessed > 1
                 && (
                     !boundedOut.hasGlobalBest
                     || !std::isfinite(boundedOut.globalBestRank)
-                    || boundedOut.hasNearTieAcrossStrips
+                    || boundedOut.hasNearTie
                     || std::abs(boundedOut.globalBestRank - ((100.0 - effectiveThreshold) / 100.0)) <= exactFallbackEpsilon
                     || (boundedOut.found && std::abs(boundedOut.bestValidRank - ((100.0 - effectiveThreshold) / 100.0)) <= exactFallbackEpsilon)
                 );
@@ -156,6 +177,7 @@ void TemplateMatcher::matchTemplate(
             return;
         }
         lastMatchUsedExactFallback = true;
+        }
     }
 
     // Standard full-frame production path (default when lowRamMode == DISABLED, or exact fallback).

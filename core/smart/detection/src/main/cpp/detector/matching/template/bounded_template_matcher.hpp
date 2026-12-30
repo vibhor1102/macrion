@@ -34,6 +34,7 @@ namespace smartautoclicker {
         bool usedExactFallback = false;
         bool usedUniformFlatFastPath = false;
         bool hasNearTieAcrossStrips = false;
+        bool hasNearTie = false;
         int stripsProcessed = 0;
         size_t peakScratchBytes = 0;
     };
@@ -317,6 +318,40 @@ namespace smartautoclicker {
         constexpr double NEAR_TIE_EPS = 1e-4;
         std::vector<std::pair<double, cv::Point>> stripGlobalPeaks;
         std::vector<std::pair<double, cv::Point>> stripValidPeaks;
+        double highestSameStripValidTieRank = -std::numeric_limits<double>::infinity();
+        double highestSameStripGlobalTieRank = -std::numeric_limits<double>::infinity();
+
+        auto checkHsvValidAt = [&](const cv::Mat& stripColor, int x, int y) -> bool {
+            const cv::Rect candRect(x, y, tw, th);
+            cv::Mat roiRgb;
+            cv::Mat roiHsv;
+            cv::cvtColor(stripColor(candRect), roiRgb, cv::COLOR_RGBA2RGB);
+            cv::cvtColor(roiRgb, roiHsv, cv::COLOR_RGB2HSV);
+            const auto mean = cv::mean(roiHsv);
+            return computeHsvColorDiff({mean[0], mean[1], mean[2]}, conditionHsvMean) <= threshold;
+        };
+
+        auto scanSameStripNearTie = [&](
+                const cv::Mat& stripColor,
+                const cv::Mat& resultView,
+                const cv::Point& refLocal,
+                double refRank,
+                bool requireHsvValid) -> bool {
+            const double minRank = refRank - NEAR_TIE_EPS;
+            for (int r = 0; r < resultView.rows; ++r) {
+                const float* row = resultView.ptr<float>(r);
+                for (int c = 0; c < resultView.cols; ++c) {
+                    if (c == refLocal.x && r == refLocal.y) continue;
+                    const double val = row[c];
+                    if (!std::isfinite(val) || val < minRank) continue;
+                    if (requireHsvValid && !eligible(val)) continue;
+                    if (!requireHsvValid || checkHsvValidAt(stripColor, c, r)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
 
         for (int sy = 0; sy < totalOutRows; sy += clampedStripRows) {
             const int curOutRows = std::min(clampedStripRows, totalOutRows - sy);
@@ -403,6 +438,11 @@ namespace smartautoclicker {
                         out.bestValidRank = stripMax;
                         out.bestValidLoc = validLoc;
                     }
+                    // Also detect same-strip HSV-valid near-ties (not visible from minMaxLoc alone).
+                    if (stripMax + NEAR_TIE_EPS >= out.bestValidRank &&
+                            scanSameStripNearTie(stripColor, resultView, stripMaxLoc, stripMax, true)) {
+                        highestSameStripValidTieRank = std::max(highestSameStripValidTieRank, stripMax);
+                    }
                     continue;
                 }
             }
@@ -436,6 +476,13 @@ namespace smartautoclicker {
                     out.bestValidRank = search.bestRank;
                     out.bestValidLoc = validLoc;
                 }
+                if (search.bestRank + NEAR_TIE_EPS >= out.bestValidRank &&
+                        scanSameStripNearTie(stripColor, resultView, {search.bestX, search.bestY}, search.bestRank, true)) {
+                    highestSameStripValidTieRank = std::max(highestSameStripValidTieRank, search.bestRank);
+                }
+            } else if (std::isfinite(stripMax) && stripMax + NEAR_TIE_EPS >= out.globalBestRank &&
+                    scanSameStripNearTie(stripColor, resultView, stripMaxLoc, stripMax, false)) {
+                highestSameStripGlobalTieRank = std::max(highestSameStripGlobalTieRank, stripMax);
             }
             const size_t hsvBytes = search.bufferBytes + rowRgb.total() * rowRgb.elemSize();
             const size_t stripBytes = stripGray.total() * stripGray.elemSize()
@@ -444,17 +491,24 @@ namespace smartautoclicker {
             out.peakScratchBytes = std::max(out.peakScratchBytes, stripBytes);
         }
 
-        // Flag cross-strip near-tie using HSV-valid peaks when a match exists (or global peaks when
-        // unmatched) so BOUNDED_STRIP_EXACT_FALLBACK matches full-frame DFT tie-breaking accurately.
+        // Flag same-strip OR cross-strip near-tie using HSV-valid peaks when a match exists
+        // (or global peaks when unmatched) so BOUNDED_STRIP_EXACT_FALLBACK matches full-frame DFT.
         const auto& relevantPeaks = out.found ? stripValidPeaks : stripGlobalPeaks;
-        if (relevantPeaks.size() > 1 && out.hasGlobalBest) {
+        if (out.hasGlobalBest) {
             const double referenceRank = out.found ? out.bestValidRank : out.globalBestRank;
             const cv::Point referenceLoc = out.found ? out.bestValidLoc : out.globalBestLoc;
             for (const auto& [peakRank, peakLoc] : relevantPeaks) {
                 if (peakLoc != referenceLoc && std::abs(peakRank - referenceRank) <= NEAR_TIE_EPS) {
                     out.hasNearTieAcrossStrips = true;
+                    out.hasNearTie = true;
                     break;
                 }
+            }
+            const double sameStripTieRank = out.found
+                    ? highestSameStripValidTieRank
+                    : highestSameStripGlobalTieRank;
+            if (std::isfinite(sameStripTieRank) && sameStripTieRank + NEAR_TIE_EPS >= referenceRank) {
+                out.hasNearTie = true;
             }
         }
 

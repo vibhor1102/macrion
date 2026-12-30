@@ -266,6 +266,32 @@ int runDifferentialOracle() {
         cases.push_back({"low_contrast_near_tie_border", sNear, lc.clone(), {0, 0, 300, 400}, 15});
     }
 
+    // 5b. Same-strip near-tie (normal contrast, two identical copies inside strip 0: y=4 and y=12).
+    {
+        cv::Mat s = makeTexturedScreen(320, 320, 520);
+        cv::Mat tmpl = s(cv::Rect(40, 200, 40, 40)).clone();
+        tmpl.copyTo(s(cv::Rect(20, 4, 40, 40)));
+        tmpl.copyTo(s(cv::Rect(140, 12, 40, 40)));
+        cases.push_back({"same_strip_normal_contrast_tie", s, tmpl, {0, 0, 320, 320}, 5});
+    }
+
+    // 5c. Strip-A has higher HSV-invalid peak + valid candidate; Strip-B has valid tie.
+    {
+        cv::Mat s = makeTexturedScreen(320, 320, 530);
+        cv::Mat tmpl = s(cv::Rect(60, 220, 36, 36)).clone();
+        // Put HSV-invalid gray-identical tinted copy at y=10 (strip 0) and exact valid copy at y=10 (strip 0) & y=140 (strip 2).
+        tmpl.copyTo(s(cv::Rect(12, 10, 36, 36)));
+        tmpl.copyTo(s(cv::Rect(200, 140, 36, 36)));
+        cv::Mat tinted = s(cv::Rect(12, 10, 36, 36));
+        for (int y = 0; y < tinted.rows; ++y) {
+            for (int x = 0; x < tinted.cols; ++x) {
+                auto& p = tinted.at<cv::Vec4b>(y, x);
+                p[0] = std::min(255, p[0] + 90);
+            }
+        }
+        cases.push_back({"cross_strip_hsv_invalid_peak_with_valid_tie", s, tmpl, {0, 0, 320, 320}, 10});
+    }
+
     // 6. Threshold sweep with textured template where top match is tinted (HSV reject -> fallback scan).
     {
         cv::Mat s = makeTexturedScreen(320, 480, 606);
