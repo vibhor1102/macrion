@@ -2,9 +2,15 @@
 package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data
 
 import android.content.Context
+import android.util.Log
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepositoryImpl
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRDetectionModelPack
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -159,5 +165,50 @@ class OCRModelInstallationTests {
         val liveStage = installed.parentFile!!.resolve("$OCR_STAGING_DIR_PREFIX${UUID.randomUUID()}").apply { mkdir() }
         storage.awaitStagingCleanup()
         assertTrue(liveStage.isDirectory)
+    }
+
+    @Test
+    fun detectionModelPackDefaultsToBaselineAndOptInFallsBackWhenUnavailable() = runTest {
+        val baselineDir = directory.newFolder("detect")
+        val int8Dir = directory.newFolder("detect-int8-aciq")
+        val local = mockk<OCRModelLocalDataSource>()
+        val remote = mockk<RecognitionModelsRemoteDataSource>()
+        every { local.recognitionModelsFiles } returns kotlinx.coroutines.flow.emptyFlow()
+        every { remote.currentlyDownloading } returns kotlinx.coroutines.flow.MutableStateFlow(emptyMap())
+        coEvery { local.awaitDefaultModels() } returns Unit
+        every { local.isDetectionModelAvailable() } returns true
+        every { local.getDetectionModelDir() } returns baselineDir
+        every { local.getInt8DetectionModelDir() } returns int8Dir
+
+        val repo = OCRModelsRepositoryImpl(local, remote)
+
+        // Default is always baseline FP16 without touching INT8 pack.
+        assertEquals(baselineDir.path, repo.getDetectionModelPath())
+        assertEquals(baselineDir.path, repo.getDetectionModelPath(OCRDetectionModelPack.BASELINE_FP16))
+
+        // Opt-in falls back cleanly to baseline FP16 when INT8 pack is unavailable.
+        mockkStatic(Log::class)
+        try {
+            every { Log.w(any(), any<String>()) } returns 0
+            coEvery { local.ensureInt8DetectionModelAvailable() } returns false
+            assertEquals(baselineDir.path, repo.getDetectionModelPath(OCRDetectionModelPack.APPROXIMATE_INT8_DBNET))
+        } finally {
+            unmockkStatic(Log::class)
+        }
+
+        // Opt-in returns the separate INT8 pack directory once available.
+        coEvery { local.ensureInt8DetectionModelAvailable() } returns true
+        assertEquals(int8Dir.path, repo.getDetectionModelPath(OCRDetectionModelPack.APPROXIMATE_INT8_DBNET))
+    }
+
+    @Test
+    fun int8DetectionDirUsesSeparateDirectoryFromBaseline() {
+        val context = mockk<Context>()
+        every { context.filesDir } returns directory.root
+        val baseline = context.detectionModelDataDir()
+        val int8 = context.detectionInt8ModelDataDir()
+        assertEquals(OCR_DETECTION_MODEL_DIR, baseline.name)
+        assertEquals(OCR_DETECTION_INT8_MODEL_DIR, int8.name)
+        assertTrue(baseline != int8)
     }
 }

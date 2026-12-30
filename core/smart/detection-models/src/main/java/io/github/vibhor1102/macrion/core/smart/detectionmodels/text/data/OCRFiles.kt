@@ -29,6 +29,7 @@ internal const val OCR_STAGING_DIR_PREFIX = ".model-"
 internal const val OCR_DOWNLOAD_ARCHIVE_PREFIX = "ocr-model-"
 
 internal const val OCR_DETECTION_MODEL_DIR = "detect"
+internal const val OCR_DETECTION_INT8_MODEL_DIR = "detect-int8-aciq"
 internal const val OCR_DETECTION_MODEL_FILE = "det.ncnn.bin"
 internal const val OCR_DETECTION_MODEL_PARAMS_FILE = "det.ncnn.param"
 
@@ -40,6 +41,9 @@ internal const val OCR_RECOGNITION_MODEL_DICTIONARY_FILE = "dict.txt"
 
 internal fun Context.detectionModelDataDir(): File =
     File(filesDir, "$OCR_MODELS_DATA_DIR/$OCR_DETECTION_MODEL_DIR")
+
+internal fun Context.detectionInt8ModelDataDir(): File =
+    File(filesDir, "$OCR_MODELS_DATA_DIR/$OCR_DETECTION_INT8_MODEL_DIR")
 
 internal fun Context.recognitionModelsDataDir(): File =
     File(filesDir, "$OCR_MODELS_DATA_DIR/$OCR_RECOGNITION_MODEL_DIR")

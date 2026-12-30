@@ -24,6 +24,7 @@ internal class OCRModelStorage @Inject constructor(
     @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
 ) {
     val detectionDir: File = context.detectionModelDataDir()
+    val detectionInt8Dir: File = context.detectionInt8ModelDataDir()
     private val recognitionRoot: File = context.recognitionModelsDataDir()
     val cacheDir: File = context.cacheDir
 
