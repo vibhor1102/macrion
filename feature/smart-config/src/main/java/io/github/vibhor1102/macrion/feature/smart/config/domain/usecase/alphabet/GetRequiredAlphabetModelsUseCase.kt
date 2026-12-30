@@ -20,11 +20,8 @@ import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRep
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
 class GetRequiredAlphabetModelsUseCase @Inject constructor(
@@ -33,20 +30,8 @@ class GetRequiredAlphabetModelsUseCase @Inject constructor(
 ) {
 
     operator fun invoke(scenarioId: Long): Flow<List<OCRRecognitionModel>> = smartRepository
-        .getScreenEventsFlow(scenarioId)
-        .mapRequiredAlphabets()
+        .observeScenarioOCRAlphabets(scenarioId)
         .mapModels(ocrModelsRepository.recognitionModels)
-
-    private fun Flow<List<ScreenEvent>>.mapRequiredAlphabets(): Flow<Set<OCRAlphabet>> =
-        map { events ->
-            buildSet {
-                events.forEach { event ->
-                    event.conditions.forEach { condition ->
-                        if (condition is ScreenCondition.Text) add(condition.alphabet)
-                    }
-                }
-            }
-        }
 
     private fun Flow<Set<OCRAlphabet>>.mapModels(models: Flow<Set<OCRRecognitionModel>>): Flow<List<OCRRecognitionModel>> =
         combine(models) { requiredSet, modelList ->

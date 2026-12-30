@@ -43,12 +43,12 @@ class EventActivityViewModel @Inject constructor(
         .observeReportContents(EventActivityUiState.NotAvailable) { recording ->
 
             combine(
-                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
+                smartRepository.observeScenarioEventLabelsByPriority(recording.overview.scenarioId),
                 sort,
-            ) { (screenEvents, triggerEvents), selectedSort ->
+            ) { eventLabels, selectedSort ->
                 val report = buildEventActivityReport(
-                    screenEvents = screenEvents.toScreenEventActivitySources(),
-                    triggerEvents = triggerEvents.toTriggerEventActivitySources(),
+                    screenEvents = eventLabels.screenEvents.toEventActivitySources(EventActivityType.SCREEN),
+                    triggerEvents = eventLabels.triggerEvents.toEventActivitySources(EventActivityType.TRIGGER),
                     occurrences = recording.occurrences,
                     sort = selectedSort,
                 )

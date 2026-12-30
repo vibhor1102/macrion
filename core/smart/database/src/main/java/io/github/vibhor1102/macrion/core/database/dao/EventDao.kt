@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
+import io.github.vibhor1102.macrion.core.database.entity.EventProjectionRow
 
 import kotlinx.coroutines.flow.Flow
 
@@ -95,6 +96,12 @@ abstract class EventDao {
 
     @Query("SELECT id, name FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
     abstract fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabelRow>>
+
+    @Query("SELECT id, type, name, priority FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority")
+    abstract fun observeScenarioEventProjections(scenarioId: Long): Flow<List<EventProjectionRow>>
+
+    @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority")
+    abstract suspend fun getScenarioEvents(scenarioId: Long): List<EventEntity>
 
     @Query("SELECT EXISTS(SELECT 1 FROM $EVENT_TABLE WHERE type='IMAGE_EVENT')")
     abstract fun observeHasScreenEvents(): Flow<Boolean>

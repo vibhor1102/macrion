@@ -6,6 +6,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ExternalActionNameRef
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedElementState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
@@ -50,25 +51,14 @@ class ExternalActionViewModelTest {
             every { isEditingAction } returns editingActionFlow
         }
 
-        // Database actions: one from another scenario (eventId2) and one stale from eventId1
-        val dbActionOtherScenario = ExternalAction(
-            id = Identifier(databaseId = 2L),
-            eventId = eventId2,
-            name = "DB Action Other",
-            priority = 0,
-            externalActionName = "db_event_beta",
+        val dbActionRefsFlow = MutableStateFlow(
+            listOf(
+                ExternalActionNameRef(eventId = eventId2.databaseId, externalActionName = "db_event_beta"),
+                ExternalActionNameRef(eventId = eventId1.databaseId, externalActionName = "stale_event_should_be_ignored"),
+            )
         )
-        val dbActionStaleSameScenario = ExternalAction(
-            id = Identifier(databaseId = 3L),
-            eventId = eventId1,
-            name = "DB Action Stale",
-            priority = 1,
-            externalActionName = "stale_event_should_be_ignored",
-        )
-
-        val allActionsFlow = MutableStateFlow<List<Action>>(listOf(dbActionOtherScenario, dbActionStaleSameScenario))
         val mockSmartRepository: IRepository = mockk {
-            every { allActions } returns allActionsFlow
+            every { externalActionNameRefs } returns dbActionRefsFlow
         }
 
         val viewModel = ExternalActionViewModel(

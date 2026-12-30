@@ -41,13 +41,12 @@ class ExternalActionViewModel @Inject constructor(
 
     val knownExternalActionNames: Flow<List<String>> =
         combine(
-            smartRepository.allActions,
+            smartRepository.externalActionNameRefs,
             editionRepository.editionState.allEditedEventsFlow,
-        ) { dbActions, editedEvents ->
-            val currentEventIds = editedEvents.mapNotNull { it.id }.toSet()
-            val fromOtherScenariosInDb = dbActions.asSequence()
-                .filter { action -> action.eventId !in currentEventIds }
-                .filterIsInstance<ExternalAction>()
+        ) { dbActionRefs, editedEvents ->
+            val currentEventIds = editedEvents.mapNotNull { it.id?.databaseId?.takeIf { id -> id > 0L } }.toSet()
+            val fromOtherScenariosInDb = dbActionRefs.asSequence()
+                .filter { ref -> ref.eventId !in currentEventIds }
                 .map { it.externalActionName.trim() }
 
             val fromCurrentEditedScenario = editedEvents.asSequence()

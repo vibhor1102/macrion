@@ -49,7 +49,7 @@ class GetTriggerConditionsForCopyUseCaseTest {
     private val editedTriggerEventsStateFlow = MutableStateFlow(
         EditedListState<TriggerEvent>(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
     )
-    private val allConditionsFlow = MutableStateFlow<List<Condition>>(emptyList())
+    private val allConditionsFlow = MutableStateFlow<List<TriggerCondition>>(emptyList())
 
     private val mockEditionState: IEditionState = mockk()
     private val mockEditionRepository: EditionRepository = mockk {
@@ -65,7 +65,7 @@ class GetTriggerConditionsForCopyUseCaseTest {
         every { mockEditionState.allEditedEventsFlow } returns allEditedEventsFlow
         every { mockEditionState.editedEventState } returns editedEventStateFlow
         every { mockEditionState.editedTriggerEventsState } returns editedTriggerEventsStateFlow
-        every { mockSmartRepository.allConditions } returns allConditionsFlow
+        every { mockSmartRepository.allTriggerConditions } returns allConditionsFlow
         useCase = GetTriggerConditionsForCopyUseCase(
             dispatcherIo = UnconfinedTestDispatcher(),
             editionRepository = mockEditionRepository,

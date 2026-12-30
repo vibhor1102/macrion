@@ -45,13 +45,11 @@ class ConditionPerformanceViewModel @Inject constructor(
         .observeReportContents(ConditionPerformanceUiState.NotAvailable) { recording ->
 
             combine(
-                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
+                smartRepository.observeScenarioConditionsSnapshot(recording.overview.scenarioId),
                 sort,
-            ) { (screenEvents, triggerEvents), selectedSort ->
-                val screenConditions = screenEvents.toScreenConditionPerformanceSources()
-                val triggerConditions = triggerEvents.toTriggerConditionPerformanceSources(screenConditions.size)
+            ) { snapshot, selectedSort ->
                 val entries = buildConditionPerformanceReport(
-                    conditions = screenConditions + triggerConditions,
+                    conditions = snapshot.toConditionPerformanceSources(),
                     profiles = recording.profiles,
                     sort = selectedSort,
                 )
