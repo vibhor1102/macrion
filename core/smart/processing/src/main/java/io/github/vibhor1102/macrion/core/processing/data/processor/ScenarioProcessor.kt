@@ -269,7 +269,7 @@ internal class ScenarioProcessor(
         }
         if (eligibleEvents.isEmpty()) return -1
 
-        val currentTsNs = SystemClock.elapsedRealtimeNanos()
+        val currentTsNs = elapsedRealtimeNanos()
         val plan = TileWaveScenarioBatch.compileEligibleScreenEvents(
             mode = mode,
             eligibleEvents = eligibleEvents,

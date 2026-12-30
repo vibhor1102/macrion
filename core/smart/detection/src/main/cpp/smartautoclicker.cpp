@@ -22,6 +22,7 @@
 #include <jni.h>
 #include <opencv2/imgproc/imgproc.hpp>
 #include <string>
+#include <limits>
 #include <map>
 #include <stdexcept>
 
@@ -541,10 +542,15 @@ extern "C" {
         const jsize eventCount = env->GetArrayLength(eventOpsArr);
         const jsize condCount = env->GetArrayLength(condQueryIndicesArr);
         if (queryCount <= 0 || eventCount <= 0 || condCount < 0) return nullptr;
+        // Overflow-safe bounds guarding eventCount + 1, queryCount * 4, and outLen = eventCount + queryCount * 10.
+        if (eventCount >= std::numeric_limits<jsize>::max() ||
+            queryCount > (std::numeric_limits<jsize>::max() - eventCount) / 10) {
+            return nullptr;
+        }
         if (env->GetArrayLength(targetKeysArr) != queryCount ||
             env->GetArrayLength(targetDigestsArr) != queryCount ||
             env->GetArrayLength(targetRgbsArr) != queryCount ||
-            static_cast<int64_t>(env->GetArrayLength(roisArr)) != static_cast<int64_t>(queryCount) * 4 ||
+            env->GetArrayLength(roisArr) != queryCount * 4 ||
             env->GetArrayLength(thresholdsArr) != queryCount ||
             env->GetArrayLength(targetWidthsArr) != queryCount ||
             env->GetArrayLength(targetHeightsArr) != queryCount ||
@@ -556,116 +562,136 @@ extern "C" {
             return nullptr;
         }
 
-        std::vector<jint> queryTypes(queryCount), targetRgbs(queryCount), rois(static_cast<size_t>(queryCount) * 4),
-                thresholds(queryCount), targetWidths(queryCount), targetHeights(queryCount), marginPxs(queryCount);
-        std::vector<jlong> targetDigests(queryCount);
-        std::vector<jboolean> decisionOnly(queryCount);
-        env->GetIntArrayRegion(queryTypesArr, 0, queryCount, queryTypes.data());
-        env->GetLongArrayRegion(targetDigestsArr, 0, queryCount, targetDigests.data());
-        env->GetIntArrayRegion(targetRgbsArr, 0, queryCount, targetRgbs.data());
-        env->GetIntArrayRegion(roisArr, 0, queryCount * 4, rois.data());
-        env->GetIntArrayRegion(thresholdsArr, 0, queryCount, thresholds.data());
-        env->GetIntArrayRegion(targetWidthsArr, 0, queryCount, targetWidths.data());
-        env->GetIntArrayRegion(targetHeightsArr, 0, queryCount, targetHeights.data());
-        env->GetBooleanArrayRegion(decisionOnlyArr, 0, queryCount, decisionOnly.data());
-        env->GetIntArrayRegion(marginPxsArr, 0, queryCount, marginPxs.data());
+        try {
+            std::vector<jint> queryTypes(queryCount), targetRgbs(queryCount), rois(static_cast<size_t>(queryCount) * 4),
+                    thresholds(queryCount), targetWidths(queryCount), targetHeights(queryCount), marginPxs(queryCount);
+            std::vector<jlong> targetDigests(queryCount);
+            std::vector<jboolean> decisionOnly(queryCount);
+            env->GetIntArrayRegion(queryTypesArr, 0, queryCount, queryTypes.data());
+            env->GetLongArrayRegion(targetDigestsArr, 0, queryCount, targetDigests.data());
+            env->GetIntArrayRegion(targetRgbsArr, 0, queryCount, targetRgbs.data());
+            env->GetIntArrayRegion(roisArr, 0, queryCount * 4, rois.data());
+            env->GetIntArrayRegion(thresholdsArr, 0, queryCount, thresholds.data());
+            env->GetIntArrayRegion(targetWidthsArr, 0, queryCount, targetWidths.data());
+            env->GetIntArrayRegion(targetHeightsArr, 0, queryCount, targetHeights.data());
+            env->GetBooleanArrayRegion(decisionOnlyArr, 0, queryCount, decisionOnly.data());
+            env->GetIntArrayRegion(marginPxsArr, 0, queryCount, marginPxs.data());
 
-        std::vector<jint> eventOps(eventCount), eventOffsets(eventCount + 1), condQueryIndices(condCount);
-        std::vector<jboolean> eventRequireAll(eventCount), condNegated(condCount);
-        env->GetIntArrayRegion(eventOpsArr, 0, eventCount, eventOps.data());
-        env->GetIntArrayRegion(eventOffsetsArr, 0, eventCount + 1, eventOffsets.data());
-        env->GetBooleanArrayRegion(eventRequireAllArr, 0, eventCount, eventRequireAll.data());
-        if (condCount > 0) {
-            env->GetIntArrayRegion(condQueryIndicesArr, 0, condCount, condQueryIndices.data());
-            env->GetBooleanArrayRegion(condNegatedArr, 0, condCount, condNegated.data());
-        }
-
-        // Validate CSR offsets.
-        if (eventOffsets[0] != 0 || eventOffsets[eventCount] != condCount) return nullptr;
-        for (jsize i = 0; i < eventCount; ++i) {
-            if (eventOffsets[i + 1] < eventOffsets[i]) return nullptr;
-        }
-
-        std::vector<WaveQueryDescriptor> queries(static_cast<size_t>(queryCount));
-        for (jsize i = 0; i < queryCount; ++i) {
-            auto& q = queries[static_cast<size_t>(i)];
-            const int qt = static_cast<int>(queryTypes[i]);
-            if (qt < 0 || qt > 3) return nullptr;
-            q.type = static_cast<WaveQueryType>(qt);
-            q.targetDigest = static_cast<uint64_t>(targetDigests[i]);
-            if (q.type == WaveQueryType::Color) {
-                const uint32_t packedColor = static_cast<uint32_t>(targetRgbs[i]);
-                q.targetRgb = {
-                        static_cast<double>((packedColor >> 16) & 0xFFu),
-                        static_cast<double>((packedColor >> 8) & 0xFFu),
-                        static_cast<double>(packedColor & 0xFFu),
-                };
+            std::vector<jint> eventOps(eventCount), eventOffsets(eventCount + 1), condQueryIndices(condCount);
+            std::vector<jboolean> eventRequireAll(eventCount), condNegated(condCount);
+            env->GetIntArrayRegion(eventOpsArr, 0, eventCount, eventOps.data());
+            env->GetIntArrayRegion(eventOffsetsArr, 0, eventCount + 1, eventOffsets.data());
+            env->GetBooleanArrayRegion(eventRequireAllArr, 0, eventCount, eventRequireAll.data());
+            if (condCount > 0) {
+                env->GetIntArrayRegion(condQueryIndicesArr, 0, condCount, condQueryIndices.data());
+                env->GetBooleanArrayRegion(condNegatedArr, 0, condCount, condNegated.data());
             }
-            auto keyObj = static_cast<jstring>(env->GetObjectArrayElement(targetKeysArr, i));
-            if (keyObj) {
-                {
-                    const ScopedUtfChars utf(env, keyObj);
-                    if (utf.get()) q.targetKey.assign(utf.get());
+            if (env->ExceptionCheck()) return nullptr;
+
+            // Validate CSR offsets.
+            if (eventOffsets[0] != 0 || eventOffsets[eventCount] != condCount) return nullptr;
+            for (jsize i = 0; i < eventCount; ++i) {
+                if (eventOffsets[i + 1] < eventOffsets[i]) return nullptr;
+            }
+
+            std::vector<WaveQueryDescriptor> queries(static_cast<size_t>(queryCount));
+            for (jsize i = 0; i < queryCount; ++i) {
+                auto& q = queries[static_cast<size_t>(i)];
+                const int qt = static_cast<int>(queryTypes[i]);
+                if (qt < 0 || qt > 3) return nullptr;
+                q.type = static_cast<WaveQueryType>(qt);
+                q.targetDigest = static_cast<uint64_t>(targetDigests[i]);
+                if (q.type == WaveQueryType::Color) {
+                    const uint32_t packedColor = static_cast<uint32_t>(targetRgbs[i]);
+                    q.targetRgb = {
+                            static_cast<double>((packedColor >> 16) & 0xFFu),
+                            static_cast<double>((packedColor >> 8) & 0xFFu),
+                            static_cast<double>(packedColor & 0xFFu),
+                    };
                 }
-                env->DeleteLocalRef(keyObj);
+                auto keyObj = static_cast<jstring>(env->GetObjectArrayElement(targetKeysArr, i));
+                if (env->ExceptionCheck()) return nullptr;
+                if (keyObj) {
+                    bool utfOk = true;
+                    {
+                        const ScopedUtfChars utf(env, keyObj);
+                        if (env->ExceptionCheck()) {
+                            utfOk = false;
+                        } else if (utf.get()) {
+                            q.targetKey.assign(utf.get());
+                        }
+                    }
+                    env->DeleteLocalRef(keyObj);
+                    if (!utfOk) return nullptr;
+                }
+                q.roi = {
+                        static_cast<int>(rois[static_cast<size_t>(i) * 4 + 0]),
+                        static_cast<int>(rois[static_cast<size_t>(i) * 4 + 1]),
+                        static_cast<int>(rois[static_cast<size_t>(i) * 4 + 2]),
+                        static_cast<int>(rois[static_cast<size_t>(i) * 4 + 3]),
+                };
+                q.threshold = static_cast<int>(thresholds[i]);
+                q.targetWidth = static_cast<int>(targetWidths[i]);
+                q.targetHeight = static_cast<int>(targetHeights[i]);
+                q.decisionOnly = (decisionOnly[i] == JNI_TRUE);
+                q.marginPx = static_cast<int>(marginPxs[i]);
             }
-            q.roi = {
-                    static_cast<int>(rois[static_cast<size_t>(i) * 4 + 0]),
-                    static_cast<int>(rois[static_cast<size_t>(i) * 4 + 1]),
-                    static_cast<int>(rois[static_cast<size_t>(i) * 4 + 2]),
-                    static_cast<int>(rois[static_cast<size_t>(i) * 4 + 3]),
-            };
-            q.threshold = static_cast<int>(thresholds[i]);
-            q.targetWidth = static_cast<int>(targetWidths[i]);
-            q.targetHeight = static_cast<int>(targetHeights[i]);
-            q.decisionOnly = (decisionOnly[i] == JNI_TRUE);
-            q.marginPx = static_cast<int>(marginPxs[i]);
-        }
 
-        std::vector<WaveEventDescriptor> events(static_cast<size_t>(eventCount));
-        for (jsize i = 0; i < eventCount; ++i) {
-            auto& ev = events[static_cast<size_t>(i)];
-            ev.op = (eventOps[i] == 0) ? WaveEventOperator::And : WaveEventOperator::Or;
-            ev.requireAllConditions = (eventRequireAll[i] == JNI_TRUE);
-            const jint start = eventOffsets[i];
-            const jint end = eventOffsets[i + 1];
-            ev.conditions.reserve(static_cast<size_t>(end - start));
-            for (jint c = start; c < end; ++c) {
-                const int qi = static_cast<int>(condQueryIndices[c]);
-                if (qi < 0 || qi >= static_cast<int>(queryCount)) return nullptr;
-                ev.conditions.push_back({qi, condNegated[c] == JNI_TRUE});
+            std::vector<WaveEventDescriptor> events(static_cast<size_t>(eventCount));
+            for (jsize i = 0; i < eventCount; ++i) {
+                auto& ev = events[static_cast<size_t>(i)];
+                ev.op = (eventOps[i] == 0) ? WaveEventOperator::And : WaveEventOperator::Or;
+                ev.requireAllConditions = (eventRequireAll[i] == JNI_TRUE);
+                const jint start = eventOffsets[i];
+                const jint end = eventOffsets[i + 1];
+                ev.conditions.reserve(static_cast<size_t>(end - start));
+                for (jint c = start; c < end; ++c) {
+                    const int qi = static_cast<int>(condQueryIndices[c]);
+                    if (qi < 0 || qi >= static_cast<int>(queryCount)) return nullptr;
+                    ev.conditions.push_back({qi, condNegated[c] == JNI_TRUE});
+                }
             }
-        }
 
-        std::vector<WaveOutcomeRecord> outResults;
-        std::vector<WaveEventState> outEventStates;
-        TileWaveMetrics metrics;
-        const bool ok = detector->evaluateTileWaveBatch(queries, events, outResults, outEventStates, metrics);
-        if (!ok || metrics.cancelled) return nullptr;
+            std::vector<WaveOutcomeRecord> outResults;
+            std::vector<WaveEventState> outEventStates;
+            TileWaveMetrics metrics;
+            const bool ok = detector->evaluateTileWaveBatch(queries, events, outResults, outEventStates, metrics);
+            if (!ok || metrics.cancelled ||
+                outEventStates.size() != static_cast<size_t>(eventCount) ||
+                outResults.size() != static_cast<size_t>(queryCount)) {
+                return nullptr;
+            }
 
-        const jsize outLen = eventCount + queryCount * 10;
-        jdoubleArray outArr = env->NewDoubleArray(outLen);
-        if (!outArr) return nullptr;
-        std::vector<jdouble> packed(static_cast<size_t>(outLen), 0.0);
-        for (jsize i = 0; i < eventCount; ++i) {
-            packed[static_cast<size_t>(i)] = static_cast<jdouble>(static_cast<int>(outEventStates[static_cast<size_t>(i)]));
+            const jsize outLen = eventCount + queryCount * 10;
+            jdoubleArray outArr = env->NewDoubleArray(outLen);
+            if (!outArr) return nullptr;
+            std::vector<jdouble> packed(static_cast<size_t>(outLen), 0.0);
+            for (jsize i = 0; i < eventCount; ++i) {
+                packed[static_cast<size_t>(i)] = static_cast<jdouble>(static_cast<int>(outEventStates[static_cast<size_t>(i)]));
+            }
+            for (jsize i = 0; i < queryCount; ++i) {
+                const auto& r = outResults[static_cast<size_t>(i)];
+                const size_t base = static_cast<size_t>(eventCount) + static_cast<size_t>(i) * 10;
+                packed[base + 0] = r.valid ? 1.0 : 0.0;
+                packed[base + 1] = r.detected ? 1.0 : 0.0;
+                packed[base + 2] = r.confidence;
+                packed[base + 3] = r.diff;
+                packed[base + 4] = static_cast<jdouble>(r.centerX);
+                packed[base + 5] = static_cast<jdouble>(r.centerY);
+                packed[base + 6] = static_cast<jdouble>(r.width);
+                packed[base + 7] = static_cast<jdouble>(r.height);
+                packed[base + 8] = r.parsedNumber;
+                packed[base + 9] = r.hasParsedNumber ? 1.0 : 0.0;
+            }
+            env->SetDoubleArrayRegion(outArr, 0, outLen, packed.data());
+            return outArr;
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Could not evaluate Tile-Wave detection batch");
+            return nullptr;
         }
-        for (jsize i = 0; i < queryCount; ++i) {
-            const auto& r = outResults[static_cast<size_t>(i)];
-            const size_t base = static_cast<size_t>(eventCount) + static_cast<size_t>(i) * 10;
-            packed[base + 0] = r.valid ? 1.0 : 0.0;
-            packed[base + 1] = r.detected ? 1.0 : 0.0;
-            packed[base + 2] = r.confidence;
-            packed[base + 3] = r.diff;
-            packed[base + 4] = static_cast<jdouble>(r.centerX);
-            packed[base + 5] = static_cast<jdouble>(r.centerY);
-            packed[base + 6] = static_cast<jdouble>(r.width);
-            packed[base + 7] = static_cast<jdouble>(r.height);
-            packed[base + 8] = r.parsedNumber;
-            packed[base + 9] = r.hasParsedNumber ? 1.0 : 0.0;
-        }
-        env->SetDoubleArrayRegion(outArr, 0, outLen, packed.data());
-        return outArr;
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(

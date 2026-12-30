@@ -224,6 +224,15 @@ internal object TileWaveScenarioBatch {
         val event = entry.event
         val results = ConditionsResults()
         val isAnd = (event.conditionOperator == AND)
+        // Commit recordConditionRun only after the event finishes without fallback so a mid-event
+        // invalid slot never pollutes rate-limit state for earlier conditions.
+        val pendingRuns = ArrayList<ProcessedConditionResult.Screen>(event.conditions.size)
+
+        fun commitRuns() {
+            for (processed in pendingRuns) {
+                state.recordConditionRun(processed.condition.id, currentTsNs, processed)
+            }
+        }
 
         for (i in event.conditions.indices) {
             val condition = event.conditions[i]
@@ -243,19 +252,22 @@ internal object TileWaveScenarioBatch {
                 position = scalingManager.scaleUpDetectionResult(Point(raw.centerX, raw.centerY)),
                 size = scalingManager.scaleUpDetectionResult(Point(raw.width, raw.height)),
             )
-            state.recordConditionRun(condition.id, currentTsNs, processed)
+            pendingRuns.add(processed)
             results.addResult(condition.id, processed)
 
             if (!isAnd && fulfilled) {
+                commitRuns()
                 results.setFulfilledState(true)
                 return results
             }
             if (isAnd && !fulfilled) {
+                commitRuns()
                 results.setFulfilledState(false)
                 return results
             }
         }
 
+        commitRuns()
         results.setFulfilledState(isAnd)
         return results
     }

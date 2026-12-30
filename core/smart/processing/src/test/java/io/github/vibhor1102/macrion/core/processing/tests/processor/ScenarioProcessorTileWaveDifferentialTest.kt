@@ -693,4 +693,69 @@ class ScenarioProcessorTileWaveDifferentialTest {
         assertTrue(cancelled)
         assertEquals(0.0, proc.processingState.getCounterValue("hits"))
     }
+
+    @Test
+    fun keepDetectingHandoffToBaselineAndMidEventFallbackDoesNotPolluteRateState() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val roiA = Rect(0, 0, 20, 20)
+        val roiB = Rect(30, 0, 50, 20)
+        val red = 0x00FF0000
+        val blue = 0x000000FF
+
+        // 1) keepDetecting = true on Event 0 hands off Event 1 to fresh baseline evaluation.
+        val c0 = colorCondition(1, 10, red, roiA)
+        val c1 = colorCondition(2, 20, blue, roiB)
+        val ev0 = screenEvent(
+            id = 10, name = "ev0", operator = AND, priority = 0, conditions = listOf(c0),
+            actions = listOf(
+                ChangeCounter(Identifier(databaseId = 101), Identifier(databaseId = 10), "h0", 0, "hits", OperationType.ADD, CounterOperationValue.Number(1.0)),
+            ),
+            keepDetecting = true,
+        )
+        val ev1 = screenEvent(
+            id = 20, name = "ev1", operator = AND, priority = 1, conditions = listOf(c1),
+            actions = listOf(
+                ChangeCounter(Identifier(databaseId = 102), Identifier(databaseId = 20), "h1", 0, "hits", OperationType.ADD, CounterOperationValue.Number(10.0)),
+            ),
+            keepDetecting = false,
+        )
+        val detHandoff = FakeDetector(TileWaveRuntimeMode.EXACT_FULL, mapOf(red to detectedAt(10, 10), blue to detectedAt(40, 10)))
+        val procHandoff = ScenarioProcessor(
+            processingTag = "t", imageDetector = detHandoff, scalingManager = fixedScalingManager(listOf(c0, c1)),
+            randomize = false, screenEvents = listOf(ev0, ev1), triggerEvents = emptyList(),
+            counters = listOf(Counter("hits", 0.0, scenarioId)), bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockExecutor(), onStopRequested = {}, progressListener = null,
+        )
+        procHandoff.onScenarioStart(ctx)
+        procHandoff.process(dummyBitmap())
+        assertEquals(1, detHandoff.batchCalls)
+        assertEquals(1, detHandoff.singleColorCalls) // Event 1 ran fresh via baseline after ev0 matched with keepDetecting=true.
+        assertEquals(11.0, procHandoff.processingState.getCounterValue("hits"))
+
+        // 2) Mid-event fallback (cond 0 valid, cond 1 invalid) must not pollute recordConditionRun for cond 0.
+        val cA = colorCondition(10, 30, red, roiA).copy(computeRate = 1.0)
+        val cB = colorCondition(11, 30, blue, roiB)
+        val evMid = screenEvent(
+            id = 30, name = "mid", operator = AND, priority = 0, conditions = listOf(cA, cB),
+            actions = listOf(
+                ChangeCounter(Identifier(databaseId = 103), Identifier(databaseId = 30), "hm", 0, "hits", OperationType.ADD, CounterOperationValue.Number(5.0)),
+            ),
+        )
+        val detMid = FakeDetector(
+            TileWaveRuntimeMode.EXACT_FULL,
+            mapOf(red to detectedAt(10, 10), blue to detectedAt(40, 10)),
+            invalidateQueryIndex = 1,
+        )
+        val procMid = ScenarioProcessor(
+            processingTag = "t", imageDetector = detMid, scalingManager = fixedScalingManager(listOf(cA, cB)),
+            randomize = false, screenEvents = listOf(evMid), triggerEvents = emptyList(),
+            counters = listOf(Counter("hits", 0.0, scenarioId)), bitmapSupplier = { _, _, _ -> null },
+            androidExecutor = mockExecutor(), onStopRequested = {}, progressListener = null,
+        )
+        procMid.onScenarioStart(ctx)
+        procMid.process(dummyBitmap())
+        assertEquals(1, detMid.batchCalls)
+        assertEquals(2, detMid.singleColorCalls) // BOTH cA and cB ran fresh on baseline fallback!
+        assertEquals(5.0, procMid.processingState.getCounterValue("hits"))
+    }
 }
