@@ -61,6 +61,29 @@ data class TileWaveEventSpec(
     val requireAllConditions: Boolean = false,
 )
 
+enum class TileWaveEventState(val nativeValue: Int) {
+    UNDECIDED(0),
+    MATCHED(1),
+    REJECTED(2),
+}
+
+data class TileWaveQueryResult(
+    val valid: Boolean,
+    val detected: Boolean,
+    val confidence: Double,
+    val diff: Double,
+    val centerX: Int,
+    val centerY: Int,
+    val width: Int,
+    val height: Int,
+    val parsedNumber: Double?,
+)
+
+data class TileWaveBatchResult(
+    val eventStates: List<TileWaveEventState>,
+    val queryResults: List<TileWaveQueryResult>,
+)
+
 /**
  * Conservative contract classifier that never silently downgrades metadata exactness.
  * Any consumer observing position, size, confidence, diff, parsed number, or debug listeners

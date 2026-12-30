@@ -149,6 +149,16 @@ interface ImageDetector : AutoCloseable {
     fun getTileWaveRetainedBytes(): Long = 0L
 
     /**
+     * Evaluate a batch of canonical Tile-Wave queries and events in a single JNI crossing.
+     * Returns `null` when unsupported, cancelled, or in [TileWaveRuntimeMode.BASELINE] mode,
+     * signaling the caller to fall back cleanly to the baseline per-condition path.
+     */
+    fun evaluateTileWaveBatch(
+        queries: List<TileWaveQuerySpec>,
+        events: List<TileWaveEventSpec>,
+    ): TileWaveBatchResult? = null
+
+    /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
      */
