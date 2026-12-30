@@ -16,6 +16,30 @@ enum class DebugReportStorageMode {
     INDEXED_V2,
 }
 
+/** Detected report format currently present on disk in the cache directory. */
+enum class DebugReportDiskFormat {
+    NONE,
+    LEGACY_PROTO,
+    INDEXED_V2,
+    MIXED,
+}
+
+/** Lightweight timeline row summary decoded without allocating condition/action sublists. */
+data class DebugReportOccurrenceSummary(
+    val occurrenceIndex: Int,
+    val eventId: Long,
+    val isScreenEvent: Boolean,
+    val relativeTimestampMs: Long,
+    val frameNumber: Long,
+    val detectedAtNs: Long?,
+    val actionsCompletedAtNs: Long?,
+    val completedActionCountBeforeInterruption: Int?,
+    val failedActionCount: Int,
+    val conditionCount: Int,
+    val counterChangeCount: Int,
+    val eventStateChangeCount: Int,
+)
+
 /** Pre-aggregated per-event counters stored in the v2 footer for O(1) summary queries. */
 data class DebugReportEventSummary(
     val eventId: Long,

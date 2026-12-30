@@ -21,9 +21,12 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.CorruptIndexedReportException
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.DebugReportDiskFormat
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.DebugReportEventSummary
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.DebugReportOccurrenceFilter
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.DebugReportOccurrenceSummary
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.DebugReportStorageMode
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportMigrator
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportReader
 import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportWriter
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toDomain
@@ -62,11 +65,12 @@ import io.github.vibhor1102.macrion.core.smart.debugging.DebugReportMessage as P
 internal class DebugReportLocalDataSource internal constructor(
     cacheDir: File,
     private val storageMode: DebugReportStorageMode = DebugReportStorageMode.LEGACY_PROTO,
+    private val maxCachedChunks: Int = IndexedDebugReportReader.DEFAULT_MAX_CACHED_CHUNKS,
 ) {
 
     @Inject constructor(
         @ApplicationContext context: Context,
-    ) : this(context.cacheDir, DebugReportStorageMode.LEGACY_PROTO)
+    ) : this(context.cacheDir, DebugReportStorageMode.LEGACY_PROTO, IndexedDebugReportReader.DEFAULT_MAX_CACHED_CHUNKS)
 
     private val overviewFile: File = File(cacheDir, DEBUG_REPORT_OVERVIEW_FILE_NAME)
     private val overviewMarker = AtomicFile(overviewFile)
@@ -76,6 +80,8 @@ internal class DebugReportLocalDataSource internal constructor(
 
     private var messagesOutputStream: OutputStream? = null
     private var indexedWriter: IndexedDebugReportWriter? = null
+    private var cachedReader: IndexedDebugReportReader? = null
+    private var cachedReaderRevision: Long = -1L
     private val _isReportAvailable = MutableStateFlow(hasCompletedReport())
     val isReportAvailable: StateFlow<Boolean> = _isReportAvailable
 
@@ -83,9 +89,64 @@ internal class DebugReportLocalDataSource internal constructor(
     val reportRevision: StateFlow<Long> = _reportRevision
 
     private fun updateReportAvailability(available: Boolean) {
+        if (!available) closeCachedReader()
         if (_isReportAvailable.value == available) return
         _isReportAvailable.value = available
         _reportRevision.value++
+    }
+
+    private fun closeCachedReader() {
+        val reader = cachedReader
+        cachedReader = null
+        cachedReaderRevision = -1L
+        try {
+            reader?.close()
+        } catch (error: IOException) {
+            Log.w(LOG_TAG, "Cannot close cached indexed debug report reader", error)
+        }
+    }
+
+    private fun shouldUseIndexedForRead(): Boolean =
+        storageMode == DebugReportStorageMode.INDEXED_V2 && indexedFile.isFile
+
+    /** Detect which debug report storage format(s) currently exist on disk. */
+    fun detectOnDiskFormat(): DebugReportDiskFormat {
+        val hasLegacy = messagesFile.isFile
+        val hasIndexed = indexedFile.isFile
+        return when {
+            hasLegacy && hasIndexed -> DebugReportDiskFormat.MIXED
+            hasIndexed -> DebugReportDiskFormat.INDEXED_V2
+            hasLegacy -> DebugReportDiskFormat.LEGACY_PROTO
+            else -> DebugReportDiskFormat.NONE
+        }
+    }
+
+    /**
+     * Stream-migrate an existing legacy protobuf report into a validated MIDR v2 container.
+     * Leaves the legacy file intact on failure or cancellation.
+     */
+    suspend fun migrateLegacyToIndexedV2(): Boolean = filesMutex.withLock {
+        if (!overviewFile.isFile || !messagesFile.isFile) return@withLock false
+        val overview = readReportFile(overviewFile) { input ->
+            ProtoDebugReportOverview.parseDelimitedFrom(input)?.toDomain()
+        } ?: return@withLock false
+        val context = currentCoroutineContext()
+        closeCachedReader()
+        try {
+            val migrated = IndexedDebugReportMigrator.migrate(messagesFile, indexedFile, overview, context)
+            if (migrated) {
+                messagesFile.safeDelete()
+                _reportRevision.value++
+                updateReportAvailability(hasCompletedReport())
+            }
+            migrated
+        } catch (error: IOException) {
+            Log.e(LOG_TAG, "Failed to migrate legacy debug report to MIDR v2", error)
+            false
+        } catch (error: SecurityException) {
+            Log.e(LOG_TAG, "Access denied while migrating debug report", error)
+            false
+        }
     }
 
     /** Start writing messages. The completed overview will be published only after they close. */
@@ -230,14 +291,14 @@ internal class DebugReportLocalDataSource internal constructor(
     private fun hasCompletedReport(): Boolean =
         overviewFile.isFile && overviewFile.length() > 0 && when (storageMode) {
             DebugReportStorageMode.LEGACY_PROTO -> messagesFile.isFile
-            DebugReportStorageMode.INDEXED_V2 -> indexedFile.isFile
+            DebugReportStorageMode.INDEXED_V2 -> indexedFile.isFile || messagesFile.isFile
         }
 
     suspend fun readOverview(): DebugReportOverview? =
         filesMutex.withLock { readCompletedOverview() }
 
     suspend fun readActivity(): DebugReportActivity? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             val context = currentCoroutineContext()
             return readIndexedReport { overview, reader ->
                 reader.readActivity(revision = reportRevision.value, overview = overview, context = context)
@@ -257,7 +318,7 @@ internal class DebugReportLocalDataSource internal constructor(
     }
 
     suspend fun readConditionTimings(): DebugReportConditionTimings? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             return readIndexedReport { overview, reader ->
                 reader.readConditionTimings(overview = overview)
             }
@@ -275,7 +336,7 @@ internal class DebugReportLocalDataSource internal constructor(
     }
 
     suspend fun readEventSummaries(): List<DebugReportEventSummary>? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             return readIndexedReport { _, reader -> reader.readEventSummaries() }
         }
         val activity = readActivity() ?: return null
@@ -310,7 +371,7 @@ internal class DebugReportLocalDataSource internal constructor(
     }
 
     suspend fun readOccurrenceWindow(offset: Int, limit: Int): List<DebugReportEventOccurrence>? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             val context = currentCoroutineContext()
             return readIndexedReport { _, reader -> reader.readOccurrenceWindow(offset, limit, context) }
         }
@@ -320,26 +381,66 @@ internal class DebugReportLocalDataSource internal constructor(
         return activity.occurrences.subList(offset, end)
     }
 
+    suspend fun readOccurrenceSummaryWindow(offset: Int, limit: Int): List<DebugReportOccurrenceSummary>? {
+        if (shouldUseIndexedForRead()) {
+            val context = currentCoroutineContext()
+            return readIndexedReport { _, reader -> reader.readOccurrenceSummaryWindow(offset, limit, context) }
+        }
+        val activity = readActivity() ?: return null
+        if (offset < 0 || limit <= 0 || offset >= activity.occurrences.size) return emptyList()
+        val end = (offset.toLong() + limit.toLong()).coerceAtMost(activity.occurrences.size.toLong()).toInt()
+        return (offset until end).map { index ->
+            val occ = activity.occurrences[index]
+            DebugReportOccurrenceSummary(
+                occurrenceIndex = index,
+                eventId = occ.eventId,
+                isScreenEvent = occ is DebugReportEventOccurrence.ScreenEvent,
+                relativeTimestampMs = occ.relativeTimestampMs,
+                frameNumber = (occ as? DebugReportEventOccurrence.ScreenEvent)?.frameNumber ?: 0L,
+                detectedAtNs = occ.detectedAtNs,
+                actionsCompletedAtNs = occ.actionsCompletedAtNs,
+                completedActionCountBeforeInterruption = occ.completedActionCountBeforeInterruption,
+                failedActionCount = occ.failedActionIndices.size,
+                conditionCount = occ.conditionsResults.size,
+                counterChangeCount = occ.counterChanges.size,
+                eventStateChangeCount = occ.eventStateChanges.size,
+            )
+        }
+    }
+
     suspend fun readFilteredOccurrences(
         filter: DebugReportOccurrenceFilter,
         limit: Int = Int.MAX_VALUE,
+    ): List<DebugReportEventOccurrence>? =
+        readFilteredWindow(filter, offset = 0, limit = limit)
+
+    suspend fun readFilteredWindow(
+        filter: DebugReportOccurrenceFilter,
+        offset: Int,
+        limit: Int,
     ): List<DebugReportEventOccurrence>? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             val context = currentCoroutineContext()
-            return readIndexedReport { _, reader -> reader.readFilteredOccurrences(filter, limit, context) }
+            return readIndexedReport { _, reader -> reader.readFilteredWindow(filter, offset, limit, context) }
         }
         val activity = readActivity() ?: return null
-        if (limit <= 0) return emptyList()
+        if (offset < 0 || limit <= 0) return emptyList()
         val out = ArrayList<DebugReportEventOccurrence>()
+        var skipped = 0
         for (occ in activity.occurrences) {
-            if (out.size >= limit) break
-            if (filter.matches(occ)) out.add(occ)
+            if (!filter.matches(occ)) continue
+            if (skipped < offset) {
+                skipped++
+            } else {
+                out.add(occ)
+                if (out.size >= limit) break
+            }
         }
         return out
     }
 
     suspend fun queryCounterStateAt(occurrenceIndex: Int): List<DebugEventOccurrenceCounterState>? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             val context = currentCoroutineContext()
             return readIndexedReport { overview, reader ->
                 reader.queryCounterStateAt(occurrenceIndex, overview = overview, context = context)
@@ -373,7 +474,7 @@ internal class DebugReportLocalDataSource internal constructor(
         occurrenceIndex: Int,
         initialEvents: List<DebugInitialEvent>,
     ): List<DebugEventOccurrenceEventState>? {
-        if (storageMode == DebugReportStorageMode.INDEXED_V2) {
+        if (shouldUseIndexedForRead()) {
             val context = currentCoroutineContext()
             return readIndexedReport { _, reader ->
                 reader.queryEventStateAt(occurrenceIndex, initialEvents, context)
@@ -408,19 +509,38 @@ internal class DebugReportLocalDataSource internal constructor(
     ): T? = filesMutex.withLock {
         val overview = readCompletedOverview() ?: return@withLock null
         try {
-            IndexedDebugReportReader.open(indexedFile).use { reader ->
+            val revision = _reportRevision.value
+            val reader = if (maxCachedChunks > 0) {
+                if (cachedReader == null || cachedReaderRevision != revision) {
+                    closeCachedReader()
+                    IndexedDebugReportReader.open(indexedFile, maxCachedChunks = maxCachedChunks).also {
+                        cachedReader = it
+                        cachedReaderRevision = revision
+                    }
+                } else {
+                    checkNotNull(cachedReader)
+                }
+            } else {
+                IndexedDebugReportReader.open(indexedFile, maxCachedChunks = 0)
+            }
+            if (maxCachedChunks > 0) {
                 read(overview, reader)
+            } else {
+                reader.use { read(overview, it) }
             }
         } catch (error: CorruptIndexedReportException) {
             Log.e(LOG_TAG, "Corrupt indexed debug report ${indexedFile.name}", error)
+            closeCachedReader()
             updateReportAvailability(available = false)
             null
         } catch (error: IOException) {
             Log.e(LOG_TAG, "Cannot read ${indexedFile.name}", error)
+            closeCachedReader()
             updateReportAvailability(available = false)
             null
         } catch (error: SecurityException) {
             Log.e(LOG_TAG, "Cannot access ${indexedFile.name}", error)
+            closeCachedReader()
             updateReportAvailability(available = false)
             null
         }
@@ -450,12 +570,17 @@ internal class DebugReportLocalDataSource internal constructor(
     /** Discard both the files and any recording still writing to them. */
     suspend fun deleteReport() {
         filesMutex.withLock {
+            closeCachedReader()
             updateReportAvailability(available = false)
             closeUnfinishedMessages()
             overviewFile.safeDelete()
             messagesFile.safeDelete()
             indexedFile.safeDelete()
         }
+    }
+
+    internal fun closeSession() {
+        closeCachedReader()
     }
 
     private fun closeUnfinishedMessages() {

@@ -31,23 +31,27 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 
 /**
- * Streaming writer for the Macrion Indexed Debug Report (MIDR v2) container.
+ * Bounded-memory streaming writer for the Macrion Indexed Debug Report (MIDR v2) container.
  *
  * Writes compact, dictionary-encoded occurrence chunks sequentially with a 64 KiB buffer,
- * records sparse counter/event state checkpoints and inline per-event summaries in memory,
- * and appends metadata sections plus a CRC32-protected footer directory on [finish].
+ * spills chunk-index and checkpoint records to temporary sidecar files so heap usage remains
+ * O(counters + events + chunkSize) regardless of recording length, and streams all sections
+ * with per-section CRC32 plus a CRC32-protected footer directory on [finish].
  */
 internal class IndexedDebugReportWriter(
-    file: File,
+    private val file: File,
     private val chunkSize: Int = DEFAULT_CHUNK_SIZE,
     private val checkpointInterval: Int = DEFAULT_CHECKPOINT_INTERVAL,
 ) : Closeable {
@@ -58,6 +62,11 @@ internal class IndexedDebugReportWriter(
     }
 
     private val output = BufferedOutputStream(FileOutputStream(file), IO_BUFFER_SIZE)
+    private val chunkIndexSidecar = File(file.parentFile, "${file.name}.chunkidx.tmp")
+    private val checkpointSidecar = File(file.parentFile, "${file.name}.ckpt.tmp")
+    private var chunkIndexOut: BufferedOutputStream? = BufferedOutputStream(FileOutputStream(chunkIndexSidecar), 16 * 1024)
+    private var checkpointOut: BufferedOutputStream? = BufferedOutputStream(FileOutputStream(checkpointSidecar), 16 * 1024)
+    private val scratchOut = ByteArrayOutputStream(256)
     private var bytesWritten: Long = 0L
     private var finished = false
     private var closed = false
@@ -82,9 +91,9 @@ internal class IndexedDebugReportWriter(
     private val chunkEventIds = LinkedHashSet<Long>()
     private var chunkEventIdsOverflow = false
 
-    // Footer indices
-    private val chunkIndex = ArrayList<ChunkIndexEntry>()
-    private val checkpoints = ArrayList<CheckpointEntry>()
+    // Spilled footer index counters
+    private var chunkCount = 0
+    private var checkpointCount = 0
 
     // Running state for sparse checkpoints
     private var totalOccurrences = 0
@@ -140,7 +149,7 @@ internal class IndexedDebugReportWriter(
         }
         // Capture checkpoint *before* applying this occurrence so replay starts at this exact index.
         if (totalOccurrences % checkpointInterval == 0) {
-            checkpoints.add(captureCheckpoint(totalOccurrences, chunkIndex.size, chunkBuffer.size()))
+            spillCheckpoint(totalOccurrences, chunkCount, chunkBuffer.size())
         }
 
         val isScreen = occurrence is DebugReportEventOccurrence.ScreenEvent
@@ -197,8 +206,11 @@ internal class IndexedDebugReportWriter(
         val conditionProfileRef = writeSection(encodeConditionProfile())
         val stringDictRef = writeSection(encodeStringDict())
         val eventSummaryRef = writeSection(encodeEventSummary())
-        val chunkIndexRef = writeSection(encodeChunkIndex())
-        val checkpointIndexRef = writeSection(encodeCheckpointIndex())
+
+        closeSidecars()
+        val chunkIndexRef = streamSidecarSection(chunkIndexSidecar, chunkCount)
+        val checkpointIndexRef = streamSidecarSection(checkpointSidecar, checkpointCount)
+
         val overviewRef = writeSection(encodeOverview(overview))
 
         val footerStartOffset = bytesWritten
@@ -212,8 +224,8 @@ internal class IndexedDebugReportWriter(
         putSectionRef(footerBuf, checkpointIndexRef)
         putSectionRef(footerBuf, overviewRef)
         footerBuf.putInt(totalOccurrences)
-        footerBuf.putInt(chunkIndex.size)
-        footerBuf.putInt(checkpoints.size)
+        footerBuf.putInt(chunkCount)
+        footerBuf.putInt(checkpointCount)
 
         val footerBytes = footerBuf.array()
         val footerCrc = computeCrc32(footerBytes, 0, IndexedDebugReportFormat.FOOTER_BODY_SIZE)
@@ -229,7 +241,25 @@ internal class IndexedDebugReportWriter(
     override fun close() {
         if (closed) return
         closed = true
-        output.close()
+        try {
+            closeSidecars()
+        } finally {
+            try {
+                chunkIndexSidecar.delete()
+                checkpointSidecar.delete()
+            } finally {
+                output.close()
+            }
+        }
+    }
+
+    private fun closeSidecars() {
+        val ci = chunkIndexOut
+        chunkIndexOut = null
+        ci?.close()
+        val ck = checkpointOut
+        checkpointOut = null
+        ck?.close()
     }
 
     private fun checkNotFinished() {
@@ -245,26 +275,24 @@ internal class IndexedDebugReportWriter(
         return id
     }
 
-    private fun captureCheckpoint(occurrenceIndex: Int, chunkIdx: Int, offsetInChunk: Int): CheckpointEntry {
-        val counterCount = currentCounters.size
-        val cIds = IntArray(counterCount)
-        val cVals = DoubleArray(counterCount)
-        var ci = 0
+    private fun spillCheckpoint(occurrenceIndex: Int, chunkIdx: Int, offsetInChunk: Int) {
+        val out = checkNotNull(checkpointOut) { "Checkpoint sidecar closed" }
+        scratchOut.reset()
+        writeVarInt32(scratchOut, occurrenceIndex)
+        writeVarInt32(scratchOut, chunkIdx)
+        writeVarInt32(scratchOut, offsetInChunk)
+        writeVarInt32(scratchOut, currentCounters.size)
         for ((id, value) in currentCounters) {
-            cIds[ci] = id
-            cVals[ci] = value
-            ci++
+            writeVarInt32(scratchOut, id)
+            writeDoubleBE(scratchOut, value)
         }
-        val eventCount = currentEventStates.size
-        val eIds = LongArray(eventCount)
-        val eStates = BooleanArray(eventCount)
-        var ei = 0
+        writeVarInt32(scratchOut, currentEventStates.size)
         for ((id, state) in currentEventStates) {
-            eIds[ei] = id
-            eStates[ei] = state
-            ei++
+            writeZigZagVarInt64(scratchOut, id)
+            scratchOut.write(if (state) 1 else 0)
         }
-        return CheckpointEntry(occurrenceIndex, chunkIdx, offsetInChunk, cIds, cVals, eIds, eStates)
+        scratchOut.writeTo(out)
+        checkpointCount++
     }
 
     private fun updateEventSummary(occurrence: DebugReportEventOccurrence, isScreen: Boolean, ts: Long) {
@@ -351,19 +379,25 @@ internal class IndexedDebugReportWriter(
         writeRaw(payload)
         writeCrc32(crc)
 
-        chunkIndex.add(
-            ChunkIndexEntry(
-                fileOffset = fileOffset,
-                payloadLength = payload.size,
-                crc32 = crc,
-                firstOccurrenceIndex = chunkFirstOccurrenceIndex,
-                recordCount = chunkRecordCount,
-                minTimestampMs = chunkMinTimestampMs,
-                maxTimestampMs = chunkMaxTimestampMs,
-                flags = chunkFlags,
-                eventIds = if (chunkEventIdsOverflow) LongArray(0) else chunkEventIds.toLongArray(),
-            ),
-        )
+        val out = checkNotNull(chunkIndexOut) { "Chunk index sidecar closed" }
+        scratchOut.reset()
+        writeInt64BE(scratchOut, fileOffset)
+        writeInt32BE(scratchOut, payload.size)
+        writeInt32BE(scratchOut, crc)
+        writeVarInt32(scratchOut, chunkFirstOccurrenceIndex)
+        writeVarInt32(scratchOut, chunkRecordCount)
+        writeZigZagVarInt64(scratchOut, chunkMinTimestampMs)
+        writeZigZagVarInt64(scratchOut, chunkMaxTimestampMs)
+        scratchOut.write(chunkFlags)
+        val eventIdCount = if (chunkEventIdsOverflow) 0 else chunkEventIds.size
+        writeVarInt32(scratchOut, eventIdCount)
+        if (!chunkEventIdsOverflow) {
+            for (eventId in chunkEventIds) {
+                writeZigZagVarInt64(scratchOut, eventId)
+            }
+        }
+        scratchOut.writeTo(out)
+        chunkCount++
 
         chunkBuffer.reset()
         chunkRecordCount = 0
@@ -422,45 +456,29 @@ internal class IndexedDebugReportWriter(
         return out.toByteArray()
     }
 
-    private fun encodeChunkIndex(): ByteArray {
-        val out = ByteArrayOutputStream(chunkIndex.size * 32 + 8)
-        writeVarInt32(out, chunkIndex.size)
-        for (entry in chunkIndex) {
-            writeInt64BE(out, entry.fileOffset)
-            writeInt32BE(out, entry.payloadLength)
-            writeInt32BE(out, entry.crc32)
-            writeVarInt32(out, entry.firstOccurrenceIndex)
-            writeVarInt32(out, entry.recordCount)
-            writeZigZagVarInt64(out, entry.minTimestampMs)
-            writeZigZagVarInt64(out, entry.maxTimestampMs)
-            out.write(entry.flags)
-            writeVarInt32(out, entry.eventIds.size)
-            for (eventId in entry.eventIds) {
-                writeZigZagVarInt64(out, eventId)
-            }
+    private fun streamSidecarSection(sidecar: File, entryCount: Int): SectionRef {
+        val countBytes = ByteArrayOutputStream(5).also { writeVarInt32(it, entryCount) }.toByteArray()
+        val payloadLenLong = countBytes.size.toLong() + sidecar.length()
+        require(payloadLenLong <= IndexedDebugReportFormat.MAX_SECTION_BYTES.toLong()) {
+            "Section exceeds max size: $payloadLenLong"
         }
-        return out.toByteArray()
-    }
+        val offset = bytesWritten
+        val crc = CRC32()
+        crc.update(countBytes)
+        writeRaw(countBytes)
 
-    private fun encodeCheckpointIndex(): ByteArray {
-        val out = ByteArrayOutputStream(checkpoints.size * 32 + 8)
-        writeVarInt32(out, checkpoints.size)
-        for (cp in checkpoints) {
-            writeVarInt32(out, cp.occurrenceIndex)
-            writeVarInt32(out, cp.chunkIndex)
-            writeVarInt32(out, cp.offsetInChunk)
-            writeVarInt32(out, cp.counterIds.size)
-            for (i in cp.counterIds.indices) {
-                writeVarInt32(out, cp.counterIds[i])
-                writeDoubleBE(out, cp.counterValues[i])
-            }
-            writeVarInt32(out, cp.eventIds.size)
-            for (i in cp.eventIds.indices) {
-                writeZigZagVarInt64(out, cp.eventIds[i])
-                out.write(if (cp.eventStates[i]) 1 else 0)
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        BufferedInputStream(FileInputStream(sidecar), IO_BUFFER_SIZE).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                crc.update(buffer, 0, read)
+                output.write(buffer, 0, read)
+                bytesWritten += read.toLong()
             }
         }
-        return out.toByteArray()
+        writeCrc32(crc.value.toInt())
+        return SectionRef(offset, payloadLenLong.toInt())
     }
 
     private fun encodeOverview(overview: DebugReportOverview): ByteArray {

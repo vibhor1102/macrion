@@ -62,15 +62,32 @@ internal class IndexedDebugReportReader private constructor(
     private val raf: RandomAccessFile,
     private val fileLength: Long,
     val footer: IndexedReportFooter,
+    private val maxCachedChunks: Int,
 ) : Closeable {
 
     private val stringDict: Array<String> by lazy { parseStringDict() }
     private val chunkIndex: List<ChunkIndexEntry> by lazy { parseChunkIndex() }
     private val checkpoints: List<CheckpointEntry> by lazy { parseCheckpointIndex() }
+    private val cachedOverview: DebugReportOverview by lazy { parseOverview() }
+    private val cachedInitialCounters: List<DebugReportCounterInitialValue> by lazy { parseInitialCounters() }
+    private val cachedEventSummaries: List<DebugReportEventSummary> by lazy { parseEventSummaries() }
+    private val cachedConditionProfiles: List<ConditionProfile> by lazy { parseConditionProfiles() }
+
+    private val decodedChunkCache: LinkedHashMap<Int, List<DebugReportEventOccurrence>>? =
+        if (maxCachedChunks > 0) {
+            object : LinkedHashMap<Int, List<DebugReportEventOccurrence>>(maxCachedChunks * 2, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<Int, List<DebugReportEventOccurrence>>?,
+                ): Boolean = size > maxCachedChunks
+            }
+        } else null
 
     val totalOccurrences: Int get() = footer.totalOccurrences
+    val cachedChunkCount: Int get() = decodedChunkCache?.size ?: 0
 
-    fun readOverview(): DebugReportOverview {
+    fun readOverview(): DebugReportOverview = cachedOverview
+
+    private fun parseOverview(): DebugReportOverview {
         val dict = stringDict
         val buf = readSectionBuffer(footer.overview)
         val scenarioId = readZigZagVarInt64(buf)
@@ -121,7 +138,10 @@ internal class IndexedDebugReportReader private constructor(
     }
 
     /** O(1) direct-seek read of aggregate condition timings without scanning any occurrence chunk. */
-    fun readConditionTimings(overview: DebugReportOverview = readOverview()): DebugReportConditionTimings {
+    fun readConditionTimings(overview: DebugReportOverview = readOverview()): DebugReportConditionTimings =
+        DebugReportConditionTimings(overview, cachedConditionProfiles)
+
+    private fun parseConditionProfiles(): List<ConditionProfile> {
         val buf = readSectionBuffer(footer.conditionProfile)
         val count = requireCountInBuffer(readVarInt32(buf), MAX_COUNT, buf, "condition profile")
         val profiles = ArrayList<ConditionProfile>(count)
@@ -138,11 +158,13 @@ internal class IndexedDebugReportReader private constructor(
             )
         }
         ensureConsumed(buf, "condition profile")
-        return DebugReportConditionTimings(overview, profiles)
+        return profiles
     }
 
     /** O(1) direct-seek read of pre-aggregated per-event occurrence counts. */
-    fun readEventSummaries(): List<DebugReportEventSummary> {
+    fun readEventSummaries(): List<DebugReportEventSummary> = cachedEventSummaries
+
+    private fun parseEventSummaries(): List<DebugReportEventSummary> {
         val buf = readSectionBuffer(footer.eventSummary)
         val count = requireCountInBuffer(readVarInt32(buf), MAX_COUNT, buf, "event summary")
         val summaries = ArrayList<DebugReportEventSummary>(count)
@@ -163,7 +185,9 @@ internal class IndexedDebugReportReader private constructor(
         return summaries
     }
 
-    fun readInitialCounters(): List<DebugReportCounterInitialValue> {
+    fun readInitialCounters(): List<DebugReportCounterInitialValue> = cachedInitialCounters
+
+    private fun parseInitialCounters(): List<DebugReportCounterInitialValue> {
         val dict = stringDict
         val buf = readSectionBuffer(footer.countersInit)
         val count = requireCountInBuffer(readVarInt32(buf), MAX_COUNT, buf, "initial counters")
@@ -202,16 +226,44 @@ internal class IndexedDebugReportReader private constructor(
         return DebugReportActivity(overview, occurrences, initialCounters, revision = revision)
     }
 
-    /** Read a contiguous page of occurrences `[offset, offset + limit)` by seeking directly to the start chunk. */
+    /** Read a contiguous page of occurrences `[offset, offset + limit)` using bounded chunk LRU caching. */
     fun readOccurrenceWindow(
         offset: Int,
         limit: Int,
         context: CoroutineContext = EmptyCoroutineContext,
     ): List<DebugReportEventOccurrence> {
         if (offset < 0 || limit <= 0 || offset >= footer.totalOccurrences) return emptyList()
-        val dict = stringDict
         val endExclusive = (offset.toLong() + limit.toLong()).coerceAtMost(footer.totalOccurrences.toLong()).toInt()
         val result = ArrayList<DebugReportEventOccurrence>(endExclusive - offset)
+        val startChunkIdx = findChunkForOccurrence(offset)
+        var currentIndex = chunkIndex[startChunkIdx].firstOccurrenceIndex
+
+        for (ci in startChunkIdx until chunkIndex.size) {
+            if (currentIndex >= endExclusive) break
+            context.ensureActive()
+            val records = loadDecodedChunk(ci)
+            val from = (offset - currentIndex).coerceAtLeast(0)
+            val to = (endExclusive - currentIndex).coerceAtMost(records.size)
+            for (i in from until to) {
+                result.add(records[i])
+            }
+            currentIndex += records.size
+        }
+        return result
+    }
+
+    /**
+     * Read a page of lightweight timeline summaries `[offset, offset + limit)` without allocating
+     * condition, counter, or event-state sublists.
+     */
+    fun readOccurrenceSummaryWindow(
+        offset: Int,
+        limit: Int,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugReportOccurrenceSummary> {
+        if (offset < 0 || limit <= 0 || offset >= footer.totalOccurrences) return emptyList()
+        val endExclusive = (offset.toLong() + limit.toLong()).coerceAtMost(footer.totalOccurrences.toLong()).toInt()
+        val result = ArrayList<DebugReportOccurrenceSummary>(endExclusive - offset)
         val startChunkIdx = findChunkForOccurrence(offset)
         var currentIndex = chunkIndex[startChunkIdx].firstOccurrenceIndex
 
@@ -221,9 +273,9 @@ internal class IndexedDebugReportReader private constructor(
             val chunk = chunkIndex[ci]
             val buf = readAndVerifyChunk(chunk)
             repeat(chunk.recordCount) {
-                val occ = decodeOccurrence(buf, dict)
+                val summary = decodeOccurrenceSummary(buf, currentIndex)
                 if (currentIndex in offset until endExclusive) {
-                    result.add(occ)
+                    result.add(summary)
                 }
                 currentIndex++
             }
@@ -237,23 +289,38 @@ internal class IndexedDebugReportReader private constructor(
         filter: DebugReportOccurrenceFilter,
         limit: Int = Int.MAX_VALUE,
         context: CoroutineContext = EmptyCoroutineContext,
-    ): List<DebugReportEventOccurrence> {
-        if (limit <= 0 || footer.totalOccurrences == 0) return emptyList()
-        val dict = stringDict
-        val result = ArrayList<DebugReportEventOccurrence>()
+    ): List<DebugReportEventOccurrence> =
+        readFilteredWindow(filter, offset = 0, limit = limit, context = context)
 
-        for (chunk in chunkIndex) {
+    /**
+     * Read a paginated window of filtered occurrences `[offset, offset + limit)` in matching order,
+     * holding at most [limit] matching rows in memory and skipping non-matching chunks.
+     */
+    fun readFilteredWindow(
+        filter: DebugReportOccurrenceFilter,
+        offset: Int,
+        limit: Int,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugReportEventOccurrence> {
+        if (offset < 0 || limit <= 0 || footer.totalOccurrences == 0) return emptyList()
+        val result = ArrayList<DebugReportEventOccurrence>(limit.coerceAtMost(256))
+        var skipped = 0
+
+        for (ci in chunkIndex.indices) {
             if (result.size >= limit) break
             context.ensureActive()
+            val chunk = chunkIndex[ci]
             if (!chunkMayMatchFilter(chunk, filter)) continue
-            val buf = readAndVerifyChunk(chunk)
-            repeat(chunk.recordCount) {
-                val occ = decodeOccurrence(buf, dict)
-                if (result.size < limit && filter.matches(occ)) {
+            val records = loadDecodedChunk(ci)
+            for (occ in records) {
+                if (!filter.matches(occ)) continue
+                if (skipped < offset) {
+                    skipped++
+                } else {
                     result.add(occ)
+                    if (result.size >= limit) break
                 }
             }
-            ensureConsumed(buf, "chunk payload")
         }
         return result
     }
@@ -614,6 +681,85 @@ internal class IndexedDebugReportReader private constructor(
         return newReadBuffer(bytes, 0, chunk.payloadLength)
     }
 
+    private fun loadDecodedChunk(chunkIdx: Int): List<DebugReportEventOccurrence> {
+        decodedChunkCache?.get(chunkIdx)?.let { return it }
+        val dict = stringDict
+        val chunk = chunkIndex[chunkIdx]
+        val buf = readAndVerifyChunk(chunk)
+        val records = ArrayList<DebugReportEventOccurrence>(chunk.recordCount)
+        repeat(chunk.recordCount) {
+            records.add(decodeOccurrence(buf, dict))
+        }
+        ensureConsumed(buf, "chunk payload")
+        decodedChunkCache?.put(chunkIdx, records)
+        return records
+    }
+
+    private fun decodeOccurrenceSummary(buf: ByteBuffer, occurrenceIndex: Int): DebugReportOccurrenceSummary {
+        val flags = readByte(buf)
+        val isScreen = (flags and FLAG_SCREEN_EVENT) != 0
+        val eventId = readZigZagVarInt64(buf)
+        val relativeTimestampMs = readZigZagVarInt64(buf)
+        val frameNumber = if (isScreen) readZigZagVarInt64(buf) else 0L
+        val detectedAtNs = if ((flags and FLAG_HAS_DETECTED_AT_NS) != 0) readZigZagVarInt64(buf) else null
+        val actionsCompletedAtNs = if ((flags and FLAG_HAS_ACTIONS_COMPLETED_AT_NS) != 0) readZigZagVarInt64(buf) else null
+        val interruptedCount = if ((flags and FLAG_HAS_INTERRUPTED_COUNT) != 0) readVarInt32(buf) else null
+        val failedActionCount = if ((flags and FLAG_HAS_FAILED_ACTIONS) != 0) {
+            val count = requireCountInBuffer(readVarInt32(buf), MAX_LIST_PER_RECORD, buf, "failedActionIndices")
+            repeat(count) { readZigZagVarInt64(buf) }
+            count
+        } else 0
+        val conditionCount = if ((flags and FLAG_HAS_CONDITIONS) != 0) {
+            val count = requireCountInBuffer(readVarInt32(buf), MAX_LIST_PER_RECORD, buf, "conditions")
+            repeat(count) {
+                readZigZagVarInt64(buf) // conditionId
+                readByte(buf) // isFulFilled
+                if (isScreen) {
+                    readZigZagVarInt64(buf) // detectionDurationMs
+                    skipBytes(buf, 8) // confidenceRate
+                }
+            }
+            count
+        } else 0
+        val counterChangeCount = if ((flags and FLAG_HAS_COUNTER_CHANGES) != 0) {
+            val count = requireCountInBuffer(readVarInt32(buf), MAX_LIST_PER_RECORD, buf, "counterChanges")
+            repeat(count) {
+                readVarInt32(buf) // counterId
+                skipBytes(buf, 16) // previousValue + newValue
+            }
+            count
+        } else 0
+        val eventStateChangeCount = if ((flags and FLAG_HAS_EVENT_STATE_CHANGES) != 0) {
+            val count = requireCountInBuffer(readVarInt32(buf), MAX_LIST_PER_RECORD, buf, "eventStateChanges")
+            repeat(count) {
+                readZigZagVarInt64(buf) // eventId
+                readByte(buf) // newValue
+            }
+            count
+        } else 0
+        return DebugReportOccurrenceSummary(
+            occurrenceIndex = occurrenceIndex,
+            eventId = eventId,
+            isScreenEvent = isScreen,
+            relativeTimestampMs = relativeTimestampMs,
+            frameNumber = frameNumber,
+            detectedAtNs = detectedAtNs,
+            actionsCompletedAtNs = actionsCompletedAtNs,
+            completedActionCountBeforeInterruption = interruptedCount,
+            failedActionCount = failedActionCount,
+            conditionCount = conditionCount,
+            counterChangeCount = counterChangeCount,
+            eventStateChangeCount = eventStateChangeCount,
+        )
+    }
+
+    private fun skipBytes(buf: ByteBuffer, count: Int) {
+        if (count < 0 || count > buf.remaining()) {
+            throw CorruptIndexedReportException("Truncated skip of $count bytes (remaining=${buf.remaining()})")
+        }
+        buf.position(buf.position() + count)
+    }
+
     private fun decodeOccurrence(buf: ByteBuffer, dict: Array<String>): DebugReportEventOccurrence {
         val flags = readByte(buf)
         val isScreen = (flags and FLAG_SCREEN_EVENT) != 0
@@ -753,7 +899,8 @@ internal class IndexedDebugReportReader private constructor(
     }
 
     companion object {
-        fun open(file: File): IndexedDebugReportReader {
+        fun open(file: File, maxCachedChunks: Int = DEFAULT_MAX_CACHED_CHUNKS): IndexedDebugReportReader {
+            require(maxCachedChunks >= 0) { "maxCachedChunks must be non-negative" }
             val raf = RandomAccessFile(file, "r")
             try {
                 val fileLength = raf.length()
@@ -840,12 +987,14 @@ internal class IndexedDebugReportReader private constructor(
                     totalChunks = totalChunks,
                     totalCheckpoints = totalCheckpoints,
                 )
-                return IndexedDebugReportReader(raf, fileLength, footer)
+                return IndexedDebugReportReader(raf, fileLength, footer, maxCachedChunks)
             } catch (error: Throwable) {
                 raf.close()
                 throw error
             }
         }
+
+        const val DEFAULT_MAX_CACHED_CHUNKS: Int = 4
 
         private fun readRef(buf: ByteBuffer, footerStartOffset: Long): SectionRef {
             val offset = buf.long
