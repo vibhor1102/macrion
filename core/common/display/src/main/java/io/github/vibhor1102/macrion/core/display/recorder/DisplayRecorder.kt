@@ -67,7 +67,12 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     private data class CapturedContent(val size: Point? = null, val isVisible: Boolean = true, val revision: Long = 0)
-    private data class ReaderGeometry(val displaySize: Point, val rotation: Int, val contentRevision: Long)
+    private data class ReaderGeometry(
+        val displaySize: Point,
+        val rotation: Int,
+        val contentRevision: Long,
+        val readerSize: Point = displaySize,
+    )
 
     /**
      * Start the media projection.
@@ -189,12 +194,53 @@ class DisplayRecorder @Inject internal constructor(
         sourceDisplay: DisplayConfig,
         displaySize: Point = sourceDisplay.sizePx,
     ): Unit = mutex.withLock {
+        resizeDisplayLocked(sourceDisplay, displaySize)
+    }
+
+    /**
+     * Resize the reader only when the current [VirtualDisplay] geometry, rotation, content revision,
+     * or target reader size differs from what is already attached.
+     *
+     * @return true if the reader was rebuilt and resized, false if the existing reader was reused.
+     */
+    suspend fun resizeDisplayIfNeeded(
+        sourceDisplay: DisplayConfig,
+        displaySize: Point = sourceDisplay.sizePx,
+    ): Boolean = mutex.withLock {
         val vDisplay = checkNotNull(virtualDisplay) { "The virtual display is unavailable" }
         val session = checkNotNull(captureSession?.takeUnless { it.stopped.get() }) {
             "The screen projection has stopped"
         }
+        val current = readerGeometry
+        if (current != null &&
+            current.displaySize == sourceDisplay.sizePx &&
+            current.rotation == sourceDisplay.rotation &&
+            current.contentRevision == session.content.revision &&
+            current.readerSize == displaySize
+        ) {
+            return@withLock false
+        }
+        resizeDisplayLocked(sourceDisplay, displaySize, vDisplay, session)
+        true
+    }
+
+    private fun resizeDisplayLocked(
+        sourceDisplay: DisplayConfig,
+        displaySize: Point = sourceDisplay.sizePx,
+        existingDisplay: VirtualDisplay? = null,
+        existingSession: CaptureSession? = null,
+    ) {
+        val vDisplay = existingDisplay ?: checkNotNull(virtualDisplay) { "The virtual display is unavailable" }
+        val session = existingSession ?: checkNotNull(captureSession?.takeUnless { it.stopped.get() }) {
+            "The screen projection has stopped"
+        }
         readerGeometry = null
-        val geometry = ReaderGeometry(Point(sourceDisplay.sizePx), sourceDisplay.rotation, session.content.revision)
+        val geometry = ReaderGeometry(
+            displaySize = Point(sourceDisplay.sizePx),
+            rotation = sourceDisplay.rotation,
+            contentRevision = session.content.revision,
+            readerSize = Point(displaySize),
+        )
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
 
@@ -270,6 +316,13 @@ class DisplayRecorder @Inject internal constructor(
     private fun copyScreenshotFrameLocked(): Bitmap? {
         // The next acquisition can overwrite the reader's source bitmap.
         if (!isScreenshotGeometryReady()) return null
+        val display = displayConfigManager.displayConfig
+        val currentGeometry = readerGeometry
+        if (currentGeometry != null && currentGeometry.readerSize != display.sizePx) {
+            // A warm-paused session may still hold a scaled reader; restore full resolution on demand.
+            resizeDisplayLocked(display, display.sizePx)
+            return null
+        }
         val frame = imageReaderProxy.getLastFrameForScreenshot() ?: return null
         val copy = frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false) ?: return null
         if (isScreenshotGeometryReady()) return copy

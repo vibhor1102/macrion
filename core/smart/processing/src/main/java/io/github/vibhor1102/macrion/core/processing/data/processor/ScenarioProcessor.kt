@@ -67,6 +67,7 @@ internal class ScenarioProcessor(
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    private val preservePreparedTemplates: Boolean = false,
 ) {
 
     /** Handle the processing state of the scenario. */
@@ -110,13 +111,13 @@ internal class ScenarioProcessor(
 
     fun onScenarioStart(context: Context) {
         conditionsVerifier.clearScreenResults()
-        imageDetector.clearPreparedTemplates()
+        if (!preservePreparedTemplates) imageDetector.clearPreparedTemplates()
         processingState.onProcessingStarted(context)
     }
 
     fun onScenarioEnd() {
         conditionsVerifier.clearScreenResults()
-        imageDetector.clearPreparedTemplates()
+        if (!preservePreparedTemplates) imageDetector.clearPreparedTemplates()
         processingState.onProcessingStopped()
     }
 
