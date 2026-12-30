@@ -24,6 +24,8 @@
 #include <string>
 #include <map>
 #include <stdexcept>
+#include <cstdint>
+#include <limits>
 
 #include "jni/jni.hpp"
 #include "detector/detector.hpp"
@@ -443,6 +445,74 @@ extern "C" {
             jobject screenBitmap
     ) {
         releaseBitmapLock(env, screenBitmap);
+    }
+
+    JNIEXPORT jboolean JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenBufferNative(
+            JNIEnv *env,
+            jobject self,
+            jobject buffer,
+            jint offset,
+            jint limit,
+            jint width,
+            jint height,
+            jint rowStride,
+            jint pixelStride,
+            jstring metricsTag
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !buffer || !metricsTag || pixelStride != 4 || width <= 0 || height <= 0 ||
+                offset < 0 || limit < offset) {
+            return JNI_FALSE;
+        }
+
+        void* baseAddress = env->GetDirectBufferAddress(buffer);
+        const jlong capacity = env->GetDirectBufferCapacity(buffer);
+        if (!baseAddress || capacity <= 0) return JNI_FALSE;
+
+        const int64_t rowBytes = (static_cast<int64_t>(width) - 1) * static_cast<int64_t>(pixelStride) + 4;
+        if (static_cast<int64_t>(rowStride) < rowBytes) return JNI_FALSE;
+
+        const int64_t limitBytes = static_cast<int64_t>(limit);
+        const int64_t offsetBytes = static_cast<int64_t>(offset);
+        if (limitBytes > static_cast<int64_t>(capacity)) return JNI_FALSE;
+
+        const int64_t neededBytes = (static_cast<int64_t>(height) - 1) * static_cast<int64_t>(rowStride) + rowBytes;
+        if (neededBytes <= 0 || neededBytes > (limitBytes - offsetBytes)) return JNI_FALSE;
+
+        const ScopedUtfChars nativeMetricsTag(env, metricsTag);
+        if (!nativeMetricsTag.get()) return JNI_FALSE;
+
+        try {
+            auto* dataPtr = static_cast<uint8_t*>(baseAddress) + offsetBytes;
+            auto screenMat = std::make_unique<cv::Mat>(
+                    height, width, CV_8UC4, dataPtr, static_cast<size_t>(rowStride));
+            return detector->setScreenImage(std::move(screenMat), nativeMetricsTag.get())
+                    ? JNI_TRUE : JNI_FALSE;
+        } catch (...) {
+            detector->clearScreenImage();
+            throwRuntimeException(env, "Could not bind the borrowed screen buffer");
+            return JNI_FALSE;
+        }
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_clearScreenImageNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->clearScreenImage();
+    }
+
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setLowRamModeNative(
+            JNIEnv *env,
+            jobject self,
+            jint mode,
+            jint stripOutRows
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setLowRamMode(mode, stripOutRows);
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_deleteDetector(

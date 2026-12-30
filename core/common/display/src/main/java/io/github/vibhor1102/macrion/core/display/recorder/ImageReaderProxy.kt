@@ -38,14 +38,10 @@ internal class ImageReaderProxy @Inject constructor(
     private var imageReader: ImageReader? = null
     /** The last frame received from the active [imageReader]. */
     private var lastFrame: Bitmap? = null
+    /** Generation corresponding specifically to [lastFrame] (0 when no reusable bitmap is held). */
+    private var lastFrameGeneration: Long = 0L
     /** Monotonic identifier incremented on every acquired frame, resize, and close so stale frames never collide. */
     private var frameGeneration: Long = 0L
-
-    /**
-     * Reusable ARGB frame buffer for the pure-JVM fallback when native direct-buffer copy is
-     * unavailable (e.g. non-direct buffers or JVM tests). Cleared on [resize] and [close].
-     */
-    private var fallbackArgbPixels: IntArray? = null
 
     val surface: Surface
         get() = imageReader!!.surface
@@ -54,8 +50,8 @@ internal class ImageReaderProxy @Inject constructor(
         val replacement = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
         val previous = imageReader
         imageReader = replacement
-        fallbackArgbPixels = null
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
         previous?.close()
     }
@@ -64,8 +60,8 @@ internal class ImageReaderProxy @Inject constructor(
         val reader = imageReader
         imageReader = null
         lastFrame = null
+        lastFrameGeneration = 0L
         frameGeneration++
-        fallbackArgbPixels = null
         reader?.close()
     }
 
@@ -73,11 +69,106 @@ internal class ImageReaderProxy @Inject constructor(
 
     fun getLastFrameWithGeneration(): CapturedFrame? {
         val bitmap = readLastFrame(reuseRecorderBitmap = true) ?: return null
-        return CapturedFrame(bitmap = bitmap, generation = frameGeneration)
+        return CapturedFrame(bitmap = bitmap, generation = lastFrameGeneration)
     }
 
     /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
     fun getLastFrameForScreenshot(): Bitmap? = readLastFrame(reuseRecorderBitmap = false)
+
+    /**
+     * Synchronously borrow the latest direct RGBA_8888 Image plane without copying into a Bitmap.
+     *
+     * Ownership & lifecycle guarantees:
+     * - [borrow] must be non-suspending; the open [Image] is always closed via `use` before return.
+     * - In low-RAM mode ([retainLastFrameOnBorrow] = false), any previously retained [lastFrame] is
+     *   dropped so a full-screen 10.37 MB Bitmap copy is not kept alive alongside the gralloc plane.
+     * - If [borrow] returns `null` (e.g. non-direct buffer, `pixelStride != 4`, rejected tag), returns
+     *   [FrameBorrowOutcome.Fallback] converted from that **exact same open [Image]**.
+     * - On failure (`UnsupportedOperationException` / `RuntimeException`), clears [lastFrame] and
+     *   [lastFrameGeneration] and recycles any unclaimed fallback Bitmap.
+     */
+    fun <T> withLatestImagePlane(
+        retainLastFrameOnBorrow: Boolean = false,
+        borrow: (
+            buffer: ByteBuffer,
+            offset: Int,
+            limit: Int,
+            width: Int,
+            height: Int,
+            rowStride: Int,
+            pixelStride: Int,
+        ) -> T?,
+    ): FrameBorrowOutcome<T> {
+        val reader = imageReader ?: run {
+            Log.e(TAG, "Can't borrow latest image, ImageReader is null")
+            return FrameBorrowOutcome.NoFrame
+        }
+
+        var unclaimedFallback: Bitmap? = null
+        try {
+            val image = reader.acquireLatestImage() ?: return if (retainLastFrameOnBorrow) {
+                lastFrame?.let { FrameBorrowOutcome.Fallback(CapturedFrame(it, lastFrameGeneration)) }
+                    ?: FrameBorrowOutcome.NoFrame
+            } else {
+                FrameBorrowOutcome.NoFrame
+            }
+
+            return image.use { openImage ->
+                val plane = openImage.planes.firstOrNull() ?: return@use FrameBorrowOutcome.NoFrame
+                val rawBuffer = plane.buffer
+                val offset = rawBuffer.position()
+                val limit = rawBuffer.limit()
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val width = openImage.width
+                val height = openImage.height
+                val rowBytes = (width - 1L) * pixelStride + BYTES_PER_PIXEL
+                require(width > 0 && height > 0 && pixelStride >= BYTES_PER_PIXEL && rowStride >= rowBytes)
+                require(offset >= 0 && limit >= offset && (height - 1L) * rowStride + rowBytes <= (limit - offset).toLong()) {
+                    "The RGBA plane is shorter than its image dimensions"
+                }
+
+                if (rawBuffer.isDirect && pixelStride == BYTES_PER_PIXEL) {
+                    val borrowedResult = borrow(rawBuffer, offset, limit, width, height, rowStride, pixelStride)
+                    if (borrowedResult != null) {
+                        frameGeneration++
+                        if (!retainLastFrameOnBorrow) {
+                            lastFrame = null
+                            lastFrameGeneration = 0L
+                        }
+                        return@use FrameBorrowOutcome.Borrowed(frameGeneration, borrowedResult)
+                    }
+                }
+
+                val fallbackBitmap = openImage.toBitmap(reuseRecorderBitmap = retainLastFrameOnBorrow).also {
+                    if (!retainLastFrameOnBorrow) unclaimedFallback = it
+                }
+                frameGeneration++
+                if (retainLastFrameOnBorrow) {
+                    lastFrame = fallbackBitmap
+                    lastFrameGeneration = frameGeneration
+                } else {
+                    lastFrame = null
+                    lastFrameGeneration = 0L
+                }
+                val result = FrameBorrowOutcome.Fallback(CapturedFrame(fallbackBitmap, frameGeneration))
+                unclaimedFallback = null
+                result
+            }
+        } catch (error: UnsupportedOperationException) {
+            lastFrame = null
+            lastFrameGeneration = 0L
+            Log.e(TAG, "Unsupported screen format", error)
+            return FrameBorrowOutcome.NoFrame
+        } catch (error: RuntimeException) {
+            lastFrame = null
+            lastFrameGeneration = 0L
+            Log.e(TAG, "Failed to lock image buffer", error)
+            throw ScreenCaptureException(error)
+        } finally {
+            unclaimedFallback?.recycle()
+        }
+    }
 
     private fun readLastFrame(reuseRecorderBitmap: Boolean): Bitmap? {
         val reader = imageReader ?: run {
@@ -96,14 +187,17 @@ internal class ImageReaderProxy @Inject constructor(
             // A frame is usable only after its Image has been closed successfully.
             lastFrame = frame
             frameGeneration++
+            lastFrameGeneration = frameGeneration
             unclaimedScreenshot = null
             return frame
         } catch (error: UnsupportedOperationException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Unsupported screen format", error)
             return null
         } catch (error: RuntimeException) {
             lastFrame = null
+            lastFrameGeneration = 0L
             Log.e(TAG, "Failed to lock image buffer", error)
             throw ScreenCaptureException(error)
         } finally {
@@ -164,40 +258,52 @@ internal class ImageReaderProxy @Inject constructor(
     private fun copyRgbaRowsWithSetPixels(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, bitmap: Bitmap) {
         val width = bitmap.width
         val height = bitmap.height
-        val totalPixels = width * height
-        val argb = fallbackArgbPixels?.takeIf { it.size == totalPixels }
-            ?: IntArray(totalPixels).also { fallbackArgbPixels = it }
+        val chunkRows = minOf(height, FALLBACK_CHUNK_ROWS)
+        // Bounded transient chunk buffer (e.g. ~69 KB for 1080x16 instead of retaining 10.37 MB).
+        val argb = IntArray(width * chunkRows)
         val packed = if (pixelStride == BYTES_PER_PIXEL && rowStride % BYTES_PER_PIXEL == 0) {
             pixels.asIntBuffer()
         } else null
 
-        var dstIndex = 0
-        for (y in 0 until height) {
-            val rowStart = y * rowStride
-            if (packed != null) {
-                packed.position(rowStart / BYTES_PER_PIXEL)
-                packed.get(argb, dstIndex, width)
-            } else {
-                for (x in 0 until width) {
-                    argb[dstIndex + x] = pixels.getInt(rowStart + x * pixelStride)
+        var y = 0
+        while (y < height) {
+            val rowsThisChunk = minOf(chunkRows, height - y)
+            var dstIndex = 0
+            for (rowOffset in 0 until rowsThisChunk) {
+                val rowStart = (y + rowOffset) * rowStride
+                if (packed != null) {
+                    packed.position(rowStart / BYTES_PER_PIXEL)
+                    packed.get(argb, dstIndex, width)
+                } else {
+                    for (x in 0 until width) {
+                        argb[dstIndex + x] = pixels.getInt(rowStart + x * pixelStride)
+                    }
                 }
+
+                // ImageReader supplies RGBA bytes. Bitmap.setPixels takes ARGB integers.
+                for (x in 0 until width) {
+                    val rgba = argb[dstIndex + x]
+                    argb[dstIndex + x] = (rgba ushr 8) or (rgba shl 24)
+                }
+                dstIndex += width
             }
 
-            // ImageReader supplies RGBA bytes. Bitmap.setPixels takes ARGB integers.
-            for (x in 0 until width) {
-                val rgba = argb[dstIndex + x]
-                argb[dstIndex + x] = (rgba ushr 8) or (rgba shl 24)
-            }
-            dstIndex += width
+            bitmap.setPixels(argb, 0, width, 0, y, width, rowsThisChunk)
+            y += rowsThisChunk
         }
-
-        // Single JNI transition for the whole frame instead of one setPixels call per row.
-        bitmap.setPixels(argb, 0, width, 0, 0, width, height)
     }
+}
+
+/** Result of a synchronous zero-copy frame borrow attempt. */
+sealed interface FrameBorrowOutcome<out T> {
+    data class Borrowed<T>(val generation: Long, val value: T) : FrameBorrowOutcome<T>
+    data class Fallback(val frame: CapturedFrame) : FrameBorrowOutcome<Nothing>
+    data object NoFrame : FrameBorrowOutcome<Nothing>
 }
 
 /** Thrown when the device's gralloc driver can't lock the screen capture buffer for CPU access. */
 class ScreenCaptureException(cause: Throwable) : Exception(cause)
 
 private const val BYTES_PER_PIXEL = 4
+private const val FALLBACK_CHUNK_ROWS = 16
 private const val TAG = "ImageReaderProxy"

@@ -35,13 +35,43 @@ bool ScreenImage::shouldConvertGrayRoiOnly(
     return roiArea * 2 < frameArea;
 }
 
-void ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
-    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return;
+bool ScreenImage::processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag) {
+    if (!newData || newData->empty() || requiresCorrection(metricsTag)) return false;
 
     this->colorMat = std::move(*newData);
     grayValid = false;
     hsvValid = false;
+    if (lowRamModeEnabled) {
+        grayMat.release();
+        hsvMat.release();
+    }
     ++frameId;
+    return true;
+}
+
+void ScreenImage::clear() {
+    this->colorMat = cv::Mat();
+    grayValid = false;
+    hsvValid = false;
+    grayMat.release();
+    hsvMat.release();
+}
+
+void ScreenImage::setLowRamMode(bool enabled) {
+    lowRamModeEnabled = enabled;
+    if (enabled) {
+        grayValid = false;
+        hsvValid = false;
+        grayMat.release();
+        hsvMat.release();
+    }
+}
+
+size_t ScreenImage::retainedDerivedBytes() const {
+    size_t bytes = 0;
+    if (!grayMat.empty()) bytes += grayMat.total() * grayMat.elemSize();
+    if (!hsvMat.empty()) bytes += hsvMat.total() * hsvMat.elemSize();
+    return bytes;
 }
 
 cv::Mat ScreenImage::cropColor(const cv::Rect &roi) const {
@@ -50,7 +80,7 @@ cv::Mat ScreenImage::cropColor(const cv::Rect &roi) const {
 }
 
 cv::Mat ScreenImage::cropGray(const cv::Rect &roi) const {
-    if (grayValid) {
+    if (!lowRamModeEnabled && grayValid) {
         return cropMat(grayMat, roi);
     }
     if (colorMat.empty()) return {};
@@ -59,8 +89,8 @@ cv::Mat ScreenImage::cropGray(const cv::Rect &roi) const {
     const cv::Rect validRoi = roi & imageBounds;
     if (validRoi.width <= 0 || validRoi.height <= 0) return {};
 
-    // Avoid converting and allocating a full-frame grayscale buffer for small ROI checks.
-    if (shouldConvertGrayRoiOnly(colorMat.cols, colorMat.rows, validRoi.width, validRoi.height)) {
+    // In low-RAM mode, never allocate or retain a full-frame grayscale buffer.
+    if (lowRamModeEnabled || shouldConvertGrayRoiOnly(colorMat.cols, colorMat.rows, validRoi.width, validRoi.height)) {
         cv::Mat grayRoi;
         cv::cvtColor(colorMat(validRoi), grayRoi, cv::COLOR_RGBA2GRAY);
         return grayRoi;
@@ -72,6 +102,22 @@ cv::Mat ScreenImage::cropGray(const cv::Rect &roi) const {
 }
 
 cv::Mat ScreenImage::cropHsv(const cv::Rect &roi) const {
+    if (!lowRamModeEnabled && hsvValid) {
+        return cropMat(hsvMat, roi);
+    }
+    if (colorMat.empty()) return {};
+
+    if (lowRamModeEnabled) {
+        const cv::Rect imageBounds(0, 0, colorMat.cols, colorMat.rows);
+        const cv::Rect validRoi = roi & imageBounds;
+        if (validRoi.width <= 0 || validRoi.height <= 0) return {};
+        cv::Mat rgbRoi;
+        cv::Mat hsvRoi;
+        cv::cvtColor(colorMat(validRoi), rgbRoi, cv::COLOR_RGBA2RGB);
+        cv::cvtColor(rgbRoi, hsvRoi, cv::COLOR_RGB2HSV);
+        return hsvRoi;
+    }
+
     const cv::Mat& hsv = getHsvMat();
     if (hsv.empty()) return {};
     return cropMat(hsv, roi);

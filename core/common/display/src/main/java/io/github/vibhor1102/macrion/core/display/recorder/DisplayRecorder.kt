@@ -244,6 +244,34 @@ class DisplayRecorder @Inject internal constructor(
     /** @return the last image of the screen with its monotonic generation id, or null if unavailable. */
     suspend fun acquireLatestFrame(): CapturedFrame? = mutex.withLock { acquireLatestFrameLocked() }
 
+    /**
+     * Synchronously borrow the latest direct RGBA_8888 Image plane under [mutex].
+     * Closes the underlying Image before returning and before releasing [mutex].
+     */
+    suspend fun <T> withBorrowedFrame(
+        retainLastFrameOnBorrow: Boolean = false,
+        borrow: (
+            buffer: java.nio.ByteBuffer,
+            offset: Int,
+            limit: Int,
+            width: Int,
+            height: Int,
+            rowStride: Int,
+            pixelStride: Int,
+        ) -> T?,
+    ): FrameBorrowOutcome<T> = mutex.withLock {
+        if (!isCaptureGeometryReady()) return@withLock FrameBorrowOutcome.NoFrame
+        val outcome = imageReaderProxy.withLatestImagePlane(retainLastFrameOnBorrow, borrow)
+        if (!isCaptureGeometryReady()) {
+            if (!retainLastFrameOnBorrow && outcome is FrameBorrowOutcome.Fallback) {
+                outcome.frame.bitmap.recycle()
+            }
+            FrameBorrowOutcome.NoFrame
+        } else {
+            outcome
+        }
+    }
+
     private fun acquireLatestBitmapLocked(): Bitmap? = acquireLatestFrameLocked()?.bitmap
 
     private fun acquireLatestFrameLocked(): CapturedFrame? {

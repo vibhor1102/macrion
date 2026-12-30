@@ -121,6 +121,35 @@ interface ImageDetector : AutoCloseable {
     /** Release the resources of the screen image set with [setScreenBitmap]. */
     fun releaseScreenBitmap(screenBitmap: Bitmap)
 
+    /** True if this detector supports zero-copy borrowed direct ByteBuffer screen planes. */
+    fun supportsBorrowedScreenBuffer(): Boolean = false
+
+    /**
+     * Bind a non-owning view over a direct RGBA_8888 ByteBuffer for the duration of a single
+     * synchronous detection scope. Caller MUST invoke [clearScreenBuffer] before closing the Image.
+     */
+    fun setScreenBuffer(
+        buffer: java.nio.ByteBuffer,
+        offset: Int,
+        limit: Int,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        metadata: String,
+    ): Boolean = false
+
+    /** Drop any borrowed native screen-image pointer and release derived full-frame buffers. */
+    fun clearScreenBuffer() {}
+
+    /**
+     * Configure opt-in low-RAM bounded-memory template matching mode (default OFF / 0).
+     * - 0: disabled (production full-frame matching)
+     * - 1: bounded strip matching + exact sliding SQDIFF for uniform-RGBA flat templates
+     * - 2: bounded strip matching with exact full-frame fallback near threshold boundaries
+     */
+    fun setLowRamMatchMode(mode: Int, stripOutRows: Int = DEFAULT_LOW_RAM_STRIP_ROWS) {}
+
     /** True if this detector supports caching preprocessed condition templates natively. */
     fun supportsPreparedTemplateCache(): Boolean = false
 
@@ -158,3 +187,13 @@ interface ImageDetector : AutoCloseable {
 
 /** The minimum detection quality for the algorithm. */
 const val DETECTION_QUALITY_MIN = 400L
+
+/** Default strip height in output rows for opt-in low-RAM template matching. */
+const val DEFAULT_LOW_RAM_STRIP_ROWS = 64
+
+/** Opt-in low-RAM matching modes passed to [ImageDetector.setLowRamMatchMode]. */
+object LowRamMatchModes {
+    const val DISABLED = 0
+    const val BOUNDED_STRIP = 1
+    const val BOUNDED_STRIP_EXACT_FALLBACK = 2
+}

@@ -32,7 +32,9 @@ import io.github.vibhor1102.macrion.core.bitmaps.estimateDecodedConditionBitmapB
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.LowRamMatchModes
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
+import io.github.vibhor1102.macrion.core.display.recorder.FrameBorrowOutcome
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -103,6 +105,8 @@ class DetectorEngine @Inject constructor(
     private var activeScreenEvents: List<ScreenEvent> = emptyList()
     /** Detect the condition images on the screen image. */
     private var imageDetector: ImageDetector? = null
+    /** Opt-in low-RAM capture & bounded-memory matching experiment flag (default OFF). */
+    internal var lowRamModeEnabled: Boolean = false
     private var onProcessingReleased: (() -> Unit)? = null
 
     private val recordingLock = Any()
@@ -124,6 +128,7 @@ class DetectorEngine @Inject constructor(
     private var orientationChangeJob: Job? = null
 
     private val geometryRevision = AtomicLong()
+    private val borrowedFrameGeneration = AtomicLong(0L)
     @Volatile private var appliedGeometryRevision = 0L
     private val _needsEntireScreenCapture = MutableStateFlow(false)
     val needsEntireScreenCapture: StateFlow<Boolean> = _needsEntireScreenCapture
@@ -270,6 +275,10 @@ class DetectorEngine @Inject constructor(
             val setupJob = scope.newProcessingJob {
                 // Setup native detector
                 detector.init()
+                detector.setLowRamMatchMode(
+                    if (lowRamModeEnabled) LowRamMatchModes.BOUNDED_STRIP_EXACT_FALLBACK
+                    else LowRamMatchModes.DISABLED,
+                )
                 currentCoroutineContext().ensureActive()
 
                 val ocrModelsLoaded = detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)
@@ -601,6 +610,53 @@ class DetectorEngine @Inject constructor(
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
                 continue
             }
+            if (lowRamModeEnabled && imageDetector?.supportsBorrowedScreenBuffer() == true) {
+                val detector = imageDetector ?: continue
+                val processor = scenarioProcessor ?: continue
+                val processingStartNs = SystemClock.elapsedRealtimeNanos()
+                if (!processor.prepareBorrowedFrameCycle()) continue
+                val nextBorrowedGen = -borrowedFrameGeneration.incrementAndGet()
+                val outcome = displayRecorder.withBorrowedFrame(retainLastFrameOnBorrow = false) { buffer, offset, limit, width, height, rowStride, pixelStride ->
+                    if (!detector.setScreenBuffer(buffer, offset, limit, width, height, rowStride, pixelStride, appComponentsProvider.originalAppId)) {
+                        return@withBorrowedFrame null
+                    }
+                    try {
+                        processor.evaluateBorrowedScreenEventsSync(frameGeneration = nextBorrowedGen)
+                    } finally {
+                        detector.clearScreenBuffer()
+                    }
+                }
+                when (outcome) {
+                    is FrameBorrowOutcome.NoFrame -> delay(NO_IMAGE_DELAY_MS.milliseconds)
+                    is FrameBorrowOutcome.Fallback -> {
+                        val fallbackFrame = outcome.frame
+                        try {
+                            val processingDurationNs = measureNanoTime {
+                                processor.process(fallbackFrame.bitmap, fallbackFrame.generation, skipTriggers = true)
+                            }
+                            activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
+                            val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
+                            if (waitMs > 0) {
+                                delayProcessingLoop(waitMs, activeDebugReportTimingListener, limiterInterval != null)
+                            }
+                        } finally {
+                            fallbackFrame.bitmap.recycle()
+                        }
+                    }
+                    is FrameBorrowOutcome.Borrowed -> {
+                        // Actions execute strictly AFTER Image.close() and mutex release.
+                        processor.completeBorrowedFrameMatch(outcome.value)
+                        val processingDurationNs = (SystemClock.elapsedRealtimeNanos() - processingStartNs).coerceAtLeast(0L)
+                        activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
+                        val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
+                        if (waitMs > 0) {
+                            delayProcessingLoop(waitMs, activeDebugReportTimingListener, limiterInterval != null)
+                        }
+                    }
+                }
+                continue
+            }
+
             displayRecorder.acquireLatestFrame()?.let { screenFrame ->
                 if (!isReadyToProcessFrame()) return@let
                 val processingDurationNs = measureNanoTime {
@@ -648,7 +704,12 @@ class DetectorEngine @Inject constructor(
         screenEvents: List<ScreenEvent>,
         totalSafeBudgetBytes: Long = Runtime.getRuntime().maxMemory() / 4L,
     ) {
-        val screenBytes2x = 2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
+        val screenBytes2x = if (lowRamModeEnabled && detector?.supportsBorrowedScreenBuffer() == true) {
+            // Reserve 1x transient fallback Bitmap (cache miss / non-direct buffer) instead of 2x retained.
+            scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
+        } else {
+            2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
+        }
         if (detector?.supportsPreparedTemplateCache() == true) {
             val nativeNeededBytes = computeNativePreparedTemplateBytes(screenEvents)
             val nativeBudgetBytes = nativeNeededBytes.coerceAtMost(totalSafeBudgetBytes / 2L)

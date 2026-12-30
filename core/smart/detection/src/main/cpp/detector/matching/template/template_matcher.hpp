@@ -22,6 +22,7 @@
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
+#include "bounded_template_matcher.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
@@ -30,6 +31,12 @@ namespace smartautoclicker {
 
     private:
         TemplateMatchingResult currentMatchingResult;
+        LowRamMatchMode lowRamMode = LowRamMatchMode::DISABLED;
+        int stripOutRows = 64;
+        double exactFallbackEpsilon = 1e-5;
+        bool lastMatchUsedExactFallback = false;
+        bool lastMatchUsedUniformFlatFastPath = false;
+        size_t lastMatchPeakScratchBytes = 0;
 
         void parseMatchingResult(
                 const ScreenImage& screenImage,
@@ -43,6 +50,14 @@ namespace smartautoclicker {
 
     public:
         void reset();
+        void setLowRamMatchMode(LowRamMatchMode mode);
+        [[nodiscard]] LowRamMatchMode getLowRamMatchMode() const { return lowRamMode; }
+        void setStripOutRows(int rows);
+        [[nodiscard]] int getStripOutRows() const { return stripOutRows; }
+        void setExactFallbackEpsilon(double epsilon);
+        [[nodiscard]] bool getLastMatchUsedExactFallback() const { return lastMatchUsedExactFallback; }
+        [[nodiscard]] bool getLastMatchUsedUniformFlatFastPath() const { return lastMatchUsedUniformFlatFastPath; }
+        [[nodiscard]] size_t getLastMatchPeakScratchBytes() const { return lastMatchPeakScratchBytes; }
         static bool isRoiValidForMatching(
                 const cv::Rect& screenRoi,
                 const cv::Rect& conditionRoi,

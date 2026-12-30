@@ -28,6 +28,7 @@ namespace smartautoclicker {
 
     private:
         uint64_t frameId = 0;
+        bool lowRamModeEnabled = false;
 
         static cv::Mat cropMat(const cv::Mat& mat, const cv::Rect& roi);
 
@@ -38,7 +39,13 @@ namespace smartautoclicker {
                 int validRoiWidth,
                 int validRoiHeight);
 
-        void processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        bool processNewData(std::unique_ptr<cv::Mat> newData, const char* metricsTag);
+        void clear();
+        void setLowRamMode(bool enabled);
+        [[nodiscard]] bool isLowRamModeEnabled() const { return lowRamModeEnabled; }
+        [[nodiscard]] bool hasRetainedGray() const { return grayValid && !grayMat.empty(); }
+        [[nodiscard]] bool hasRetainedHsv() const { return hsvValid && !hsvMat.empty(); }
+        [[nodiscard]] size_t retainedDerivedBytes() const;
 
         [[nodiscard]] uint64_t getFrameId() const { return frameId; }
         [[nodiscard]] cv::Mat cropColor(const cv::Rect& roi) const;
