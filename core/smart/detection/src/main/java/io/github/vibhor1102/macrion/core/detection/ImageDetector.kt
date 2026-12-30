@@ -158,9 +158,10 @@ interface ImageDetector : AutoCloseable {
     /**
      * Configure the opt-in Adaptive Shift-Orbit Haar + Block-Interval Cascade (ASOHC) mode.
      * Defaults to [AsHocMode.DISABLED] (untouched OpenCV baseline).
-     * Callers requiring global-best coordinates, rank, or confidence (e.g. click-on-match,
-     * debug, keepDetecting) MUST NOT use [AsHocMode.DECISION_ONLY]; use [AsHocMode.EXACT_TOP1]
-     * or [AsHocMode.EXACT_FULL].
+     * Callers requiring global-best hit coordinates, rank, or confidence (e.g. click-on-match,
+     * keepDetecting) MUST NOT use [AsHocMode.DECISION_ONLY]; use [AsHocMode.EXACT_TOP1].
+     * Callers also requiring sub-threshold miss coordinates/confidence (e.g. debug overlays)
+     * MUST use [AsHocMode.EXACT_FULL] or [AsHocMode.DISABLED].
      */
     fun setAsHocMode(mode: AsHocMode) {}
 

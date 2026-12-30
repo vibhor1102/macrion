@@ -634,8 +634,9 @@ public:
             const double corr = dot / (std::sqrt(varW) * tpl.tNorm);
 
             if (lowContrast) {
-                // In ExactTop1, only fall back if this low-contrast window is actually near/above tau;
-                // in DecisionOnly, skip low-contrast background corners safely.
+                // In ExactTop1, fall back when this low-contrast window is near/above tau
+                // (OpenCV 4.13.0 uses exact double integrals for TM_CCOEFF_NORMED when sqW < 2^53).
+                // In DecisionOnly, skip low-contrast background corners safely.
                 if (exactTop1 && corr > tau - 0.05) {
                     out.usedFallback = true;
                     out.stats.fallbacks++;

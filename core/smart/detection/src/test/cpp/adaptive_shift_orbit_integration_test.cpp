@@ -294,7 +294,7 @@ int main() {
         cv::circle(trueIcon, cv::Point(24, 24), 14, cv::Scalar(255, 220, 40, 255), -1);
         cv::rectangle(trueIcon, cv::Rect(16, 16, 16, 16), cv::Scalar(80, 10, 10, 255), -1);
 
-        // Create a grayscale-identical but hue-shifted decoy (swap R and B channels!)
+        // Create a hue-shifted decoy (swap R and B channels; high correlation, fails HSV!)
         cv::Mat decoyIcon = trueIcon.clone();
         cv::cvtColor(decoyIcon, decoyIcon, cv::COLOR_RGBA2BGRA);
 
@@ -318,6 +318,7 @@ int main() {
         check(hsvMatcher.getMatchingResults()->isDetected() &&
               hsvMatcher.getMatchingResults()->getResultArea().tl() == cv::Point(300, 220),
               "hsv-decoy-top1-skips-decoy");
+        check(hsvMatcher.getLastAsHocStats().hsvChecks >= 2, "hsv-decoy-top1-checked-both");
         hsvMatcher.setAsHocMode(AsHocMode::DecisionOnly);
         hsvMatcher.reset();
         hsvMatcher.matchTemplate(hsvScreen, hsvCond, cv::Rect(0, 0, 500, 400), 10);
@@ -341,6 +342,22 @@ int main() {
         icon.copyTo(screen(cv::Rect(380, 320, 64, 64)));
 
         PreparedConditionData prep = prepareWithAsHoc(icon, 64, 64);
+
+        // Precondition: weaker peak alone MUST pass threshold+HSV so activeTau tightening is exercised!
+        {
+            ScreenImage sw;
+            sw.processNewData(std::make_unique<cv::Mat>(screen.clone()), "io.github.vibhor1102.macrion.test");
+            ConditionImage cw;
+            cw.loadPrepared(prep);
+            TemplateMatcher mw;
+            mw.setAsHocMode(AsHocMode::ExactTop1);
+            mw.reset();
+            mw.matchTemplate(sw, cw, cv::Rect(40, 60, 104, 104), 25);
+            check(mw.getMatchingResults()->isDetected() &&
+                  mw.getMatchingResults()->getResultArea().tl() == cv::Point(60, 80) &&
+                  mw.getMatchingResults()->getResultConfidence() < 0.99,
+                  "two-peaks-weaker-precondition");
+        }
         compareProduction("two-peaks-exactfull", screen, prep, cv::Rect(0, 0, 640, 480), 25, AsHocMode::ExactFull);
         compareProduction("two-peaks-exacttop1", screen, prep, cv::Rect(0, 0, 640, 480), 25, AsHocMode::ExactTop1);
 
