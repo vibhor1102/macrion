@@ -42,6 +42,15 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProcessor
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticEvaluationMetrics
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticEventLoopRunner
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticFallbackReason
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticLoopAction
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticScenarioEligibility
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticTraversalBudget
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticTreeProvider
+import io.github.vibhor1102.macrion.core.processing.data.semantic.SemanticTriggerReason
+import io.github.vibhor1102.macrion.core.processing.data.semantic.ZeroCaptureGuardImageDetector
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
@@ -122,6 +131,13 @@ class DetectorEngine @Inject constructor(
         get() = recordingStopJob?.isCompleted == false
     /** Coroutine job for the debounced orientation change handler. */
     private var orientationChangeJob: Job? = null
+
+    /** Active event-driven semantic loop runner when operating in zero-capture mode. */
+    @Volatile private var semanticLoopRunner: SemanticEventLoopRunner? = null
+    @Volatile private var isZeroCaptureMode: Boolean = false
+    private val _lastSemanticFallbackReason = MutableStateFlow<SemanticFallbackReason?>(null)
+    val lastSemanticFallbackReason: StateFlow<SemanticFallbackReason?> = _lastSemanticFallbackReason
+    fun getSemanticMetrics(): SemanticEvaluationMetrics? = semanticLoopRunner?.snapshotMetrics()
 
     private val geometryRevision = AtomicLong()
     @Volatile private var appliedGeometryRevision = 0L
@@ -364,6 +380,139 @@ class DetectorEngine @Inject constructor(
     }
 
     /**
+     * Opt-in zero-capture semantic detection route for eligible native Android app scenarios.
+     *
+     * Bypasses MediaProjection, ImageReader, Bitmap allocation, and neural OCR model loading
+     * entirely. Returns `false` (and records [lastSemanticFallbackReason]) when the experiment
+     * is disabled or the scenario contains pixel conditions.
+     */
+    internal fun startSemanticDetection(
+        context: Context,
+        scenario: Scenario,
+        screenEvents: List<ScreenEvent>,
+        triggerEvents: List<TriggerEvent>,
+        counters: List<Counter>,
+        treeProvider: SemanticTreeProvider,
+        liveDebugging: Boolean = false,
+        generateReport: Boolean = false,
+        budget: SemanticTraversalBudget = SemanticTraversalBudget(),
+        isEnabledOverride: Boolean? = null,
+        onFallbackRequired: ((SemanticFallbackReason) -> Unit)? = null,
+        onProcessingReleased: (() -> Unit)? = null,
+    ): Boolean {
+        val enabled = isEnabledOverride ?: settingsRepository.isNativeSemanticDetectionEnabled()
+        val eligibility = SemanticScenarioEligibility.evaluate(screenEvents, triggerEvents, enabled)
+        if (!eligibility.eligible) {
+            _lastSemanticFallbackReason.value = eligibility.reason
+            return false
+        }
+
+        synchronized(recordingLock) {
+            if (_state.value != DetectorState.CREATED || isRecordingStopPending) {
+                return false
+            }
+
+            val scope = CoroutineScope(ioDispatcher.limitedParallelism(1))
+            processingScope = scope
+            isZeroCaptureMode = true
+            _lastSemanticFallbackReason.value = null
+            this.onProcessingReleased = onProcessingReleased
+            displayConfigManager.addDisplayGeometryListener(displayGeometryListener)
+
+            val setupJob = scope.newProcessingJob {
+                val display = displayConfigManager.displayConfig
+                activeScreenEvents = screenEvents
+                debugReportSessionStartNs = SystemClock.elapsedRealtimeNanos().takeIf { generateReport }
+                if (liveDebugging || generateReport) {
+                    debuggingListener.onSessionStarted(
+                        scenario = scenario,
+                        counters = counters,
+                        generateLiveEvents = liveDebugging,
+                        generateReport = generateReport,
+                        events = screenEvents + triggerEvents,
+                    )
+                    debugSessionStarted = true
+                }
+                activeDebugReportTimingListener = debugReportTimingListener.takeIf { generateReport }
+
+                lateinit var runner: SemanticEventLoopRunner
+                val processor = ScenarioProcessor(
+                    processingTag = appComponentsProvider.originalAppId,
+                    imageDetector = ZeroCaptureGuardImageDetector,
+                    scalingManager = scalingManager,
+                    randomize = scenario.randomize,
+                    screenEvents = screenEvents,
+                    triggerEvents = triggerEvents,
+                    counters = counters,
+                    bitmapSupplier = { _, _, _ -> null },
+                    androidExecutor = actionExecutor,
+                    unblockWorkaroundEnabled = settingsRepository.isInputBlockWorkaroundEnabled(),
+                    onStopRequested = { stopDetection() },
+                    onScreenshotRateLimitExceeded = { stopDetection() },
+                    progressListener = if (liveDebugging || generateReport) debuggingListener else null,
+                    debugReportTimingListener = activeDebugReportTimingListener,
+                    reportSessionStartNs = debugReportSessionStartNs,
+                    canDispatchGesture = {
+                        _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
+                            appliedGeometryRevision == geometryRevision.get() &&
+                            displayConfigManager.isDisplayRotationCurrent()
+                    },
+                    canDispatchFixedGesture = {
+                        _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
+                            displayConfigManager.isDisplayRotationCurrent()
+                    },
+                    onBroadcastReceived = { runner.signal(SemanticTriggerReason.BROADCAST_RECEIVED) },
+                )
+                scenarioProcessor = processor
+                runner = SemanticEventLoopRunner(
+                    treeProvider = treeProvider,
+                    budget = budget,
+                    nextTimerDeadlineMs = { processor.processingState.getNextTimerEndMs() },
+                    nextCooldownDeadlineMs = { processor.processingState.getNextCooldownEndMs() },
+                    elapsedRealtimeMs = SystemClock::elapsedRealtime,
+                    onEvaluate = { reason ->
+                        if (reason == SemanticTriggerReason.GEOMETRY_CHANGED) {
+                            processor.onCaptureGeometryChanged()
+                        }
+                        val currentDisplay = displayConfigManager.displayConfig
+                        val rev = geometryRevision.get()
+                        appliedGeometryRevision = rev
+                        val snapshot = treeProvider.captureSnapshot(
+                            geometryRevision = rev,
+                            displayWidth = currentDisplay.sizePx.x,
+                            displayHeight = currentDisplay.sizePx.y,
+                            budget = budget,
+                        )
+                        val liveRev = geometryRevision.get()
+                        val fallback = processor.processSemantic(snapshot, liveRev, budget)
+                        if (fallback != null) SemanticLoopAction.Fallback(fallback)
+                        else SemanticLoopAction.Continue
+                    },
+                    onFallbackRequired = { reason ->
+                        _lastSemanticFallbackReason.value = reason
+                        onFallbackRequired?.invoke(reason)
+                        stopDetection()
+                    },
+                )
+                semanticLoopRunner = runner
+
+                currentCoroutineContext().ensureActive()
+                processor.onScenarioStart(context)
+                if (_state.value == DetectorState.STARTING_DETECTION &&
+                    !_state.compareAndSet(DetectorState.STARTING_DETECTION, DetectorState.DETECTING)
+                ) return@newProcessingJob
+
+                appliedGeometryRevision = geometryRevision.get()
+                runner.run()
+            }
+            processingJob = setupJob
+            _state.value = DetectorState.STARTING_DETECTION
+            setupJob.start()
+            return true
+        }
+    }
+
+    /**
      * Update the existing virtual display after a geometry change. Capture areas smaller than the device display
      * have no exposed screen origin, so their frame coordinates cannot safely drive screen gestures.
      */
@@ -374,6 +523,12 @@ class DetectorEngine @Inject constructor(
 
             Log.d(TAG, "onScreenGeometryChanged")
             val revision = geometryRevision.incrementAndGet()
+            if (isZeroCaptureMode) {
+                // Keep appliedGeometryRevision behind until the processingScope loop consumes the change,
+                // so in-flight semantic evaluations cannot dispatch gestures against stale coordinates.
+                semanticLoopRunner?.signal(SemanticTriggerReason.GEOMETRY_CHANGED)
+                return
+            }
             orientationChangeJob?.cancel()
             val job = scope.launch(start = CoroutineStart.LAZY) { applyScreenGeometryChange(revision) }
             orientationChangeJob = job
@@ -472,7 +627,25 @@ class DetectorEngine @Inject constructor(
     private suspend fun finishDetectionStop() {
         Log.i(TAG, "stopDetection")
 
+        val wasZeroCapture = isZeroCaptureMode
         releaseProcessingResources()
+        if (wasZeroCapture) {
+            attemptCaptureStep("detach the display listener") {
+                displayConfigManager.removeDisplayGeometryListener(displayGeometryListener)
+            }
+            resetBitmapCache()
+            synchronized(recordingLock) {
+                processingShutdownJob = null
+                isZeroCaptureMode = false
+                semanticLoopRunner = null
+                val stoppedScope = processingScope
+                processingScope = null
+                _state.compareAndSet(DetectorState.STOPPING_DETECTION, DetectorState.CREATED)
+                stoppedScope?.cancel()
+            }
+            return
+        }
+
         val displayRestored = !isRecordingStopPending && attemptCaptureStep("restore capture size") {
             displayRecorder.resizeDisplay(displayConfigManager.displayConfig)
         }
@@ -537,6 +710,7 @@ class DetectorEngine @Inject constructor(
     private suspend fun releaseProcessingResources() {
         processingJob?.cancelAndJoin()
         processingJob = null
+        semanticLoopRunner = null
         attemptCaptureStep("close the image detector") { imageDetector?.close() }
         imageDetector = null
         attemptCaptureStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }

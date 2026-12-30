@@ -25,6 +25,7 @@ interface ICooldownsState {
     fun startCooldownIfNeeded(screenEvent: ScreenEvent)
     fun removeCooldown(screenEvent: ScreenEvent)
     fun isCooldownRunning(screenEvent: ScreenEvent): Boolean
+    fun getNextCooldownEndMs(): Long?
 }
 
 internal class CooldownsState(
@@ -51,6 +52,21 @@ internal class CooldownsState(
 
         activeCooldowns.remove(screenEvent.id)
         return false // Cooldown has ended
+    }
+
+    override fun getNextCooldownEndMs(): Long? {
+        val now = elapsedTimeMs()
+        val iterator = activeCooldowns.entries.iterator()
+        var earliest: Long? = null
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now >= entry.value) {
+                iterator.remove()
+            } else if (earliest == null || entry.value < earliest) {
+                earliest = entry.value
+            }
+        }
+        return earliest
     }
 
 }
