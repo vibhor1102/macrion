@@ -34,7 +34,9 @@ namespace smartautoclicker {
         cv::Mat grayMat;
         cv::Mat colorMat;
         cv::Scalar hsvMean;
+        cv::Vec4b uniformPixel;
         bool flatTemplate = false;
+        bool uniformRgba = false;
         int width = 0;
         int height = 0;
         size_t byteSize = 0;
@@ -50,10 +52,24 @@ namespace smartautoclicker {
                 int targetWidth,
                 int targetHeight);
 
+        /**
+         * Opt-in compact preparation for single-tier native template ownership:
+         * - Avoids cloning [input] when dimensions already match target size.
+         * - Computes the exact HSV mean row-by-row (eliminating 6 B/px transient RGB+HSV buffers).
+         * - Stores truly uniform-RGBA flat templates as a 4-byte scalar with zero Mat payload.
+         */
+        [[nodiscard]] static PreparedConditionData prepareFromMatCompact(
+                const cv::Mat& input,
+                int targetWidth,
+                int targetHeight);
+
         void loadPrepared(const PreparedConditionData& prepared);
+        void reset();
 
         [[nodiscard]] bool hasPreparedMetadata() const { return preparedMetadataValid; }
         [[nodiscard]] bool isPreparedFlat() const { return preparedFlatTemplate; }
+        [[nodiscard]] bool isPreparedUniformRgba() const { return preparedUniformRgba; }
+        [[nodiscard]] cv::Vec4b getPreparedUniformPixel() const { return preparedUniformPixel; }
         [[nodiscard]] cv::Scalar getPreparedHsvMean() const { return preparedHsvMean; }
         [[nodiscard]] cv::Rect getEffectiveRoi() const;
 
@@ -61,6 +77,10 @@ namespace smartautoclicker {
         cv::Mat resizedColorMat;
         bool preparedMetadataValid = false;
         bool preparedFlatTemplate = false;
+        bool preparedUniformRgba = false;
+        cv::Vec4b preparedUniformPixel;
+        int preparedWidth = 0;
+        int preparedHeight = 0;
         cv::Scalar preparedHsvMean;
     };
 }

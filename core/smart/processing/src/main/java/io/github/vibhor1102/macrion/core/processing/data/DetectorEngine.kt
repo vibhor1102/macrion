@@ -93,6 +93,20 @@ class DetectorEngine @Inject constructor(
     private val debugReportTimingListener: DebugReportTimingListener,
     private val ocrModelsRepository: OCRModelsRepository,
 ) {
+    /**
+     * Opt-in single-tier native template ownership mode (false by default).
+     * Kept outside the Hilt `@Inject` constructor so DI bindings remain untouched.
+     */
+    @Volatile
+    private var singleTierTemplateMemory: Boolean = false
+
+    fun setSingleTierTemplateMemory(enabled: Boolean) {
+        singleTierTemplateMemory = enabled
+        bitmapRepository.setTrimIdleUiCache(enabled)
+        synchronized(recordingLock) {
+            imageDetector?.setSingleTierTemplateMemory(enabled)
+        }
+    }
 
     private val _screenshotRateLimitError = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     val screenshotRateLimitError: SharedFlow<Int> = _screenshotRateLimitError
@@ -321,6 +335,7 @@ class DetectorEngine @Inject constructor(
                 activeDebugReportTimingListener = debugReportTimingListener.takeIf { generateReport }
 
                 // Instantiate the processor and initialize its detection state.
+                val useSingleTier = singleTierTemplateMemory && detector.supportsPreparedTemplateCache()
                 scenarioProcessor = ScenarioProcessor(
                     processingTag = appComponentsProvider.originalAppId,
                     imageDetector = detector,
@@ -330,6 +345,11 @@ class DetectorEngine @Inject constructor(
                     triggerEvents = triggerEvents,
                     counters = counters,
                     bitmapSupplier = bitmapRepository::getImageConditionBitmap,
+                    uncachedBitmapLoader = if (useSingleTier) {
+                        { path, width, height, block ->
+                            bitmapRepository.withUncachedConditionBitmap(path, width, height, block)
+                        }
+                    } else null,
                     androidExecutor = actionExecutor,
                     unblockWorkaroundEnabled = settingsRepository.isInputBlockWorkaroundEnabled(),
                     onStopRequested = { stopDetection() },
@@ -650,18 +670,35 @@ class DetectorEngine @Inject constructor(
     ) {
         val screenBytes2x = 2 * scaledScreenSize.x.toArgbBytes(scaledScreenSize.y).roundUpToKiBBytes()
         if (detector?.supportsPreparedTemplateCache() == true) {
-            val nativeNeededBytes = computeNativePreparedTemplateBytes(screenEvents)
-            val nativeBudgetBytes = nativeNeededBytes.coerceAtMost(totalSafeBudgetBytes / 2L)
-            val javaMaxBytes = (totalSafeBudgetBytes - nativeBudgetBytes).coerceAtLeast(1024L)
-            detector.setTemplateCacheMaxBytes(nativeBudgetBytes)
-            bitmapRepository.resizeCacheForDetection(screenBytes2x, javaMaxBytes)
+            if (singleTierTemplateMemory) {
+                detector.setSingleTierTemplateMemory(true)
+                bitmapRepository.setTrimIdleUiCache(true)
+                val nativeNeededBytes = computeNativePreparedTemplateBytes(screenEvents, compactSingleTier = true)
+                val javaMaxBytes = screenBytes2x.coerceIn(1024L, (totalSafeBudgetBytes / 2L).coerceAtLeast(1024L))
+                val maxNativeBudgetBytes = (totalSafeBudgetBytes - javaMaxBytes).coerceAtLeast(0L)
+                val nativeBudgetBytes = nativeNeededBytes.coerceAtMost(maxNativeBudgetBytes)
+                detector.setTemplateCacheMaxBytes(nativeBudgetBytes)
+                bitmapRepository.resizeCacheForDetection(screenBytes2x, javaMaxBytes)
+            } else {
+                detector.setSingleTierTemplateMemory(false)
+                bitmapRepository.setTrimIdleUiCache(false)
+                val nativeNeededBytes = computeNativePreparedTemplateBytes(screenEvents, compactSingleTier = false)
+                val nativeBudgetBytes = nativeNeededBytes.coerceAtMost(totalSafeBudgetBytes / 2L)
+                val javaMaxBytes = (totalSafeBudgetBytes - nativeBudgetBytes).coerceAtLeast(1024L)
+                detector.setTemplateCacheMaxBytes(nativeBudgetBytes)
+                bitmapRepository.resizeCacheForDetection(screenBytes2x, javaMaxBytes)
+            }
         } else {
             bitmapRepository.resizeCacheForDetection(computeDetectionBitmapsBytes(scaledScreenSize, screenEvents))
         }
     }
 
-    private fun computeNativePreparedTemplateBytes(screenEvents: List<ScreenEvent>): Long =
-        screenEvents
+    private fun computeNativePreparedTemplateBytes(
+        screenEvents: List<ScreenEvent>,
+        compactSingleTier: Boolean,
+    ): Long {
+        val bytesPerPixel = if (compactSingleTier) 1L else 5L
+        return screenEvents
             .flatMap { event -> event.conditions }
             .filterIsInstance<ScreenCondition.Image>()
             .mapNotNull { condition ->
@@ -669,12 +706,14 @@ class DetectorEngine @Inject constructor(
                         as? ScreenConditionScalingInfo.Image)?.imageArea ?: return@mapNotNull null
                 if (imageArea.width() <= 0 || imageArea.height() <= 0) return@mapNotNull null
                 val key = "${condition.path}|${condition.area.width()}x${condition.area.height()}|${imageArea.width()}x${imageArea.height()}"
-                // Budget both 1-byte grayMat and 4-byte colorMat so even all-flat scenarios fit without eviction.
-                val flatSafeBytes = imageArea.width().toLong() * imageArea.height().toLong() * 5L + 256L
-                key to flatSafeBytes
+                // Default budgets 5 B/px (gray+RGBA) for worst-case flat templates.
+                // Single-tier budgets 1 B/px (non-flat gray only; uniform-RGBA flat uses ~128 B scalar).
+                val entryBytes = imageArea.width().toLong() * imageArea.height().toLong() * bytesPerPixel + 256L
+                key to entryBytes
             }
             .distinctBy { it.first }
             .sumOf { it.second }
+    }
 
     /**
      * Size of the bitmaps accessed on each detection loop: all image conditions at their actual power-of-two sampled

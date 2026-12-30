@@ -51,6 +51,7 @@ internal class ConditionsVerifier(
     private val imageDetector: ImageDetector,
     private val scalingManager: ScalingManager,
     private val bitmapSupplier: suspend (String, Int, Int) -> Bitmap?,
+    private val uncachedBitmapLoader: (suspend (String, Int, Int, suspend (Bitmap) -> DetectionResult) -> DetectionResult?)? = null,
     private val progressListener: SmartProcessingListener? = null,
     private val debugReportTimingListener: DebugReportTimingListener? = null,
     private val onBeforeScreenDetection: (() -> Unit)? = null,
@@ -232,26 +233,40 @@ internal class ConditionsVerifier(
             }
         }
 
-        val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
-
-        onBeforeScreenDetection?.invoke()
-        val detection = if (cacheKey != null) {
-            imageDetector.prepareAndDetectImage(
-                cacheKey = cacheKey,
-                conditionBitmap = bitmap,
-                conditionWidth = width,
-                conditionHeight = height,
-                detectionArea = scaling.detectionArea,
-                threshold = condition.threshold,
-            )
+        val detection = if (cacheKey != null && uncachedBitmapLoader != null) {
+            uncachedBitmapLoader.invoke(condition.path, width, height) { bitmap ->
+                onBeforeScreenDetection?.invoke()
+                imageDetector.prepareAndDetectImage(
+                    cacheKey = cacheKey,
+                    conditionBitmap = bitmap,
+                    conditionWidth = width,
+                    conditionHeight = height,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            } ?: return condition.toInvalidConditionResult()
         } else {
-            imageDetector.detectImage(
-                conditionBitmap = bitmap,
-                conditionWidth = width,
-                conditionHeight = height,
-                detectionArea = scaling.detectionArea,
-                threshold = condition.threshold,
-            )
+            val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
+
+            onBeforeScreenDetection?.invoke()
+            if (cacheKey != null) {
+                imageDetector.prepareAndDetectImage(
+                    cacheKey = cacheKey,
+                    conditionBitmap = bitmap,
+                    conditionWidth = width,
+                    conditionHeight = height,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            } else {
+                imageDetector.detectImage(
+                    conditionBitmap = bitmap,
+                    conditionWidth = width,
+                    conditionHeight = height,
+                    detectionArea = scaling.detectionArea,
+                    threshold = condition.threshold,
+                )
+            }
         }
         val result = detection.toConditionResult(condition)
         if (cachedFrameGeneration != null) cachedScreenResults[condition.id] = result
