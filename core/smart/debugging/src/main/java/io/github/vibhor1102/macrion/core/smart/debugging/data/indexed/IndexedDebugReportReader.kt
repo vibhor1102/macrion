@@ -1,0 +1,789 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.core.smart.debugging.data.indexed
+
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_ACTIONS_COMPLETED_AT_NS
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_CONDITIONS
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_COUNTER_CHANGES
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_DETECTED_AT_NS
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_EVENT_STATE_CHANGES
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_FAILED_ACTIONS
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_HAS_INTERRUPTED_COUNT
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FLAG_SCREEN_EVENT
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FOOTER_BODY_SIZE
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.FOOTER_TOTAL_SIZE
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.HEADER_MAGIC
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.HEADER_SIZE
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.MAX_CHUNK_BYTES
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.MAX_COUNT
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.MAX_LIST_PER_RECORD
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.MAX_SECTION_BYTES
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.TRAILER_MAGIC
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.VERSION
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.computeCrc32
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.newReadBuffer
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readByte
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readDouble
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readInt32
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readInt64
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readUtf8String
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readVarInt32
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.readZigZagVarInt64
+import io.github.vibhor1102.macrion.core.smart.debugging.data.indexed.IndexedDebugReportFormat.requireCount
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActionResult
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
+import kotlinx.coroutines.ensureActive
+import java.io.Closeable
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+
+/**
+ * Random-access reader for the Macrion Indexed Debug Report (MIDR v2) container.
+ *
+ * Provides O(1) footer-seek reads for overview, condition timings, and per-event summaries;
+ * chunk-skipping paginated/filtered occurrence reads; and O(checkpointInterval) state replay
+ * for any occurrence index.
+ */
+internal class IndexedDebugReportReader private constructor(
+    private val raf: RandomAccessFile,
+    private val fileLength: Long,
+    val footer: IndexedReportFooter,
+) : Closeable {
+
+    private val stringDict: Array<String> by lazy { parseStringDict() }
+    private val chunkIndex: List<ChunkIndexEntry> by lazy { parseChunkIndex() }
+    private val checkpoints: List<CheckpointEntry> by lazy { parseCheckpointIndex() }
+
+    val totalOccurrences: Int get() = footer.totalOccurrences
+
+    fun readOverview(): DebugReportOverview {
+        val dict = stringDict
+        val buf = readSectionBuffer(footer.overview)
+        val scenarioId = readZigZagVarInt64(buf)
+        val durationMs = readZigZagVarInt64(buf)
+        val frameCount = readZigZagVarInt64(buf)
+        val avgFrameMs = readZigZagVarInt64(buf)
+        val imageFulfilled = readVarInt32(buf)
+        val triggerFulfilled = readVarInt32(buf)
+        val activeDetectionNs = readZigZagVarInt64(buf)
+        val limiterWaitNs = readZigZagVarInt64(buf)
+        val counterCount = requireCount(readVarInt32(buf), MAX_COUNT, "overview counters")
+        val counterNames = LinkedHashSet<String>(counterCount)
+        repeat(counterCount) {
+            counterNames.add(resolveString(dict, readVarInt32(buf)))
+        }
+        val hasInitialEvents = readByte(buf)
+        val initialEvents = when (hasInitialEvents) {
+            0 -> null
+            1 -> {
+                val count = requireCount(readVarInt32(buf), MAX_COUNT, "initial events")
+                List(count) {
+                    val id = readZigZagVarInt64(buf)
+                    val name = readUtf8String(buf)
+                    val priority = when (readByte(buf)) {
+                        0 -> null
+                        1 -> readInt32(buf)
+                        else -> throw CorruptIndexedReportException("Invalid screenPriority tag")
+                    }
+                    val enabled = readBool(buf, "enabledOnStart")
+                    DebugInitialEvent(id, name, priority, enabled)
+                }
+            }
+            else -> throw CorruptIndexedReportException("Invalid initialEvents tag: $hasInitialEvents")
+        }
+        ensureConsumed(buf, "overview")
+        return DebugReportOverview(
+            scenarioId = scenarioId,
+            duration = durationMs.milliseconds,
+            frameCount = frameCount,
+            averageFrameProcessingDuration = avgFrameMs.milliseconds,
+            imageEventFulfilledCount = imageFulfilled,
+            triggerEventFulfilledCount = triggerFulfilled,
+            counterNames = counterNames,
+            activeDetectionDuration = activeDetectionNs.nanoseconds,
+            executionLimiterWaitDuration = limiterWaitNs.nanoseconds,
+            initialEvents = initialEvents,
+        )
+    }
+
+    /** O(1) direct-seek read of aggregate condition timings without scanning any occurrence chunk. */
+    fun readConditionTimings(overview: DebugReportOverview = readOverview()): DebugReportConditionTimings {
+        val buf = readSectionBuffer(footer.conditionProfile)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "condition profile")
+        val profiles = ArrayList<ConditionProfile>(count)
+        repeat(count) {
+            profiles.add(
+                ConditionProfile(
+                    conditionId = readZigZagVarInt64(buf),
+                    checkCount = readZigZagVarInt64(buf),
+                    fulfilledCount = readZigZagVarInt64(buf),
+                    totalDurationNs = readZigZagVarInt64(buf),
+                    minDurationNs = readZigZagVarInt64(buf),
+                    maxDurationNs = readZigZagVarInt64(buf),
+                ),
+            )
+        }
+        ensureConsumed(buf, "condition profile")
+        return DebugReportConditionTimings(overview, profiles)
+    }
+
+    /** O(1) direct-seek read of pre-aggregated per-event occurrence counts. */
+    fun readEventSummaries(): List<DebugReportEventSummary> {
+        val buf = readSectionBuffer(footer.eventSummary)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "event summary")
+        val summaries = ArrayList<DebugReportEventSummary>(count)
+        repeat(count) {
+            summaries.add(
+                DebugReportEventSummary(
+                    eventId = readZigZagVarInt64(buf),
+                    isScreenEvent = readBool(buf, "isScreenEvent"),
+                    occurrenceCount = readZigZagVarInt64(buf),
+                    firstTimestampMs = readZigZagVarInt64(buf),
+                    lastTimestampMs = readZigZagVarInt64(buf),
+                    interruptedCount = readZigZagVarInt64(buf),
+                    failedActionOccurrenceCount = readZigZagVarInt64(buf),
+                ),
+            )
+        }
+        ensureConsumed(buf, "event summary")
+        return summaries
+    }
+
+    fun readInitialCounters(): List<DebugReportCounterInitialValue> {
+        val dict = stringDict
+        val buf = readSectionBuffer(footer.countersInit)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "initial counters")
+        val counters = ArrayList<DebugReportCounterInitialValue>(count)
+        repeat(count) {
+            val name = resolveString(dict, readVarInt32(buf))
+            val value = readDouble(buf)
+            counters.add(DebugReportCounterInitialValue(name, value))
+        }
+        ensureConsumed(buf, "initial counters")
+        return counters
+    }
+
+    /** Read all occurrences (exact parity with legacy [DebugReportActivity]). */
+    fun readActivity(
+        revision: Long = 0L,
+        overview: DebugReportOverview = readOverview(),
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): DebugReportActivity {
+        val dict = stringDict
+        val initialCounters = readInitialCounters()
+        val occurrences = ArrayList<DebugReportEventOccurrence>(footer.totalOccurrences)
+        for (chunk in chunkIndex) {
+            context.ensureActive()
+            val buf = readAndVerifyChunk(chunk)
+            repeat(chunk.recordCount) {
+                occurrences.add(decodeOccurrence(buf, dict))
+            }
+            ensureConsumed(buf, "chunk payload")
+        }
+        if (occurrences.size != footer.totalOccurrences) {
+            throw CorruptIndexedReportException(
+                "Occurrence count mismatch: decoded=${occurrences.size}, footer=${footer.totalOccurrences}",
+            )
+        }
+        return DebugReportActivity(overview, occurrences, initialCounters, revision = revision)
+    }
+
+    /** Read a contiguous page of occurrences `[offset, offset + limit)` by seeking directly to the start chunk. */
+    fun readOccurrenceWindow(
+        offset: Int,
+        limit: Int,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugReportEventOccurrence> {
+        if (offset < 0 || limit <= 0 || offset >= footer.totalOccurrences) return emptyList()
+        val dict = stringDict
+        val endExclusive = (offset.toLong() + limit.toLong()).coerceAtMost(footer.totalOccurrences.toLong()).toInt()
+        val result = ArrayList<DebugReportEventOccurrence>(endExclusive - offset)
+        val startChunkIdx = findChunkForOccurrence(offset)
+        var currentIndex = chunkIndex[startChunkIdx].firstOccurrenceIndex
+
+        for (ci in startChunkIdx until chunkIndex.size) {
+            if (currentIndex >= endExclusive) break
+            context.ensureActive()
+            val chunk = chunkIndex[ci]
+            val buf = readAndVerifyChunk(chunk)
+            repeat(chunk.recordCount) {
+                val occ = decodeOccurrence(buf, dict)
+                if (currentIndex in offset until endExclusive) {
+                    result.add(occ)
+                }
+                currentIndex++
+            }
+            ensureConsumed(buf, "chunk payload")
+        }
+        return result
+    }
+
+    /** Read filtered occurrences using chunk-level timestamp and event-ID skipping. */
+    fun readFilteredOccurrences(
+        filter: DebugReportOccurrenceFilter,
+        limit: Int = Int.MAX_VALUE,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugReportEventOccurrence> {
+        if (limit <= 0 || footer.totalOccurrences == 0) return emptyList()
+        val dict = stringDict
+        val result = ArrayList<DebugReportEventOccurrence>()
+
+        for (chunk in chunkIndex) {
+            if (result.size >= limit) break
+            context.ensureActive()
+            if (!chunkMayMatchFilter(chunk, filter)) continue
+            val buf = readAndVerifyChunk(chunk)
+            repeat(chunk.recordCount) {
+                val occ = decodeOccurrence(buf, dict)
+                if (result.size < limit && filter.matches(occ)) {
+                    result.add(occ)
+                }
+            }
+            ensureConsumed(buf, "chunk payload")
+        }
+        return result
+    }
+
+    /**
+     * Reconstruct exact counter state at [occurrenceIndex] in O(checkpointInterval) work
+     * by jumping to the nearest preceding checkpoint.
+     */
+    fun queryCounterStateAt(
+        occurrenceIndex: Int,
+        overview: DebugReportOverview = readOverview(),
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugEventOccurrenceCounterState> {
+        if (occurrenceIndex < 0 || occurrenceIndex >= footer.totalOccurrences) return emptyList()
+        val dict = stringDict
+        val cp = findCheckpointAtOrBefore(occurrenceIndex)
+        val currentValues = HashMap<String, Double>()
+        for (name in overview.counterNames) {
+            currentValues[name] = 0.0
+        }
+        val previousValues = HashMap<String, Double>()
+
+        val startOccurrenceIndex: Int
+        val startChunkIdx: Int
+        val startOffsetInChunk: Int
+        if (cp != null) {
+            for (i in cp.counterIds.indices) {
+                currentValues[resolveString(dict, cp.counterIds[i])] = cp.counterValues[i]
+            }
+            startOccurrenceIndex = cp.occurrenceIndex
+            startChunkIdx = cp.chunkIndex
+            startOffsetInChunk = cp.offsetInChunk
+        } else {
+            for (init in readInitialCounters()) {
+                currentValues[init.counterName] = init.initialValue
+            }
+            startOccurrenceIndex = 0
+            startChunkIdx = 0
+            startOffsetInChunk = 0
+        }
+
+        var idx = startOccurrenceIndex
+        var firstChunk = true
+        for (ci in startChunkIdx until chunkIndex.size) {
+            if (idx > occurrenceIndex) break
+            context.ensureActive()
+            val chunk = chunkIndex[ci]
+            val buf = readAndVerifyChunk(chunk)
+            if (firstChunk) {
+                if (startOffsetInChunk < 0 || startOffsetInChunk > buf.limit()) {
+                    throw CorruptIndexedReportException("Invalid checkpoint chunk offset: $startOffsetInChunk")
+                }
+                buf.position(startOffsetInChunk)
+                firstChunk = false
+            }
+            while (buf.hasRemaining() && idx <= occurrenceIndex) {
+                val occ = decodeOccurrence(buf, dict)
+                for (change in occ.counterChanges) {
+                    if (idx == occurrenceIndex) {
+                        previousValues.putIfAbsent(change.counterName, change.previousValue)
+                    }
+                    currentValues[change.counterName] = change.newValue
+                }
+                idx++
+            }
+        }
+
+        return currentValues.keys.sorted().map { name ->
+            DebugEventOccurrenceCounterState(
+                counterName = name,
+                currentValue = currentValues.getValue(name),
+                previousValue = previousValues[name],
+            )
+        }
+    }
+
+    /**
+     * Reconstruct exact event state at [occurrenceIndex] in O(checkpointInterval) work
+     * by jumping to the nearest preceding checkpoint.
+     */
+    fun queryEventStateAt(
+        occurrenceIndex: Int,
+        initialEvents: List<DebugInitialEvent>,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): List<DebugEventOccurrenceEventState> {
+        if (occurrenceIndex < 0 || occurrenceIndex >= footer.totalOccurrences) return emptyList()
+        val dict = stringDict
+        val cp = findCheckpointAtOrBefore(occurrenceIndex)
+        val currentValues = initialEvents.associateTo(HashMap(initialEvents.size * 2)) { it.id to it.enabledOnStart }
+        val previousValues = HashMap<Long, Boolean>()
+
+        val startOccurrenceIndex: Int
+        val startChunkIdx: Int
+        val startOffsetInChunk: Int
+        if (cp != null) {
+            for (i in cp.eventIds.indices) {
+                val eventId = cp.eventIds[i]
+                if (currentValues.containsKey(eventId)) {
+                    currentValues[eventId] = cp.eventStates[i]
+                }
+            }
+            startOccurrenceIndex = cp.occurrenceIndex
+            startChunkIdx = cp.chunkIndex
+            startOffsetInChunk = cp.offsetInChunk
+        } else {
+            startOccurrenceIndex = 0
+            startChunkIdx = 0
+            startOffsetInChunk = 0
+        }
+
+        var idx = startOccurrenceIndex
+        var firstChunk = true
+        for (ci in startChunkIdx until chunkIndex.size) {
+            if (idx > occurrenceIndex) break
+            context.ensureActive()
+            val chunk = chunkIndex[ci]
+            val buf = readAndVerifyChunk(chunk)
+            if (firstChunk) {
+                if (startOffsetInChunk < 0 || startOffsetInChunk > buf.limit()) {
+                    throw CorruptIndexedReportException("Invalid checkpoint chunk offset: $startOffsetInChunk")
+                }
+                buf.position(startOffsetInChunk)
+                firstChunk = false
+            }
+            while (buf.hasRemaining() && idx <= occurrenceIndex) {
+                val occ = decodeOccurrence(buf, dict)
+                for (change in occ.eventStateChanges) {
+                    val prev = currentValues[change.eventId] ?: continue
+                    if (idx == occurrenceIndex) previousValues.putIfAbsent(change.eventId, prev)
+                    currentValues[change.eventId] = change.newValue
+                }
+                idx++
+            }
+        }
+
+        val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
+        return (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
+            val current = currentValues.getValue(event.id)
+            val previous = previousValues[event.id]
+            val priority = event.screenPriority
+            if (priority != null) {
+                DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
+            } else {
+                DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
+            }
+        }
+    }
+
+    override fun close() {
+        raf.close()
+    }
+
+    private fun findChunkForOccurrence(occurrenceIndex: Int): Int {
+        var lo = 0
+        var hi = chunkIndex.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val chunk = chunkIndex[mid]
+            val end = chunk.firstOccurrenceIndex + chunk.recordCount
+            when {
+                occurrenceIndex < chunk.firstOccurrenceIndex -> hi = mid - 1
+                occurrenceIndex >= end -> lo = mid + 1
+                else -> return mid
+            }
+        }
+        throw CorruptIndexedReportException("No chunk covers occurrence index $occurrenceIndex")
+    }
+
+    private fun findCheckpointAtOrBefore(occurrenceIndex: Int): CheckpointEntry? {
+        if (checkpoints.isEmpty()) return null
+        var lo = 0
+        var hi = checkpoints.size - 1
+        var best: CheckpointEntry? = null
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val cp = checkpoints[mid]
+            if (cp.occurrenceIndex <= occurrenceIndex) {
+                best = cp
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return best
+    }
+
+    private fun chunkMayMatchFilter(chunk: ChunkIndexEntry, filter: DebugReportOccurrenceFilter): Boolean {
+        if (!filter.includeScreenEvents && !chunk.hasTriggerEvents) return false
+        if (!filter.includeTriggerEvents && !chunk.hasScreenEvents) return false
+        if (filter.minTimestampMs != null && chunk.maxTimestampMs < filter.minTimestampMs) return false
+        if (filter.maxTimestampMs != null && chunk.minTimestampMs > filter.maxTimestampMs) return false
+        val included = filter.includedEventIds
+        if (included != null && !chunk.eventIdsOverflow) {
+            var anyMatch = false
+            for (eventId in chunk.eventIds) {
+                if (eventId in included && eventId !in filter.excludedEventIds) {
+                    anyMatch = true
+                    break
+                }
+            }
+            if (!anyMatch) return false
+        }
+        if (filter.excludedEventIds.isNotEmpty() && !chunk.eventIdsOverflow) {
+            var anyAllowed = false
+            for (eventId in chunk.eventIds) {
+                if (eventId !in filter.excludedEventIds) {
+                    anyAllowed = true
+                    break
+                }
+            }
+            if (!anyAllowed) return false
+        }
+        return true
+    }
+
+    private fun parseStringDict(): Array<String> {
+        val buf = readSectionBuffer(footer.stringDict)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "string dictionary")
+        val dict = Array(count) { readUtf8String(buf) }
+        ensureConsumed(buf, "string dictionary")
+        return dict
+    }
+
+    private fun parseChunkIndex(): List<ChunkIndexEntry> {
+        val buf = readSectionBuffer(footer.chunkIndex)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "chunk index")
+        if (count != footer.totalChunks) {
+            throw CorruptIndexedReportException("Chunk count mismatch: index=$count, footer=${footer.totalChunks}")
+        }
+        val entries = ArrayList<ChunkIndexEntry>(count)
+        repeat(count) {
+            val fileOffset = readInt64(buf)
+            val payloadLength = readInt32(buf)
+            val crc32 = readInt32(buf)
+            if (payloadLength < 0 || payloadLength > MAX_CHUNK_BYTES) {
+                throw CorruptIndexedReportException("Invalid chunk payload length: $payloadLength")
+            }
+            if (fileOffset < HEADER_SIZE || fileOffset + payloadLength + 4L > footer.footerStartOffset) {
+                throw CorruptIndexedReportException("Chunk outside valid file range: offset=$fileOffset len=$payloadLength")
+            }
+            val firstOccIdx = readVarInt32(buf)
+            val recordCount = requireCount(readVarInt32(buf), MAX_COUNT, "chunk recordCount")
+            val minTs = readZigZagVarInt64(buf)
+            val maxTs = readZigZagVarInt64(buf)
+            val flags = readByte(buf)
+            val eventIdCount = requireCount(readVarInt32(buf), IndexedDebugReportFormat.MAX_CHUNK_EVENT_IDS, "chunk eventIds")
+            val eventIds = LongArray(eventIdCount) { readZigZagVarInt64(buf) }
+            entries.add(
+                ChunkIndexEntry(
+                    fileOffset = fileOffset,
+                    payloadLength = payloadLength,
+                    crc32 = crc32,
+                    firstOccurrenceIndex = firstOccIdx,
+                    recordCount = recordCount,
+                    minTimestampMs = minTs,
+                    maxTimestampMs = maxTs,
+                    flags = flags,
+                    eventIds = eventIds,
+                ),
+            )
+        }
+        ensureConsumed(buf, "chunk index")
+        return entries
+    }
+
+    private fun parseCheckpointIndex(): List<CheckpointEntry> {
+        val buf = readSectionBuffer(footer.checkpointIndex)
+        val count = requireCount(readVarInt32(buf), MAX_COUNT, "checkpoint index")
+        if (count != footer.totalCheckpoints) {
+            throw CorruptIndexedReportException("Checkpoint count mismatch: index=$count, footer=${footer.totalCheckpoints}")
+        }
+        val entries = ArrayList<CheckpointEntry>(count)
+        repeat(count) {
+            val occIndex = readVarInt32(buf)
+            val chunkIdx = requireCount(readVarInt32(buf), footer.totalChunks, "checkpoint chunkIndex")
+            val offsetInChunk = readVarInt32(buf)
+            val counterCount = requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "checkpoint counters")
+            val cIds = IntArray(counterCount)
+            val cVals = DoubleArray(counterCount)
+            for (i in 0 until counterCount) {
+                cIds[i] = readVarInt32(buf)
+                cVals[i] = readDouble(buf)
+            }
+            val eventCount = requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "checkpoint events")
+            val eIds = LongArray(eventCount)
+            val eStates = BooleanArray(eventCount)
+            for (i in 0 until eventCount) {
+                eIds[i] = readZigZagVarInt64(buf)
+                eStates[i] = readBool(buf, "checkpoint eventState")
+            }
+            entries.add(CheckpointEntry(occIndex, chunkIdx, offsetInChunk, cIds, cVals, eIds, eStates))
+        }
+        ensureConsumed(buf, "checkpoint index")
+        return entries
+    }
+
+    private fun readAndVerifyChunk(chunk: ChunkIndexEntry): ByteBuffer {
+        if (chunk.fileOffset < HEADER_SIZE || chunk.fileOffset + chunk.payloadLength + 4L > fileLength) {
+            throw CorruptIndexedReportException("Chunk exceeds file bounds")
+        }
+        val bytes = ByteArray(chunk.payloadLength + 4)
+        raf.seek(chunk.fileOffset)
+        raf.readFully(bytes)
+        val actualCrc = computeCrc32(bytes, 0, chunk.payloadLength)
+        val storedCrc = ByteBuffer.wrap(bytes, chunk.payloadLength, 4).int
+        if (actualCrc != storedCrc || storedCrc != chunk.crc32) {
+            throw CorruptIndexedReportException("Chunk CRC32 mismatch at offset ${chunk.fileOffset}")
+        }
+        return newReadBuffer(bytes, 0, chunk.payloadLength)
+    }
+
+    private fun decodeOccurrence(buf: ByteBuffer, dict: Array<String>): DebugReportEventOccurrence {
+        val flags = readByte(buf)
+        val isScreen = (flags and FLAG_SCREEN_EVENT) != 0
+        val eventId = readZigZagVarInt64(buf)
+        val relativeTimestampMs = readZigZagVarInt64(buf)
+        val frameNumber = if (isScreen) readZigZagVarInt64(buf) else 0L
+        val detectedAtNs = if ((flags and FLAG_HAS_DETECTED_AT_NS) != 0) readZigZagVarInt64(buf) else null
+        val actionsCompletedAtNs = if ((flags and FLAG_HAS_ACTIONS_COMPLETED_AT_NS) != 0) readZigZagVarInt64(buf) else null
+        val interruptedCount = if ((flags and FLAG_HAS_INTERRUPTED_COUNT) != 0) readVarInt32(buf) else null
+        val failedActionIndices = if ((flags and FLAG_HAS_FAILED_ACTIONS) != 0) {
+            val count = requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "failedActionIndices")
+            List(count) { readVarInt32(buf) }
+        } else emptyList()
+
+        val conditionCount = if ((flags and FLAG_HAS_CONDITIONS) != 0) {
+            requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "conditions")
+        } else 0
+
+        if (isScreen) {
+            val conditions = if (conditionCount == 0) emptyList() else List(conditionCount) {
+                DebugReportConditionResult.ScreenCondition(
+                    conditionId = readZigZagVarInt64(buf),
+                    isFulFilled = readBool(buf, "screen condition isFulFilled"),
+                    detectionDurationMs = readZigZagVarInt64(buf),
+                    confidenceRate = readDouble(buf),
+                )
+            }
+            val counterChanges = decodeCounterChanges(buf, dict, flags)
+            val eventStateChanges = decodeEventStateChanges(buf, flags)
+            return DebugReportEventOccurrence.ScreenEvent(
+                eventId = eventId,
+                relativeTimestampMs = relativeTimestampMs,
+                detectedAtNs = detectedAtNs,
+                actionsCompletedAtNs = actionsCompletedAtNs,
+                conditionsResults = conditions,
+                counterChanges = counterChanges,
+                eventStateChanges = eventStateChanges,
+                frameNumber = frameNumber,
+                completedActionCountBeforeInterruption = interruptedCount,
+                failedActionIndices = failedActionIndices,
+            )
+        } else {
+            val conditions = if (conditionCount == 0) emptyList() else List(conditionCount) {
+                DebugReportConditionResult.TriggerCondition(
+                    conditionId = readZigZagVarInt64(buf),
+                    isFulFilled = readBool(buf, "trigger condition isFulFilled"),
+                )
+            }
+            val counterChanges = decodeCounterChanges(buf, dict, flags)
+            val eventStateChanges = decodeEventStateChanges(buf, flags)
+            return DebugReportEventOccurrence.TriggerEvent(
+                eventId = eventId,
+                relativeTimestampMs = relativeTimestampMs,
+                detectedAtNs = detectedAtNs,
+                actionsCompletedAtNs = actionsCompletedAtNs,
+                conditionsResults = conditions,
+                counterChanges = counterChanges,
+                eventStateChanges = eventStateChanges,
+                completedActionCountBeforeInterruption = interruptedCount,
+                failedActionIndices = failedActionIndices,
+            )
+        }
+    }
+
+    private fun decodeCounterChanges(
+        buf: ByteBuffer,
+        dict: Array<String>,
+        flags: Int,
+    ): List<DebugReportActionResult.CounterChange> {
+        if ((flags and FLAG_HAS_COUNTER_CHANGES) == 0) return emptyList()
+        val count = requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "counterChanges")
+        return List(count) {
+            DebugReportActionResult.CounterChange(
+                counterName = resolveString(dict, readVarInt32(buf)),
+                previousValue = readDouble(buf),
+                newValue = readDouble(buf),
+            )
+        }
+    }
+
+    private fun decodeEventStateChanges(
+        buf: ByteBuffer,
+        flags: Int,
+    ): List<DebugReportActionResult.EventStateChange> {
+        if ((flags and FLAG_HAS_EVENT_STATE_CHANGES) == 0) return emptyList()
+        val count = requireCount(readVarInt32(buf), MAX_LIST_PER_RECORD, "eventStateChanges")
+        return List(count) {
+            DebugReportActionResult.EventStateChange(
+                eventId = readZigZagVarInt64(buf),
+                newValue = readBool(buf, "eventStateChange newValue"),
+            )
+        }
+    }
+
+    private fun readSectionBuffer(ref: SectionRef): ByteBuffer {
+        if (ref.length < 0 || ref.length > MAX_SECTION_BYTES) {
+            throw CorruptIndexedReportException("Invalid section length: ${ref.length}")
+        }
+        if (ref.offset < HEADER_SIZE || ref.offset + ref.length.toLong() > footer.footerStartOffset) {
+            throw CorruptIndexedReportException("Section out of bounds: offset=${ref.offset} len=${ref.length}")
+        }
+        val bytes = ByteArray(ref.length)
+        raf.seek(ref.offset)
+        raf.readFully(bytes)
+        return newReadBuffer(bytes)
+    }
+
+    private fun resolveString(dict: Array<String>, id: Int): String {
+        if (id < 0 || id >= dict.size) {
+            throw CorruptIndexedReportException("String dictionary ID out of bounds: $id (size=${dict.size})")
+        }
+        return dict[id]
+    }
+
+    private fun readBool(buf: ByteBuffer, label: String): Boolean = when (val v = readByte(buf)) {
+        0 -> false
+        1 -> true
+        else -> throw CorruptIndexedReportException("Invalid boolean byte for $label: $v")
+    }
+
+    private fun ensureConsumed(buf: ByteBuffer, label: String) {
+        if (buf.hasRemaining()) {
+            throw CorruptIndexedReportException("Trailing ${buf.remaining()} bytes in $label")
+        }
+    }
+
+    companion object {
+        fun open(file: File): IndexedDebugReportReader {
+            val raf = RandomAccessFile(file, "r")
+            try {
+                val fileLength = raf.length()
+                if (fileLength < HEADER_SIZE + FOOTER_TOTAL_SIZE) {
+                    throw CorruptIndexedReportException("File too small for MIDR v2 container: $fileLength bytes")
+                }
+
+                // Validate header magic and version
+                val headerBytes = ByteArray(HEADER_SIZE)
+                raf.seek(0)
+                raf.readFully(headerBytes)
+                for (i in HEADER_MAGIC.indices) {
+                    if (headerBytes[i] != HEADER_MAGIC[i]) {
+                        throw CorruptIndexedReportException("Invalid MIDR header magic")
+                    }
+                }
+                val headerBuf = newReadBuffer(headerBytes)
+                headerBuf.position(HEADER_MAGIC.size)
+                val version = headerBuf.short.toInt() and 0xFFFF
+                if (version != VERSION) {
+                    throw CorruptIndexedReportException("Unsupported MIDR version: $version")
+                }
+
+                // Validate footer magic, size, self-offset, and CRC32
+                val footerOffset = fileLength - FOOTER_TOTAL_SIZE
+                val footerBytes = ByteArray(FOOTER_TOTAL_SIZE)
+                raf.seek(footerOffset)
+                raf.readFully(footerBytes)
+                val trailerStart = FOOTER_TOTAL_SIZE - TRAILER_MAGIC.size
+                for (i in TRAILER_MAGIC.indices) {
+                    if (footerBytes[trailerStart + i] != TRAILER_MAGIC[i]) {
+                        throw CorruptIndexedReportException("Invalid MIDR trailer magic")
+                    }
+                }
+                val footerBuf = newReadBuffer(footerBytes)
+                val footerStartOffset = footerBuf.long
+                val countersInit = readRef(footerBuf, footerOffset)
+                val conditionProfile = readRef(footerBuf, footerOffset)
+                val stringDict = readRef(footerBuf, footerOffset)
+                val eventSummary = readRef(footerBuf, footerOffset)
+                val chunkIndex = readRef(footerBuf, footerOffset)
+                val checkpointIndex = readRef(footerBuf, footerOffset)
+                val overview = readRef(footerBuf, footerOffset)
+                val totalOccurrences = requireCount(footerBuf.int, MAX_COUNT, "totalOccurrences")
+                val totalChunks = requireCount(footerBuf.int, MAX_COUNT, "totalChunks")
+                val totalCheckpoints = requireCount(footerBuf.int, MAX_COUNT, "totalCheckpoints")
+                val storedCrc = footerBuf.int
+                val storedFooterSize = footerBuf.int
+
+                if (storedFooterSize != FOOTER_BODY_SIZE) {
+                    throw CorruptIndexedReportException("Invalid footer size: $storedFooterSize")
+                }
+                if (footerStartOffset != footerOffset) {
+                    throw CorruptIndexedReportException(
+                        "Footer offset mismatch: stored=$footerStartOffset, actual=$footerOffset",
+                    )
+                }
+                val actualCrc = computeCrc32(footerBytes, 0, FOOTER_BODY_SIZE)
+                if (actualCrc != storedCrc) {
+                    throw CorruptIndexedReportException("Footer CRC32 mismatch")
+                }
+
+                val footer = IndexedReportFooter(
+                    footerStartOffset = footerStartOffset,
+                    countersInit = countersInit,
+                    conditionProfile = conditionProfile,
+                    stringDict = stringDict,
+                    eventSummary = eventSummary,
+                    chunkIndex = chunkIndex,
+                    checkpointIndex = checkpointIndex,
+                    overview = overview,
+                    totalOccurrences = totalOccurrences,
+                    totalChunks = totalChunks,
+                    totalCheckpoints = totalCheckpoints,
+                )
+                return IndexedDebugReportReader(raf, fileLength, footer)
+            } catch (error: Throwable) {
+                raf.close()
+                throw error
+            }
+        }
+
+        private fun readRef(buf: ByteBuffer, footerStartOffset: Long): SectionRef {
+            val offset = buf.long
+            val length = buf.int
+            if (length < 0 || length > MAX_SECTION_BYTES) {
+                throw CorruptIndexedReportException("Invalid section length: $length")
+            }
+            if (offset < HEADER_SIZE || offset + length.toLong() > footerStartOffset) {
+                throw CorruptIndexedReportException("Section out of bounds: offset=$offset len=$length")
+            }
+            return SectionRef(offset, length)
+        }
+    }
+}
