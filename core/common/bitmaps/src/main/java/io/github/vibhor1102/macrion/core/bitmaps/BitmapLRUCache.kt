@@ -28,8 +28,17 @@ internal sealed interface BitmapCacheKey {
 
 internal class BitmapLRUCache @Inject constructor() : LruCache<BitmapCacheKey, Bitmap>(DEFAULT_CACHE_SIZE_KB) {
 
+    @Volatile
+    private var idleCacheSizeKb: Int = DEFAULT_CACHE_SIZE_KB
+
     override fun sizeOf(key: BitmapCacheKey, bitmap: Bitmap): Int =
         ((bitmap.byteCount.toLong() + 1023) / 1024).toInt()
+
+    fun setTrimIdleUiCache(enabled: Boolean) {
+        idleCacheSizeKb = if (enabled) TRIMMED_IDLE_CACHE_SIZE_KB else DEFAULT_CACHE_SIZE_KB
+    }
+
+    fun getIdleCacheSizeKb(): Int = idleCacheSizeKb
 
     fun resizeForWorkingSet(requiredBytes: Long, maxCacheBytes: Long = MAX_CACHE_SIZE_KB.toLong() * 1024L) {
         val capKb = (maxCacheBytes / 1024L).coerceIn(1L, MAX_CACHE_SIZE_KB.toLong())
@@ -38,7 +47,7 @@ internal class BitmapLRUCache @Inject constructor() : LruCache<BitmapCacheKey, B
     }
 
     fun resetSize() {
-        resize(DEFAULT_CACHE_SIZE_KB)
+        resize(idleCacheSizeKb)
     }
 
     fun putImageConditionBitmap(path: String, width: Int, height: Int, bitmap: Bitmap) {
@@ -70,6 +79,9 @@ private val maxMemoryKb: Long = Runtime.getRuntime().maxMemory() / 1024
 
 /** Cache size when no detection is running, used by the configuration UI. */
 private val DEFAULT_CACHE_SIZE_KB: Int = (maxMemoryKb / 8).toInt()
+/** Opt-in trimmed idle UI cache size (at most 8 MiB or maxMemory/32). */
+private val TRIMMED_IDLE_CACHE_SIZE_KB: Int =
+    minOf(maxMemoryKb / 32, 8L * 1024L).coerceAtLeast(1024L).toInt()
 /** Upper bound for the detection working set, to avoid being an easy target for the low memory killer. */
 private val MAX_CACHE_SIZE_KB: Int = (maxMemoryKb / 4).toInt()
 private const val WORKING_SET_MARGIN = 1.1

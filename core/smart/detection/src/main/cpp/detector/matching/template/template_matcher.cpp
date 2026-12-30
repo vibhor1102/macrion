@@ -22,12 +22,86 @@
 #include "hsv_window_search.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <vector>
 #include "../../../logs/log.h"
 #include "../../../utils/roi.h"
 
 
 using namespace smartautoclicker;
+
+namespace {
+
+/**
+ * Exact TM_SQDIFF score surface for a truly uniform-RGBA flat template without materializing a
+ * 4-channel template Mat. Uses O(screenWidth) uint64_t column sums (no full-screen integral image).
+ */
+void matchUniformRgbaSqdiff(
+        const cv::Mat& screenColor,
+        const cv::Vec4b& pixel,
+        int templateWidth,
+        int templateHeight,
+        cv::Mat& outNormalizedRanks
+) {
+    const int rankRows = screenColor.rows - templateHeight + 1;
+    const int rankCols = screenColor.cols - templateWidth + 1;
+    if (rankRows <= 0 || rankCols <= 0 || templateWidth <= 0 || templateHeight <= 0) {
+        outNormalizedRanks.release();
+        return;
+    }
+
+    const int cols = screenColor.cols;
+    const int p0 = pixel[0];
+    const int p1 = pixel[1];
+    const int p2 = pixel[2];
+    const int p3 = pixel[3];
+
+    auto rowSqDiff = [&](int y, int x) -> uint64_t {
+        const auto* ptr = screenColor.ptr<uint8_t>(y) + static_cast<size_t>(x) * 4u;
+        const int d0 = static_cast<int>(ptr[0]) - p0;
+        const int d1 = static_cast<int>(ptr[1]) - p1;
+        const int d2 = static_cast<int>(ptr[2]) - p2;
+        const int d3 = static_cast<int>(ptr[3]) - p3;
+        return static_cast<uint64_t>(d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3);
+    };
+
+    std::vector<uint64_t> colSums(static_cast<size_t>(cols), 0u);
+    for (int y = 0; y < templateHeight; ++y) {
+        for (int x = 0; x < cols; ++x) {
+            colSums[static_cast<size_t>(x)] += rowSqDiff(y, x);
+        }
+    }
+
+    const double maxError = 255.0 * 255.0
+            * static_cast<double>(templateWidth) * static_cast<double>(templateHeight) * 4.0;
+
+    for (int y = 0; y < rankRows; ++y) {
+        if (y > 0) {
+            const int oldY = y - 1;
+            const int newY = y + templateHeight - 1;
+            for (int x = 0; x < cols; ++x) {
+                colSums[static_cast<size_t>(x)] =
+                        colSums[static_cast<size_t>(x)] + rowSqDiff(newY, x) - rowSqDiff(oldY, x);
+            }
+        }
+
+        uint64_t windowSum = 0;
+        for (int x = 0; x < templateWidth; ++x) {
+            windowSum += colSums[static_cast<size_t>(x)];
+        }
+
+        auto* dstRow = outNormalizedRanks.ptr<float>(y);
+        dstRow[0] = static_cast<float>(1.0 - static_cast<double>(windowSum) / maxError);
+        for (int x = 1; x < rankCols; ++x) {
+            windowSum = windowSum + colSums[static_cast<size_t>(x + templateWidth - 1)]
+                    - colSums[static_cast<size_t>(x - 1)];
+            dstRow[x] = static_cast<float>(1.0 - static_cast<double>(windowSum) / maxError);
+        }
+    }
+}
+
+} // namespace
 
 
 void TemplateMatcher::reset() {
@@ -76,30 +150,41 @@ void TemplateMatcher::matchTemplate(
     }
 
     // Initialize result mat
-    const cv::Mat& conditionGray = condition.getGrayMat();
+    const cv::Size conditionSize = condition.getEffectiveRoi().size();
     cv::Mat newResultsMat = cv::Mat(
-            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
-            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
+            std::max(screenCroppedGrayMat.rows - conditionSize.height + 1, 0),
+            std::max(screenCroppedGrayMat.cols - conditionSize.width + 1, 0),
             CV_32F);
 
+    const bool uniformRgba = condition.hasPreparedMetadata() && condition.isPreparedUniformRgba();
     bool flatTemplate;
     if (condition.hasPreparedMetadata()) {
         flatTemplate = condition.isPreparedFlat();
     } else {
         cv::Scalar mean, deviation;
-        cv::meanStdDev(conditionGray, mean, deviation);
+        cv::meanStdDev(condition.getGrayMat(), mean, deviation);
         flatTemplate = deviation[0] == 0.0;
     }
     try {
-        cv::matchTemplate(
-                flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
-                flatTemplate ? condition.getColorMat() : conditionGray,
-                newResultsMat,
-                flatTemplate ? cv::TM_SQDIFF : cv::TM_CCOEFF_NORMED);
-        if (flatTemplate) {
-            const auto& color = condition.getColorMat();
-            const double maxError = 255.0 * 255.0 * color.total() * color.channels();
-            newResultsMat.convertTo(newResultsMat, CV_32F, -1.0 / maxError, 1.0);
+        if (uniformRgba) {
+            matchUniformRgbaSqdiff(
+                    screenImage.cropColor(detectionArea),
+                    condition.getPreparedUniformPixel(),
+                    conditionSize.width,
+                    conditionSize.height,
+                    newResultsMat);
+        } else {
+            const cv::Mat& conditionGray = condition.getGrayMat();
+            cv::matchTemplate(
+                    flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
+                    flatTemplate ? condition.getColorMat() : conditionGray,
+                    newResultsMat,
+                    flatTemplate ? cv::TM_SQDIFF : cv::TM_CCOEFF_NORMED);
+            if (flatTemplate) {
+                const auto& color = condition.getColorMat();
+                const double maxError = 255.0 * 255.0 * color.total() * color.channels();
+                newResultsMat.convertTo(newResultsMat, CV_32F, -1.0 / maxError, 1.0);
+            }
         }
     } catch (const cv::Exception& e) {
         LOGE("TemplateMatcher", "OpenCV Exception caught: %s", e.what());
@@ -129,7 +214,7 @@ void TemplateMatcher::parseMatchingResult(
         bool flatTemplate,
         const cv::Mat& matchingResult
 ) {
-    const auto size = condition.getGrayMat().size();
+    const auto size = condition.getEffectiveRoi().size();
     const auto color = condition.hasPreparedMetadata() ? condition.getPreparedHsvMean() : condition.getHsvMean();
     const double minimumConfidence = (100.0 - threshold) / 100.0;
     const auto eligible = [&](double rank) {

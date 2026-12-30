@@ -35,12 +35,29 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
     screenImage->processNewData(std::move(screenColorMat), metricsTag);
 }
 
+void Detector::setSingleTierTemplateMemory(bool enabled) {
+    singleTierTemplateMemory = enabled;
+}
+
+bool Detector::isSingleTierTemplateMemoryEnabled() const {
+    return singleTierTemplateMemory;
+}
+
 void Detector::setTemplateCacheMaxBytes(size_t maxBytes) {
     preparedTemplates.setMaxBytes(maxBytes);
 }
 
 void Detector::clearPreparedTemplates() {
     preparedTemplates.clear();
+    conditionImage->reset();
+}
+
+bool Detector::removePreparedTemplate(const std::string& cacheKey) {
+    const bool removed = preparedTemplates.remove(cacheKey);
+    if (removed && singleTierTemplateMemory) {
+        conditionImage->reset();
+    }
+    return removed;
 }
 
 size_t Detector::getPreparedTemplateCacheBytes() const {
@@ -50,6 +67,27 @@ size_t Detector::getPreparedTemplateCacheBytes() const {
 size_t Detector::getPreparedTemplateCacheCount() const {
     return preparedTemplates.size();
 }
+
+size_t Detector::getPreparedTemplateCacheHits() const {
+    return preparedTemplates.hitCount();
+}
+
+size_t Detector::getPreparedTemplateCacheMisses() const {
+    return preparedTemplates.missCount();
+}
+
+size_t Detector::getPreparedTemplateCacheEvictions() const {
+    return preparedTemplates.evictionCount();
+}
+
+namespace {
+struct ScopedConditionReset {
+    ConditionImage* image = nullptr;
+    ~ScopedConditionReset() {
+        if (image) image->reset();
+    }
+};
+} // namespace
 
 TemplateMatchingResult* Detector::detectPreparedImage(
         const std::string& cacheKey,
@@ -64,6 +102,7 @@ TemplateMatchingResult* Detector::detectPreparedImage(
     }
 
     templateMatcher->reset();
+    ScopedConditionReset resetGuard{singleTierTemplateMemory ? conditionImage.get() : nullptr};
     conditionImage->loadPrepared(*cached);
 
     if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
@@ -92,14 +131,14 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
         return templateMatcher->getMatchingResults();
     }
 
-    PreparedConditionData prepared = ConditionImage::prepareFromMat(
-            *conditionMat,
-            targetConditionWidth,
-            targetConditionHeight);
-    if (prepared.grayMat.empty()) {
+    PreparedConditionData prepared = singleTierTemplateMemory
+            ? ConditionImage::prepareFromMatCompact(*conditionMat, targetConditionWidth, targetConditionHeight)
+            : ConditionImage::prepareFromMat(*conditionMat, targetConditionWidth, targetConditionHeight);
+    if (!prepared.uniformRgba && prepared.grayMat.empty()) {
         return templateMatcher->getMatchingResults();
     }
 
+    ScopedConditionReset resetGuard{singleTierTemplateMemory ? conditionImage.get() : nullptr};
     conditionImage->loadPrepared(prepared);
     const size_t entryBytes = prepared.byteSize;
     preparedTemplates.put(cacheKey, std::move(prepared), entryBytes);

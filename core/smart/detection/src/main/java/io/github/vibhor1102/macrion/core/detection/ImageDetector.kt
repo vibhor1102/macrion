@@ -124,11 +124,28 @@ interface ImageDetector : AutoCloseable {
     /** True if this detector supports caching preprocessed condition templates natively. */
     fun supportsPreparedTemplateCache(): Boolean = false
 
+    /**
+     * Opt-in single-tier native template ownership mode (false by default):
+     * enables compact preparation (no 4 B/px clone on matching size, row-by-row HSV mean,
+     * scalar representation for uniform-RGBA flat templates) and releases the last-template
+     * scratch reference immediately after each match call.
+     */
+    fun setSingleTierTemplateMemory(enabled: Boolean) {}
+
     /** Set the maximum byte budget for the native prepared-template cache. */
     fun setTemplateCacheMaxBytes(maxBytes: Long) {}
 
     /** Evict all entries from the native prepared-template cache. */
     fun clearPreparedTemplates() {}
+
+    /** Remove a single entry from the native prepared-template cache. Returns true if removed. */
+    fun removePreparedTemplate(cacheKey: String): Boolean = false
+
+    /** Current accounted byte size of entries in the native prepared-template cache. */
+    fun getPreparedTemplateCacheBytes(): Long = 0L
+
+    /** Current number of entries in the native prepared-template cache. */
+    fun getPreparedTemplateCacheCount(): Int = 0
 
     /**
      * Try detecting a previously prepared template by [cacheKey].

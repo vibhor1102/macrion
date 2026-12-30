@@ -46,6 +46,29 @@ interface BitmapRepository : Dumpable {
     suspend fun getImageConditionBitmap(path: String, width: Int, height: Int) : Bitmap?
 
     /**
+     * Decode a fresh unshared condition bitmap for [block] without inserting it into the JVM LRU cache,
+     * and recycle it immediately after [block] returns or throws.
+     *
+     * Used by the opt-in single-tier native template ownership mode so decoded 4 B/px ARGB bitmaps
+     * never remain duplicated in JVM memory after native preparation.
+     *
+     * Default falls back to [getImageConditionBitmap] without recycling so existing test fakes and
+     * callers remain safe and never recycle shared bitmaps.
+     */
+    suspend fun <R> withUncachedConditionBitmap(
+        path: String,
+        width: Int,
+        height: Int,
+        block: suspend (Bitmap) -> R,
+    ): R? = getImageConditionBitmap(path, width, height)?.let { block(it) }
+
+    /**
+     * Opt-in mode to trim the idle UI bitmap cache when detection stops.
+     * Default is a no-op so existing behavior stays untouched.
+     */
+    fun setTrimIdleUiCache(enabled: Boolean) {}
+
+    /**
      * Get the bitmap for the display recorder
      *
      * @param width the width of the bitmap.

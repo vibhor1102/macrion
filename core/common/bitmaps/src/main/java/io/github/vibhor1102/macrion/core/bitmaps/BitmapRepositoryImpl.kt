@@ -46,6 +46,26 @@ internal class BitmapRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun <R> withUncachedConditionBitmap(
+        path: String,
+        width: Int,
+        height: Int,
+        block: suspend (Bitmap) -> R,
+    ): R? {
+        val bitmap = conditionFiles.withLock {
+            conditionBitmapsDataSource.loadBitmap(path, width, height)
+        } ?: return null
+        return try {
+            block(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    override fun setTrimIdleUiCache(enabled: Boolean) {
+        bitmapLRUCache.setTrimIdleUiCache(enabled)
+    }
+
     override fun getDisplayRecorderBitmap(width: Int, height: Int): Bitmap =
         bitmapLRUCache.getDisplayRecorderBitmapOrDefault(width, height) {
             createBitmap(width, height)

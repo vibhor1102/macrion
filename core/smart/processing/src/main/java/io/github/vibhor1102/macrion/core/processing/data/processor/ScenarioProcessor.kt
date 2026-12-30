@@ -21,6 +21,7 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
@@ -57,6 +58,7 @@ internal class ScenarioProcessor(
     triggerEvents: List<TriggerEvent>,
     counters: List<Counter>,
     private val bitmapSupplier: suspend (String, Int, Int) -> Bitmap?,
+    private val uncachedBitmapLoader: (suspend (String, Int, Int, suspend (Bitmap) -> DetectionResult) -> DetectionResult?)? = null,
     androidExecutor: AndroidActionExecutor,
     unblockWorkaroundEnabled: Boolean = false,
     private val onStopRequested: () -> Unit,
@@ -85,6 +87,7 @@ internal class ScenarioProcessor(
         imageDetector = imageDetector,
         scalingManager = scalingManager,
         bitmapSupplier = bitmapSupplier,
+        uncachedBitmapLoader = uncachedBitmapLoader,
         progressListener = progressListener,
         debugReportTimingListener = debugReportTimingListener,
         onBeforeScreenDetection = { ensureScreenBitmapBound() },

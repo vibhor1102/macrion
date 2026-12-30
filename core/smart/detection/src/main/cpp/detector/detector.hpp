@@ -39,6 +39,7 @@ namespace smartautoclicker {
         std::unique_ptr<ScreenImage> screenImage = std::make_unique<ScreenImage>();
         std::unique_ptr<ConditionImage> conditionImage = std::make_unique<ConditionImage>();
         PreparedTemplateLru<PreparedConditionData> preparedTemplates{0};
+        bool singleTierTemplateMemory = false;
 
         std::unique_ptr<ColorMatcher> colorMatcher = std::make_unique<ColorMatcher>();
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
@@ -51,10 +52,16 @@ namespace smartautoclicker {
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
 
+        void setSingleTierTemplateMemory(bool enabled);
+        [[nodiscard]] bool isSingleTierTemplateMemoryEnabled() const;
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
+        bool removePreparedTemplate(const std::string& cacheKey);
         [[nodiscard]] size_t getPreparedTemplateCacheBytes() const;
         [[nodiscard]] size_t getPreparedTemplateCacheCount() const;
+        [[nodiscard]] size_t getPreparedTemplateCacheHits() const;
+        [[nodiscard]] size_t getPreparedTemplateCacheMisses() const;
+        [[nodiscard]] size_t getPreparedTemplateCacheEvictions() const;
 
         TemplateMatchingResult* detectPreparedImage(
                 const std::string& cacheKey,

@@ -144,6 +144,16 @@ extern "C" {
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
+    JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setSingleTierTemplateMemoryNative(
+            JNIEnv *env,
+            jobject self,
+            jboolean enabled
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return;
+        detector->setSingleTierTemplateMemory(enabled == JNI_TRUE);
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setTemplateCacheMaxBytesNative(
             JNIEnv *env,
             jobject self,
@@ -161,6 +171,36 @@ extern "C" {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return;
         detector->clearPreparedTemplates();
+    }
+
+    JNIEXPORT jboolean JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_removePreparedTemplateNative(
+            JNIEnv *env,
+            jobject self,
+            jstring cacheKey
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector || !cacheKey) return JNI_FALSE;
+        const ScopedUtfChars nativeKey(env, cacheKey);
+        if (!nativeKey.get()) return JNI_FALSE;
+        return detector->removePreparedTemplate(std::string(nativeKey.get())) ? JNI_TRUE : JNI_FALSE;
+    }
+
+    JNIEXPORT jlong JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getPreparedTemplateCacheBytesNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return static_cast<jlong>(detector->getPreparedTemplateCacheBytes());
+    }
+
+    JNIEXPORT jint JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getPreparedTemplateCacheCountNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return 0;
+        return static_cast<jint>(detector->getPreparedTemplateCacheCount());
     }
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectPreparedImageNative(

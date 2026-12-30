@@ -85,6 +85,11 @@ class NativeDetector private constructor() : ImageDetector {
 
     override fun supportsPreparedTemplateCache(): Boolean = true
 
+    override fun setSingleTierTemplateMemory(enabled: Boolean) {
+        if (isClosed) return
+        setSingleTierTemplateMemoryNative(enabled)
+    }
+
     override fun setTemplateCacheMaxBytes(maxBytes: Long) {
         if (isClosed) return
         setTemplateCacheMaxBytesNative(maxBytes.coerceAtLeast(0L))
@@ -93,6 +98,21 @@ class NativeDetector private constructor() : ImageDetector {
     override fun clearPreparedTemplates() {
         if (isClosed) return
         clearPreparedTemplatesNative()
+    }
+
+    override fun removePreparedTemplate(cacheKey: String): Boolean {
+        if (isClosed) return false
+        return removePreparedTemplateNative(cacheKey)
+    }
+
+    override fun getPreparedTemplateCacheBytes(): Long {
+        if (isClosed) return 0L
+        return getPreparedTemplateCacheBytesNative()
+    }
+
+    override fun getPreparedTemplateCacheCount(): Int {
+        if (isClosed) return 0
+        return getPreparedTemplateCacheCountNative()
     }
 
     override fun detectPreparedImage(
@@ -392,9 +412,17 @@ class NativeDetector private constructor() : ImageDetector {
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)
 
+    private external fun setSingleTierTemplateMemoryNative(enabled: Boolean)
+
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun removePreparedTemplateNative(cacheKey: String): Boolean
+
+    private external fun getPreparedTemplateCacheBytesNative(): Long
+
+    private external fun getPreparedTemplateCacheCountNative(): Int
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

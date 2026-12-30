@@ -29,6 +29,9 @@ namespace smartautoclicker {
         [[nodiscard]] size_t maxBytes() const { return maxBytes_; }
         [[nodiscard]] size_t currentBytes() const { return currentBytes_; }
         [[nodiscard]] size_t size() const { return entries_.size(); }
+        [[nodiscard]] size_t hitCount() const { return hitCount_; }
+        [[nodiscard]] size_t missCount() const { return missCount_; }
+        [[nodiscard]] size_t evictionCount() const { return evictionCount_; }
 
         void setMaxBytes(size_t newMaxBytes) {
             maxBytes_ = newMaxBytes;
@@ -41,9 +44,22 @@ namespace smartautoclicker {
             currentBytes_ = 0;
         }
 
+        bool remove(const std::string& key) {
+            auto it = index_.find(key);
+            if (it == index_.end()) return false;
+            currentBytes_ -= it->second->byteSize;
+            entries_.erase(it->second);
+            index_.erase(it);
+            return true;
+        }
+
         const T* get(const std::string& key) {
             auto it = index_.find(key);
-            if (it == index_.end()) return nullptr;
+            if (it == index_.end()) {
+                ++missCount_;
+                return nullptr;
+            }
+            ++hitCount_;
             entries_.splice(entries_.begin(), entries_, it->second);
             return &it->second->value;
         }
@@ -75,11 +91,15 @@ namespace smartautoclicker {
                 currentBytes_ -= lru.byteSize;
                 index_.erase(lru.key);
                 entries_.pop_back();
+                ++evictionCount_;
             }
         }
 
         size_t maxBytes_ = 0;
         size_t currentBytes_ = 0;
+        size_t hitCount_ = 0;
+        size_t missCount_ = 0;
+        size_t evictionCount_ = 0;
         std::list<Entry> entries_;
         std::unordered_map<std::string, typename std::list<Entry>::iterator> index_;
     };
