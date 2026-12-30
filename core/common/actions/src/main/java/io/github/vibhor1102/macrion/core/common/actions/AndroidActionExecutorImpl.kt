@@ -25,6 +25,7 @@ import android.widget.Toast
 
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureDispatchResult
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.common.actions.notification.NotificationRequestExecutor
@@ -109,11 +110,17 @@ internal class AndroidActionExecutorImpl @Inject constructor(
     override suspend fun dispatchGesture(
         gestureDescription: GestureDescription,
         canDispatch: suspend () -> Boolean,
+    ): Boolean = dispatchGestureWithPolicy(gestureDescription, GestureRetryPolicy.DEFAULT, canDispatch)
+
+    override suspend fun dispatchGestureWithPolicy(
+        gestureDescription: GestureDescription,
+        retryPolicy: GestureRetryPolicy,
+        canDispatch: suspend () -> Boolean,
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         val owner = connection
         val service = serviceFor(owner)
         val result = service?.let {
-            gestureExecutor.dispatchGesture(it, gestureDescription) {
+            gestureExecutor.dispatchGesture(it, gestureDescription, retryPolicy) {
                 connection === owner && canDispatch() && connection === owner
             }
         }

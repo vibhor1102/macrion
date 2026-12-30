@@ -200,9 +200,7 @@ class DumbEngine @Inject constructor(
         val execution = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 scenario.repeat {
-                    scenario.dumbActions.forEach { action ->
-                        dumbActionExecutor.executeDumbAction(action, scenario.randomize)
-                    }
+                    dumbActionExecutor.executeDumbActions(scenario.dumbActions, scenario.randomize)
                     dumbActionExecutor.onScenarioLoopFinished()
                 }
             } finally {

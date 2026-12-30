@@ -67,6 +67,7 @@ internal class ScenarioProcessor(
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
     canDispatchFixedGesture: (() -> Boolean)? = null,
+    burstCompilationEnabled: Boolean = false,
 ) {
 
     /** Handle the processing state of the scenario. */
@@ -106,6 +107,7 @@ internal class ScenarioProcessor(
         onScreenshotRateLimitExceeded = onScreenshotRateLimitExceeded,
         canDispatchGesture = canDispatchGesture,
         canDispatchFixedGesture = canDispatchFixedGesture,
+        burstCompilationEnabled = burstCompilationEnabled,
     )
 
     fun onScenarioStart(context: Context) {

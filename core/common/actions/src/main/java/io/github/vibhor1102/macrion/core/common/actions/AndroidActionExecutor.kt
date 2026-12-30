@@ -19,6 +19,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.base.Dumpable
+import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureRetryPolicy
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 
@@ -64,6 +65,18 @@ interface AndroidActionExecutor: Dumpable {
 
     /** Checks readiness after waiting for idle. Returns false if the gesture was skipped. */
     suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean
+
+    /**
+     * Dispatches a gesture with an explicit [retryPolicy].
+     *
+     * Multi-stroke bursts must pass [GestureRetryPolicy.NO_RETRY_AFTER_ACCEPT] so a cancelled burst
+     * is never automatically re-dispatched after earlier strokes may already have landed.
+     */
+    suspend fun dispatchGestureWithPolicy(
+        gestureDescription: GestureDescription,
+        retryPolicy: GestureRetryPolicy,
+        canDispatch: suspend () -> Boolean = { true },
+    ): Boolean = dispatchGesture(gestureDescription, canDispatch)
 
     /**
      * Performs a global action.
