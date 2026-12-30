@@ -26,7 +26,8 @@ import androidx.lifecycle.ViewModel
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.BRIEF_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
@@ -96,7 +97,10 @@ class ClickOffsetViewModel @Inject constructor(
     suspend fun loadPreviewBitmap(condition: ScreenCondition): Bitmap? = withContext(Dispatchers.IO) {
         when (condition) {
             is ScreenCondition.Color -> context.createColorIndicatorDrawable(condition.color)?.toBitmap()
-            is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
+            is ScreenCondition.Image -> bitmapRepository.getConditionPreviewBitmap(
+                condition = condition,
+                maxDimensionPx = BRIEF_CONDITION_PREVIEW_MAX_PX,
+            )
             is ScreenCondition.Number -> ContextCompat.getDrawable(context, UiR.drawable.ic_number_condition)?.toBitmap()
             is ScreenCondition.Text -> ContextCompat.getDrawable(context, UiR.drawable.ic_text_condition)?.toBitmap()
         }

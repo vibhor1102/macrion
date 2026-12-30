@@ -29,7 +29,8 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.BRIEF_CONDITION_PREVIEW_MAX_PX
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionPreviewBitmap
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
@@ -89,7 +90,10 @@ class ScreenConditionsBriefViewModel @Inject constructor(
             if (focusedIndex !in conditionList.indices) return@combine null
 
             val condition = conditionList[focusedIndex]
-            condition to (if (condition is ScreenCondition.Image) bitmapRepository.getConditionBitmap(condition) else null)
+            condition to (if (condition is ScreenCondition.Image) bitmapRepository.getConditionPreviewBitmap(
+                condition = condition,
+                maxDimensionPx = BRIEF_CONDITION_PREVIEW_MAX_PX,
+            ) else null)
         }.flowOn(ioDispatcher).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val conditionVisualization: Flow<ItemBriefDescription?> = focusedCondition.map { focusedCondition ->
