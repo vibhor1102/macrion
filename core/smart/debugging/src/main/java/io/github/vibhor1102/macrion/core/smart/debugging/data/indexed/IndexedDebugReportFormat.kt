@@ -6,6 +6,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.util.zip.CRC32
 
 /** Storage backend for debug reports. Legacy delimited protobuf remains the default. */
@@ -119,6 +121,7 @@ internal object IndexedDebugReportFormat {
     fun decodeZigZag64(value: Long): Long = (value ushr 1) xor -(value and 1L)
 
     fun writeVarInt32(out: ByteArrayOutputStream, value: Int) {
+        require(value >= 0) { "writeVarInt32 requires a non-negative value: $value" }
         var v = value
         while ((v and 0x7F.inv()) != 0) {
             out.write((v and 0x7F) or 0x80)
@@ -159,6 +162,7 @@ internal object IndexedDebugReportFormat {
 
     fun writeUtf8String(out: ByteArrayOutputStream, value: String) {
         val bytes = value.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_STRING_BYTES) { "UTF-8 string exceeds max size: ${bytes.size}" }
         writeVarInt32(out, bytes.size)
         out.write(bytes)
     }
@@ -219,14 +223,30 @@ internal object IndexedDebugReportFormat {
         if (len < 0 || len > MAX_STRING_BYTES || len > buf.remaining()) {
             throw CorruptIndexedReportException("Invalid UTF-8 string length: $len")
         }
-        val bytes = ByteArray(len)
-        buf.get(bytes)
-        return String(bytes, Charsets.UTF_8)
+        val slice = buf.slice().apply { limit(len) }
+        buf.position(buf.position() + len)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(slice)
+                .toString()
+        } catch (error: CharacterCodingException) {
+            throw CorruptIndexedReportException("Malformed UTF-8 string", error)
+        }
     }
 
     fun requireCount(count: Int, max: Int, label: String): Int {
         if (count < 0 || count > max) {
             throw CorruptIndexedReportException("Invalid $label count: $count")
+        }
+        return count
+    }
+
+    fun requireCountInBuffer(count: Int, max: Int, buf: ByteBuffer, label: String): Int {
+        requireCount(count, max, label)
+        if (count > buf.remaining()) {
+            throw CorruptIndexedReportException("Truncated $label: count=$count remaining=${buf.remaining()}")
         }
         return count
     }

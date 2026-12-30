@@ -66,8 +66,10 @@ internal class IndexedDebugReportWriter(
     private val stringToId = LinkedHashMap<String, Int>()
     private val idToString = ArrayList<String>()
 
-    // Initial counter values and condition profiles (written into footer sections)
+    // Initial counter values and condition profiles (first-wins, matching legacy protobuf)
+    private var hasInitialCounters = false
     private val initialCounters = ArrayList<DebugReportCounterInitialValue>()
+    private var hasConditionProfile = false
     private var conditionProfiles: List<ConditionProfile> = emptyList()
 
     // Chunk state
@@ -113,22 +115,29 @@ internal class IndexedDebugReportWriter(
 
     fun writeInitialCounters(counters: List<DebugReportCounterInitialValue>) {
         checkNotFinished()
-        initialCounters.clear()
+        if (hasInitialCounters) return
+        hasInitialCounters = true
+        require(counters.size <= IndexedDebugReportFormat.MAX_COUNT) { "Too many initial counters: ${counters.size}" }
         initialCounters.addAll(counters)
         for (entry in counters) {
-            val id = internString(entry.counterName)
-            currentCounters[id] = entry.initialValue
+            internString(entry.counterName)
         }
     }
 
     fun writeConditionProfile(profiles: List<ConditionProfile>) {
         checkNotFinished()
+        if (hasConditionProfile) return
+        hasConditionProfile = true
+        require(profiles.size <= IndexedDebugReportFormat.MAX_COUNT) { "Too many condition profiles: ${profiles.size}" }
         conditionProfiles = profiles
     }
 
     fun writeOccurrence(occurrence: DebugReportEventOccurrence) {
         checkNotFinished()
 
+        require(totalOccurrences < IndexedDebugReportFormat.MAX_COUNT) {
+            "Total occurrences exceeds max count: ${IndexedDebugReportFormat.MAX_COUNT}"
+        }
         // Capture checkpoint *before* applying this occurrence so replay starts at this exact index.
         if (totalOccurrences % checkpointInterval == 0) {
             checkpoints.add(captureCheckpoint(totalOccurrences, chunkIndex.size, chunkBuffer.size()))
@@ -264,16 +273,17 @@ internal class IndexedDebugReportWriter(
         summary.count++
         if (ts < summary.firstTimestampMs) summary.firstTimestampMs = ts
         if (ts > summary.lastTimestampMs) summary.lastTimestampMs = ts
-        if (occurrence.completedActionCountBeforeInterruption != null) summary.interruptedCount++
+        if (occurrence.completedActionCountBeforeInterruption?.takeIf { it >= 0 } != null) summary.interruptedCount++
         if (occurrence.failedActionIndices.isNotEmpty()) summary.failedActionOccurrenceCount++
     }
 
     private fun encodeOccurrence(occurrence: DebugReportEventOccurrence) {
+        val interruptedCount = occurrence.completedActionCountBeforeInterruption?.takeIf { it >= 0 }
         var flags = 0
         if (occurrence is DebugReportEventOccurrence.ScreenEvent) flags = flags or FLAG_SCREEN_EVENT
         if (occurrence.detectedAtNs != null) flags = flags or FLAG_HAS_DETECTED_AT_NS
         if (occurrence.actionsCompletedAtNs != null) flags = flags or FLAG_HAS_ACTIONS_COMPLETED_AT_NS
-        if (occurrence.completedActionCountBeforeInterruption != null) flags = flags or FLAG_HAS_INTERRUPTED_COUNT
+        if (interruptedCount != null) flags = flags or FLAG_HAS_INTERRUPTED_COUNT
         if (occurrence.failedActionIndices.isNotEmpty()) flags = flags or FLAG_HAS_FAILED_ACTIONS
         if (occurrence.conditionsResults.isNotEmpty()) flags = flags or FLAG_HAS_CONDITIONS
         if (occurrence.counterChanges.isNotEmpty()) flags = flags or FLAG_HAS_COUNTER_CHANGES
@@ -287,11 +297,14 @@ internal class IndexedDebugReportWriter(
         }
         occurrence.detectedAtNs?.let { writeZigZagVarInt64(chunkBuffer, it) }
         occurrence.actionsCompletedAtNs?.let { writeZigZagVarInt64(chunkBuffer, it) }
-        occurrence.completedActionCountBeforeInterruption?.let { writeVarInt32(chunkBuffer, it) }
+        interruptedCount?.let { writeVarInt32(chunkBuffer, it) }
         if (occurrence.failedActionIndices.isNotEmpty()) {
+            require(occurrence.failedActionIndices.size <= IndexedDebugReportFormat.MAX_LIST_PER_RECORD) {
+                "Too many failedActionIndices: ${occurrence.failedActionIndices.size}"
+            }
             writeVarInt32(chunkBuffer, occurrence.failedActionIndices.size)
             for (idx in occurrence.failedActionIndices) {
-                writeVarInt32(chunkBuffer, idx)
+                writeZigZagVarInt64(chunkBuffer, idx.toLong())
             }
         }
         if (occurrence.conditionsResults.isNotEmpty()) {
@@ -330,15 +343,13 @@ internal class IndexedDebugReportWriter(
 
     private fun flushChunk() {
         val payload = chunkBuffer.toByteArray()
+        require(payload.size <= IndexedDebugReportFormat.MAX_CHUNK_BYTES) {
+            "Chunk payload exceeds max size: ${payload.size}"
+        }
         val crc = computeCrc32(payload)
         val fileOffset = bytesWritten
         writeRaw(payload)
-        val crcBytes = ByteArray(4)
-        crcBytes[0] = ((crc ushr 24) and 0xFF).toByte()
-        crcBytes[1] = ((crc ushr 16) and 0xFF).toByte()
-        crcBytes[2] = ((crc ushr 8) and 0xFF).toByte()
-        crcBytes[3] = (crc and 0xFF).toByte()
-        writeRaw(crcBytes)
+        writeCrc32(crc)
 
         chunkIndex.add(
             ChunkIndexEntry(
@@ -489,9 +500,22 @@ internal class IndexedDebugReportWriter(
     }
 
     private fun writeSection(bytes: ByteArray): SectionRef {
+        require(bytes.size <= IndexedDebugReportFormat.MAX_SECTION_BYTES) {
+            "Section exceeds max size: ${bytes.size}"
+        }
         val offset = bytesWritten
         writeRaw(bytes)
+        writeCrc32(computeCrc32(bytes))
         return SectionRef(offset, bytes.size)
+    }
+
+    private fun writeCrc32(crc: Int) {
+        val crcBytes = ByteArray(4)
+        crcBytes[0] = ((crc ushr 24) and 0xFF).toByte()
+        crcBytes[1] = ((crc ushr 16) and 0xFF).toByte()
+        crcBytes[2] = ((crc ushr 8) and 0xFF).toByte()
+        crcBytes[3] = (crc and 0xFF).toByte()
+        writeRaw(crcBytes)
     }
 
     private fun putSectionRef(buf: ByteBuffer, ref: SectionRef) {

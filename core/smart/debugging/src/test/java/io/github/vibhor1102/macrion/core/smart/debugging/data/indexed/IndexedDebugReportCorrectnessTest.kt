@@ -409,6 +409,110 @@ class IndexedDebugReportCorrectnessTest {
         for (value in samples) {
             assertEquals(value, IndexedDebugReportFormat.decodeZigZag64(IndexedDebugReportFormat.encodeZigZag64(value)))
         }
+
+        // writeVarInt32 rejects negative values instead of corrupting the chunk.
+        try {
+            IndexedDebugReportFormat.writeVarInt32(java.io.ByteArrayOutputStream(), -1)
+            fail("Expected IllegalArgumentException for negative varint32")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun metadataSectionCorruptionIsDetectedByPerSectionCrc() = runTest {
+        val dir = tempDir.newFolder("section-crc")
+        val v2 = DebugReportLocalDataSource(dir, DebugReportStorageMode.INDEXED_V2)
+        populateStore(v2, buildFixtureOccurrences(70))
+        val file = dir.resolve("DebugReportMessages.midr")
+        val original = file.readBytes()
+
+        val conditionProfileRef = IndexedDebugReportReader.open(file).use { it.footer.conditionProfile }
+        val tampered = original.copyOf().also {
+            val idx = conditionProfileRef.offset.toInt()
+            it[idx] = (it[idx].toInt() xor 0x01).toByte()
+        }
+        file.writeBytes(tampered)
+
+        IndexedDebugReportReader.open(file).use { reader ->
+            try {
+                reader.readConditionTimings()
+                fail("Expected CorruptIndexedReportException for corrupted conditionProfile section")
+            } catch (_: CorruptIndexedReportException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun negativeInterruptedCountAndExtraInitialCountersMatchLegacy() = runTest {
+        val legacyDir = tempDir.newFolder("parity-edge-legacy")
+        val v2Dir = tempDir.newFolder("parity-edge-v2")
+        val legacy = DebugReportLocalDataSource(legacyDir, DebugReportStorageMode.LEGACY_PROTO)
+        val v2 = DebugReportLocalDataSource(v2Dir, DebugReportStorageMode.INDEXED_V2)
+
+        val extraInit = debugReportMessage {
+            relativeTimestampMs = 0L
+            countersInitMessage = countersInitMessage {
+                initialValues.addAll(
+                    listOf(
+                        counterInitialValues { name = "gold"; initialValue = 10.0 },
+                        counterInitialValues { name = "not_in_overview"; initialValue = 99.0 },
+                    ),
+                )
+            }
+        }
+        val secondInit = debugReportMessage {
+            relativeTimestampMs = 0L
+            countersInitMessage = countersInitMessage {
+                initialValues.add(counterInitialValues { name = "gold"; initialValue = 777.0 })
+            }
+        }
+        val secondProfile = debugReportMessage {
+            relativeTimestampMs = 999L
+            conditionProfileMessage = conditionProfileMessage {
+                entries.add(conditionProfileEntry { conditionId = 999L; checkCount = 999L })
+            }
+        }
+        val edgeOccurrences = listOf(
+            DebugReportEventOccurrence.TriggerEvent(
+                eventId = 201L,
+                relativeTimestampMs = 10L,
+                conditionsResults = emptyList(),
+                counterChanges = emptyList(),
+                eventStateChanges = emptyList(),
+                completedActionCountBeforeInterruption = -3,
+                failedActionIndices = listOf(-1, 2),
+            ),
+        )
+
+        for (store in listOf(legacy, v2)) {
+            assertTrue(store.startReportWrite())
+            assertTrue(store.writeMessageToReport(extraInit))
+            assertTrue(store.writeMessageToReport(secondInit))
+            edgeOccurrences.forEach { assertTrue(store.writeEventOccurrenceToReport(it)) }
+            assertTrue(store.writeMessageToReport(conditionProfile))
+            assertTrue(store.writeMessageToReport(secondProfile))
+            store.stopReportWrite(overview)
+        }
+
+        assertEquals(legacy.readActivity()?.occurrences, v2.readActivity()?.occurrences)
+        assertEquals(legacy.readActivity()?.initialCounters, v2.readActivity()?.initialCounters)
+        assertEquals(legacy.readConditionTimings(), v2.readConditionTimings())
+        assertEquals(legacy.readEventSummaries(), v2.readEventSummaries())
+        assertEquals(legacy.queryCounterStateAt(0), v2.queryCounterStateAt(0))
+    }
+
+    @Test
+    fun strictUtf8RejectsInvalidByteSequence() {
+        val invalid = byteArrayOf(0x02, 0xC3.toByte(), 0x28)
+        val buf = IndexedDebugReportFormat.newReadBuffer(invalid)
+        try {
+            IndexedDebugReportFormat.readUtf8String(buf)
+            fail("Expected CorruptIndexedReportException for invalid UTF-8")
+        } catch (_: CorruptIndexedReportException) {
+            // expected
+        }
     }
 
     private fun assertThrowsCorrupt(file: File) {

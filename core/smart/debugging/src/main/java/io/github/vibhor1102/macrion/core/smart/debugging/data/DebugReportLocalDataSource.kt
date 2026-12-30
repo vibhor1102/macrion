@@ -196,10 +196,22 @@ internal class DebugReportLocalDataSource internal constructor(
                 updateReportAvailability(hasCompletedReport())
             } catch (error: IOException) {
                 Log.e(LOG_TAG, "Cannot finish debug report", error)
-                v2Writer?.close()
+                if (v2Writer != null) indexedFile.safeDelete()
             } catch (error: SecurityException) {
                 Log.e(LOG_TAG, "Cannot publish debug report overview", error)
-                v2Writer?.close()
+                if (v2Writer != null) indexedFile.safeDelete()
+            } catch (error: RuntimeException) {
+                Log.e(LOG_TAG, "Cannot finish debug report", error)
+                if (v2Writer != null) indexedFile.safeDelete()
+            } finally {
+                try {
+                    legacyOutput?.close()
+                } catch (_: IOException) {
+                }
+                try {
+                    v2Writer?.close()
+                } catch (_: IOException) {
+                }
             }
         }
     }

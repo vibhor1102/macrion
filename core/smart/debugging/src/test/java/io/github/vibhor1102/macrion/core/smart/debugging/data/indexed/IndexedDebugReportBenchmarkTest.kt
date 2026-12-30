@@ -174,28 +174,28 @@ class IndexedDebugReportBenchmarkTest {
         assertEquals(legacy.queryCounterStateAt(19_500), v2.queryCounterStateAt(19_500))
         assertEquals(legacy.queryEventStateAt(19_500, initialEvents), v2.queryEventStateAt(19_500, initialEvents))
 
-        val legacyTimingsNs = medianNs(warmup = 1, runs = 3) { legacy.readConditionTimings() }
-        val v2TimingsNs = medianNs(warmup = 2, runs = 7) { v2.readConditionTimings() }
+        val legacyTimingsNs = medianNs(warmup = 2, runs = 5) { legacy.readConditionTimings() }
+        val v2TimingsNs = medianNs(warmup = 2, runs = 5) { v2.readConditionTimings() }
 
-        val legacySummariesNs = medianNs(warmup = 1, runs = 3) { legacy.readEventSummaries() }
-        val v2SummariesNs = medianNs(warmup = 2, runs = 7) { v2.readEventSummaries() }
+        val legacySummariesNs = medianNs(warmup = 2, runs = 5) { legacy.readEventSummaries() }
+        val v2SummariesNs = medianNs(warmup = 2, runs = 5) { v2.readEventSummaries() }
 
-        val legacyWindowNs = medianNs(warmup = 1, runs = 3) { legacy.readOccurrenceWindow(18_000, 50) }
-        val v2WindowNs = medianNs(warmup = 2, runs = 7) { v2.readOccurrenceWindow(18_000, 50) }
+        val legacyWindowNs = medianNs(warmup = 2, runs = 5) { legacy.readOccurrenceWindow(18_000, 50) }
+        val v2WindowNs = medianNs(warmup = 2, runs = 5) { v2.readOccurrenceWindow(18_000, 50) }
 
-        val legacyFilterNs = medianNs(warmup = 1, runs = 3) { legacy.readFilteredOccurrences(timeFilter) }
+        val legacyFilterNs = medianNs(warmup = 2, runs = 5) { legacy.readFilteredOccurrences(timeFilter) }
         val v2FilterNs = medianNs(warmup = 2, runs = 5) { v2.readFilteredOccurrences(timeFilter) }
 
-        val legacyCounterNs = medianNs(warmup = 1, runs = 3) { legacy.queryCounterStateAt(19_500) }
-        val v2CounterNs = medianNs(warmup = 2, runs = 7) { v2.queryCounterStateAt(19_500) }
+        val legacyCounterNs = medianNs(warmup = 2, runs = 5) { legacy.queryCounterStateAt(19_500) }
+        val v2CounterNs = medianNs(warmup = 2, runs = 5) { v2.queryCounterStateAt(19_500) }
 
-        val legacyEventNs = medianNs(warmup = 1, runs = 3) { legacy.queryEventStateAt(19_500, initialEvents) }
-        val v2EventNs = medianNs(warmup = 2, runs = 7) { v2.queryEventStateAt(19_500, initialEvents) }
+        val legacyEventNs = medianNs(warmup = 2, runs = 5) { legacy.queryEventStateAt(19_500, initialEvents) }
+        val v2EventNs = medianNs(warmup = 2, runs = 5) { v2.queryEventStateAt(19_500, initialEvents) }
 
-        val legacyFullReadNs = medianNs(warmup = 1, runs = 3) { legacy.readActivity() }
-        val v2FullReadNs = medianNs(warmup = 1, runs = 3) { v2.readActivity() }
+        val legacyFullReadNs = medianNs(warmup = 2, runs = 5) { legacy.readActivity() }
+        val v2FullReadNs = medianNs(warmup = 2, runs = 5) { v2.readActivity() }
 
-        println("=== MIDR v2 Benchmark (N=$occurrenceCount occurrences) ===")
+        println("=== MIDR v2 Benchmark (N=$occurrenceCount occurrences, cold disk reads, warmup=2 runs=5) ===")
         println(String.format(Locale.US, "Disk size:            legacy=%d bytes, v2=%d bytes (%.2fx smaller)", legacyBytes, v2Bytes, legacyBytes.toDouble() / v2Bytes))
         printRow("Write + publish", legacyWriteNs, v2WriteNs)
         printRow("readConditionTimings", legacyTimingsNs, v2TimingsNs)
