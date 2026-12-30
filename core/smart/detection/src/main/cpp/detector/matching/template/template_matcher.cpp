@@ -67,6 +67,16 @@ void TemplateMatcher::matchTemplate(
         const cv::Rect& detectionArea,
         int threshold
 ) {
+    matchTemplate(screenImage, condition, detectionArea, threshold, nullptr);
+}
+
+void TemplateMatcher::matchTemplate(
+        const ScreenImage& screenImage,
+        const ConditionImage& condition,
+        const cv::Rect& detectionArea,
+        int threshold,
+        exp::LastMatchAnchor* anchor
+) {
 
     // Crop the gray screen image to get only the detection area
     cv::Mat screenCroppedGrayMat = screenImage.cropGray(detectionArea);
@@ -75,12 +85,8 @@ void TemplateMatcher::matchTemplate(
         return;
     }
 
-    // Initialize result mat
     const cv::Mat& conditionGray = condition.getGrayMat();
-    cv::Mat newResultsMat = cv::Mat(
-            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
-            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
-            CV_32F);
+    const int effectiveThreshold = std::max(threshold, 1);
 
     bool flatTemplate;
     if (condition.hasPreparedMetadata()) {
@@ -90,6 +96,50 @@ void TemplateMatcher::matchTemplate(
         cv::meanStdDev(conditionGray, mean, deviation);
         flatTemplate = deviation[0] == 0.0;
     }
+
+    // Experimental anchor + 4x pyramid fast path for non-flat templates.
+    // Falls through to exact full-res matchTemplate + parseMatchingResult on any miss.
+    if (!flatTemplate && experimentalPyramidEnabled) {
+        const cv::Mat screenCroppedColorMat = screenImage.cropColor(detectionArea);
+        if (!screenCroppedColorMat.empty()) {
+            const auto color = condition.hasPreparedMetadata()
+                    ? condition.getPreparedHsvMean()
+                    : condition.getHsvMean();
+            const std::array<double, 3> targetHsv = {color.val[0], color.val[1], color.val[2]};
+            // Reuse the lazy shared full-screen 4x pyramid when searching the entire screen.
+            const cv::Rect screenRoi = screenImage.getRoi();
+            const cv::Mat* sharedGray4x = (detectionArea == screenRoi)
+                    ? &screenImage.getGray4x()
+                    : nullptr;
+            const exp::PyramidMatchResult pyr = exp::matchAnchorAndPyramidInRoi(
+                    screenCroppedColorMat,
+                    screenCroppedGrayMat,
+                    conditionGray,
+                    targetHsv,
+                    detectionArea,
+                    anchor,
+                    effectiveThreshold,
+                    16,
+                    0.25,
+                    8,
+                    sharedGray4x);
+            if (pyr.found) {
+                currentMatchingResult.updateResults(
+                        cv::Rect(detectionArea.x + pyr.x, detectionArea.y + pyr.y,
+                                 conditionGray.cols, conditionGray.rows),
+                        pyr.score);
+                currentMatchingResult.markResultAsDetected();
+                return;
+            }
+        }
+    }
+
+    // Initialize result mat
+    cv::Mat newResultsMat = cv::Mat(
+            std::max(screenCroppedGrayMat.rows - conditionGray.rows + 1, 0),
+            std::max(screenCroppedGrayMat.cols - conditionGray.cols + 1, 0),
+            CV_32F);
+
     try {
         cv::matchTemplate(
                 flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
@@ -114,10 +164,19 @@ void TemplateMatcher::matchTemplate(
 
     // Parse result Mat to check for matching
     try {
-        parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
+        parseMatchingResult(screenImage, condition, detectionArea, effectiveThreshold, flatTemplate, newResultsMat);
     } catch (const std::exception& e) {
         LOGE("TemplateMatcher", "Exception caught in parseMatchingResult: %s", e.what());
         throw;
+    }
+
+    if (anchor != nullptr) {
+        if (currentMatchingResult.isDetected()) {
+            const cv::Rect matched = currentMatchingResult.getResultArea();
+            *anchor = {matched.x, matched.y, true};
+        } else {
+            anchor->valid = false;
+        }
     }
 }
 
