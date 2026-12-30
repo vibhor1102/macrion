@@ -119,8 +119,9 @@ namespace smartautoclicker {
             const uint8_t* row = rgbaData + static_cast<size_t>(boxY + dy) * rgbaRowStrideBytes + xOffset;
             uint32_t rH = 0, rS = 0, rV = 0;
             for (int dx = 0; dx < boxWidth; ++dx) {
+                const size_t pxOff = static_cast<size_t>(dx) * 4u;
                 uint8_t h, s, v;
-                rgbaToHsvPixelExactWithTables(sdiv, hdiv180, row[dx * 4], row[dx * 4 + 1], row[dx * 4 + 2], h, s, v);
+                rgbaToHsvPixelExactWithTables(sdiv, hdiv180, row[pxOff], row[pxOff + 1u], row[pxOff + 2u], h, s, v);
                 rH += h;
                 rS += s;
                 rV += v;
@@ -157,18 +158,14 @@ namespace smartautoclicker {
         std::vector<uint64_t> rowPrefix;
         std::vector<uint8_t> ringBuffer;
         std::vector<int> ringRowIds;
-        std::vector<uint8_t> scratchOldRow;
-        std::vector<uint8_t> scratchNewRow;
-        std::vector<uint8_t> rowHasEligible;
+        std::vector<uint8_t> scratchRow;
 
         size_t capacityBytes() const {
             return candidates.capacity() * sizeof(AdaptiveHsvCandidate)
                     + (colSums.capacity() + rowPrefix.capacity()) * sizeof(uint64_t)
                     + ringBuffer.capacity()
                     + ringRowIds.capacity() * sizeof(int)
-                    + scratchOldRow.capacity()
-                    + scratchNewRow.capacity()
-                    + rowHasEligible.capacity();
+                    + scratchRow.capacity();
         }
     };
 
@@ -189,6 +186,9 @@ namespace smartautoclicker {
          * never drops a float whose double-promoted value strictly exceeds `doubleThresh`.
          */
         inline float safeFloatPreFilterThreshold(double doubleThresh) {
+            if (std::isnan(doubleThresh)) {
+                return std::numeric_limits<float>::infinity();
+            }
             if (!std::isfinite(doubleThresh)) {
                 return doubleThresh > 0.0
                         ? std::numeric_limits<float>::infinity()
@@ -481,11 +481,10 @@ namespace smartautoclicker {
             if (ws.ringBuffer.size() < ringBytes) ws.ringBuffer.resize(ringBytes);
             ws.ringRowIds.assign(static_cast<size_t>(ringSlots), -1);
         } else {
-            if (ws.scratchOldRow.size() < colBufLen) ws.scratchOldRow.resize(colBufLen);
-            if (ws.scratchNewRow.size() < colBufLen) ws.scratchNewRow.resize(colBufLen);
+            if (ws.scratchRow.size() < colBufLen) ws.scratchRow.resize(colBufLen);
         }
 
-        auto getHsvRow = [&](int rowY, bool isOldSlot) -> const uint8_t* {
+        auto getHsvRow = [&](int rowY) -> const uint8_t* {
             if (useRing) {
                 const int slot = rowY % ringSlots;
                 uint8_t* dst = ws.ringBuffer.data() + static_cast<size_t>(slot) * colBufLen;
@@ -497,7 +496,7 @@ namespace smartautoclicker {
                 }
                 return dst;
             } else {
-                uint8_t* dst = isOldSlot ? ws.scratchOldRow.data() : ws.scratchNewRow.data();
+                uint8_t* dst = ws.scratchRow.data();
                 const uint8_t* rgbaRow = rgbaData + static_cast<size_t>(rowY) * rgbaRowStrideBytes;
                 rgbaToHsvRowExact(rgbaRow, imageWidth, dst);
                 ++out.rowsConverted;
@@ -511,23 +510,23 @@ namespace smartautoclicker {
                 // Dead-gap jump: reset and accumulate only [targetY, targetY + th).
                 std::fill(ws.colSums.begin(), ws.colSums.end(), 0u);
                 for (int r = targetY; r < targetY + templateHeight; ++r) {
-                    detail::addRowToColSums(getHsvRow(r, false), colBufLen, ws.colSums.data());
+                    detail::addRowToColSums(getHsvRow(r), colBufLen, ws.colSums.data());
                 }
             } else if ((targetY - colSumsY) * 2 < templateHeight) {
                 // Small advance: slide incrementally. Subtract old rows before fetching new rows
-                // so ring-buffer slot reuse can never alias oldRow and newRow.
+                // so ring-buffer slot reuse and single-row scratch buffer can never alias.
                 const int step = targetY - colSumsY;
                 for (int i = 0; i < step; ++i) {
-                    detail::subRowFromColSums(getHsvRow(colSumsY + i, true), colBufLen, ws.colSums.data());
+                    detail::subRowFromColSums(getHsvRow(colSumsY + i), colBufLen, ws.colSums.data());
                 }
                 for (int i = 0; i < step; ++i) {
-                    detail::addRowToColSums(getHsvRow(colSumsY + templateHeight + i, false), colBufLen, ws.colSums.data());
+                    detail::addRowToColSums(getHsvRow(colSumsY + templateHeight + i), colBufLen, ws.colSums.data());
                 }
             } else {
                 // Large advance within window: fewer touches to rebuild directly from ring/rows.
                 std::fill(ws.colSums.begin(), ws.colSums.end(), 0u);
                 for (int r = targetY; r < targetY + templateHeight; ++r) {
-                    detail::addRowToColSums(getHsvRow(r, false), colBufLen, ws.colSums.data());
+                    detail::addRowToColSums(getHsvRow(r), colBufLen, ws.colSums.data());
                 }
             }
             colSumsY = targetY;

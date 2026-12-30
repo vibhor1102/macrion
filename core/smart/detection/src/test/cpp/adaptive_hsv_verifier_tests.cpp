@@ -87,12 +87,92 @@ void test_special_floats_and_double_boundary() {
     ranks[0] = std::numeric_limits<float>::quiet_NaN();
     ranks[1] = std::numeric_limits<float>::infinity();
     ranks[2] = -std::numeric_limits<float>::infinity();
-    ranks[5 * rw + 10] = 0.8000001f; // strictly > double 0.8
+    ranks[5 * rw + 10] = 0.8f; // promoted double is 0.80000001192... > 0.8
+    auto refExact = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, target, 5, false, 0.8);
+    auto actExact = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, target, 5, false, 0.8, ws);
+    assertSame(refExact, actExact.match, "exact 0.8f vs double 0.8");
+    assert(actExact.match.found && actExact.match.bestX == 10 && actExact.match.bestY == 5);
 
-    auto ref = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, target, 5, false, 0.8);
-    auto act = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, target, 5, false, 0.8, ws);
-    assertSame(ref, act.match, "special floats");
-    assert(act.match.found && act.match.bestX == 10 && act.match.bestY == 5);
+    // -0.0f vs 0.0 minimumConfidence
+    std::vector<float> zeroRanks(rw * rh, -0.0f);
+    auto refZero = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, zeroRanks.data(), rw, rw, rh, target, 5, false, 0.0);
+    auto actZero = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, zeroRanks.data(), rw, rh, rw, target, 5, false, 0.0, ws);
+    assertSame(refZero, actZero.match, "-0.0f vs 0.0");
+
+    // NaN minimumConfidence -> baseline rejects all
+    auto refNan = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, target, 5, false, std::numeric_limits<double>::quiet_NaN());
+    auto actNan = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, target, 5, false, std::numeric_limits<double>::quiet_NaN(), ws);
+    assertSame(refNan, actNan.match, "NaN minConf");
+    assert(!actNan.match.found);
+}
+
+void test_hue_wraparound_and_crossover_boundaries() {
+    AdaptiveHsvWorkspace ws;
+    const int w = 20, h = 10, tw = 4, th = 4;
+    const int rw = w - tw + 1, rh = h - th + 1;
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4, 0);
+    // Pure red at H=0 (RGB 255,0,0) and near-red wrap at (255,0,12) -> H=179
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            size_t o = (static_cast<size_t>(y) * w + x) * 4;
+            rgba[o] = 255;
+            rgba[o + 1] = 0;
+            rgba[o + 2] = (x >= 10) ? 12 : 0;
+            rgba[o + 3] = 255;
+        }
+    }
+    const std::array<double, 3> targetWrap = {179.0, 255.0, 255.0};
+    std::vector<float> ranks(static_cast<size_t>(rw) * rh, 0.0f);
+    ranks[0] = 0.9f;
+    ranks[10] = 0.85f;
+    auto ref = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, targetWrap, 2, false, 0.8);
+    auto act = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, targetWrap, 2, false, 0.8, ws);
+    assertSame(ref, act.match, "hue wraparound");
+    assert(act.match.found && act.match.bestX == 0 && act.match.bestY == 0);
+
+    // Exact sparseLimit crossover: count == 4 stays SPARSE, count == 5 enters DENSE.
+    std::vector<float> crossRanks(static_cast<size_t>(rw) * rh, 0.1f);
+    for (int i = 0; i < 4; ++i) crossRanks[static_cast<size_t>(i) * rw] = 0.9f;
+    auto exactLimit = findBestColorValidCandidateAdaptive(
+            rgba.data(), w * 4, w, h, tw, th, crossRanks.data(), rw, rh, rw, targetWrap, 2, false, 0.8, ws, 4);
+    assert(exactLimit.path == AdaptiveHsvPath::SPARSE_DIRECT);
+    crossRanks[4 * rw] = 0.9f;
+    auto overLimit = findBestColorValidCandidateAdaptive(
+            rgba.data(), w * 4, w, h, tw, th, crossRanks.data(), rw, rh, rw, targetWrap, 2, false, 0.8, ws, 4);
+    assert(overLimit.path == AdaptiveHsvPath::DENSE_DEAD_GAP_RING);
+    assertSame(
+            runBaselineExact(rgba.data(), w * 4, w, h, tw, th, crossRanks.data(), rw, rw, rh, targetWrap, 2, false, 0.8),
+            overLimit.match,
+            "crossover dense");
+}
+
+void test_workspace_reuse_and_dead_gap_savings() {
+    AdaptiveHsvWorkspace ws;
+    // Large image -> small image -> ring >=512 -> small image again
+    {
+        const int w = 64, h = 540, tw = 8, th = 520;
+        const int rw = w - tw + 1, rh = h - th + 1;
+        std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4, 255);
+        std::vector<float> ranks(static_cast<size_t>(rw) * rh, 0.9f);
+        auto res = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, {0.0, 0.0, 255.0}, 1, false, 0.8, ws, 4);
+        assert(res.match.found);
+    }
+    {
+        const int w = 32, h = 200, tw = 4, th = 8;
+        const int rw = w - tw + 1, rh = h - th + 1;
+        std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4, 255);
+        std::vector<float> ranks(static_cast<size_t>(rw) * rh, 0.1f);
+        // Only 2 small bands separated by a huge dead gap.
+        for (int x = 0; x < rw; ++x) {
+            ranks[static_cast<size_t>(10) * rw + x] = 0.9f;
+            ranks[static_cast<size_t>(180) * rw + x] = 0.95f;
+        }
+        auto ref = runBaselineExact(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rw, rh, {0.0, 0.0, 255.0}, 1, false, 0.8);
+        auto act = findBestColorValidCandidateAdaptive(rgba.data(), w * 4, w, h, tw, th, ranks.data(), rw, rh, rw, {0.0, 0.0, 255.0}, 1, false, 0.8, ws, 4);
+        assertSame(ref, act.match, "workspace reuse dead gap");
+        assert(act.path == AdaptiveHsvPath::DENSE_DEAD_GAP_RING);
+        assert(act.rowsConverted <= static_cast<size_t>(th * 2 + 2));
+    }
 }
 
 void test_differential_fuzz_sparse_dense_and_gaps() {
@@ -234,6 +314,8 @@ void test_benchmark_summary() {
 int main() {
     test_empty_and_invalid_inputs();
     test_special_floats_and_double_boundary();
+    test_hue_wraparound_and_crossover_boundaries();
+    test_workspace_reuse_and_dead_gap_savings();
     test_differential_fuzz_sparse_dense_and_gaps();
     test_huge_template_fallback_no_ring();
     test_benchmark_summary();
