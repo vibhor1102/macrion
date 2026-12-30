@@ -34,7 +34,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.zip.CRC32
-import java.util.zip.CheckedInputStream
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -78,6 +77,9 @@ internal fun extractSourceZip(
 ) {
     val parent = Files.createDirectories(destination.toPath().toAbsolutePath().parent)
     val staging = Files.createTempDirectory(parent, ".source-extract-")
+    val buffer = ByteArray(64 * 1024)
+    val crc = CRC32()
+    val createdDirs = HashSet<Path>()
     try {
         ZipFile(archive).use { zip ->
             for (entry in zip.entries().asSequence()) {
@@ -91,13 +93,28 @@ internal fun extractSourceZip(
                 if (output == staging || !output.startsWith(staging)) {
                     throw IOException("Invalid source archive output path: ${entry.name}")
                 }
-                Files.createDirectories(output.parent)
-                CheckedInputStream(zip.getInputStream(entry), CRC32()).use { input ->
-                    val bytesWritten = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                        .use { stream -> input.copyTo(stream) }
-                    if (bytesWritten != entry.size || input.checksum.value != entry.crc) {
-                        throw ZipException("Corrupt source archive entry: ${entry.name}")
-                    }
+                val outputParent = output.parent
+                if (createdDirs.add(outputParent)) {
+                    Files.createDirectories(outputParent)
+                }
+                crc.reset()
+                var bytesWritten = 0L
+                zip.getInputStream(entry).use { input ->
+                    Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                        .use { stream ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (read > 0) {
+                                    crc.update(buffer, 0, read)
+                                    stream.write(buffer, 0, read)
+                                    bytesWritten += read
+                                }
+                            }
+                        }
+                }
+                if (bytesWritten != entry.size || crc.value != entry.crc) {
+                    throw ZipException("Corrupt source archive entry: ${entry.name}")
                 }
             }
         }

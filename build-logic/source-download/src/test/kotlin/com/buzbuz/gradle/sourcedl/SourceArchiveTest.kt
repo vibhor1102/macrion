@@ -150,6 +150,25 @@ class SourceArchiveTest {
     }
 
     @Test
+    fun cachedZipIsReusedAndCorruptCacheIsIgnoredAndDeleted() {
+        val gradleHome = directory.newFolder("gradle-home")
+        val cacheFile = sharedSourceArchiveCacheFile(gradleHome, "opencv", "opencv", "4.12.0")
+        val destination = directory.root.resolve("downloaded/opencv-4.12.0.zip")
+
+        cacheFile.parentFile.mkdirs()
+        cacheFile.writeZip("opencv-4.12.0/CMakeLists.txt" to "cmake_minimum_required(VERSION 3.22)")
+        assertTrue(tryReuseCachedZip(cacheFile, destination))
+        assertTrue(destination.isFile)
+        assertEquals(cacheFile.readBytes().toList(), destination.readBytes().toList())
+
+        destination.delete()
+        cacheFile.writeText("corrupt zip bytes")
+        assertFalse(tryReuseCachedZip(cacheFile, destination))
+        assertFalse(cacheFile.exists())
+        assertFalse(destination.exists())
+    }
+
+    @Test
     fun gradleTracksSourceArchiveContentsAndReusesTheConfigurationCache() {
         val project = directory.newFolder("project")
         project.resolve("settings.gradle").writeText("rootProject.name = 'source-fixture'")
