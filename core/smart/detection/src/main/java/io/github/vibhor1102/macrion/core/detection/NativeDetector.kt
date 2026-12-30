@@ -95,6 +95,32 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setTileWaveMode(mode: TileWaveRuntimeMode) {
+        if (isClosed || nativePtr == 0L) return
+        setTileWaveModeNative(mode.nativeValue)
+    }
+
+    override fun getTileWaveMode(): TileWaveRuntimeMode {
+        if (isClosed || nativePtr == 0L) return TileWaveRuntimeMode.BASELINE
+        val raw = getTileWaveModeNative()
+        return TileWaveRuntimeMode.entries.firstOrNull { it.nativeValue == raw } ?: TileWaveRuntimeMode.BASELINE
+    }
+
+    override fun clearTileWaveCache() {
+        if (isClosed || nativePtr == 0L) return
+        clearTileWaveCacheNative()
+    }
+
+    override fun cancelTileWave() {
+        if (isClosed || nativePtr == 0L) return
+        cancelTileWaveNative()
+    }
+
+    override fun resetTileWaveCancel() {
+        if (isClosed || nativePtr == 0L) return
+        resetTileWaveCancelNative()
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -395,6 +421,18 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setTileWaveModeNative(mode: Int)
+
+    private external fun getTileWaveModeNative(): Int
+
+    private external fun clearTileWaveCacheNative()
+
+    private external fun cancelTileWaveNative()
+
+    private external fun resetTileWaveCancelNative()
+
+    private external fun getTileWaveRetainedBytesNative(): Long
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

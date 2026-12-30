@@ -130,6 +130,21 @@ interface ImageDetector : AutoCloseable {
     /** Evict all entries from the native prepared-template cache. */
     fun clearPreparedTemplates() {}
 
+    /** Configure the opt-in Macrion Tile-Wave Runtime mode. Default is [TileWaveRuntimeMode.BASELINE]. */
+    fun setTileWaveMode(mode: TileWaveRuntimeMode) {}
+
+    /** Query the active Macrion Tile-Wave Runtime mode. */
+    fun getTileWaveMode(): TileWaveRuntimeMode = TileWaveRuntimeMode.BASELINE
+
+    /** Clear all retained dirty tiles and outcome cache entries in the Tile-Wave arena. */
+    fun clearTileWaveCache() {}
+
+    /** Request cooperative cancellation of an in-flight Tile-Wave evaluation. */
+    fun cancelTileWave() {}
+
+    /** Reset the cooperative cancellation token before starting a new evaluation. */
+    fun resetTileWaveCancel() {}
+
     /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].
