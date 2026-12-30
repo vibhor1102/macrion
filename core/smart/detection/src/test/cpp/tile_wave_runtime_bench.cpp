@@ -125,8 +125,8 @@ void runUnitAndAdversarialTests() {
         auto cB0 = arena.checkAndUpdateRoi(roiB, 0);
         auto cC0 = arena.checkAndUpdateRoi(roiC, 0);
         CHECK(!cA0.allClean && !cB0.allClean && !cC0.allClean);
-        arena.storeOutcome({0, 1, "a", roiA, 5, 0, 0, false, 1, 0, 0}, {true, true, 1.0, 0.0, 164, 164, 128, 128, 0.0, false, 10, arena.currentStamp()});
-        arena.storeOutcome({0, 2, "c", roiC, 5, 0, 0, false, 1, 0, 0}, {true, true, 1.0, 0.0, 664, 664, 128, 128, 0.0, false, 10, arena.currentStamp()});
+        arena.storeOutcome({0, 1, "a", {0, 0, 0}, roiA, 5, 0, 0, false, 1, 0, 0}, {true, true, 1.0, 0.0, 164, 164, 128, 128, 0.0, false, 10, arena.currentStamp()});
+        arena.storeOutcome({0, 2, "c", {0, 0, 0}, roiC, 5, 0, 0, false, 1, 0, 0}, {true, true, 1.0, 0.0, 664, 664, 128, 128, 0.0, false, 10, arena.currentStamp()});
 
         // Flip 1 single LSB bit inside roiA & roiB overlap (170, 170)
         cv::Mat frame2 = frame.clone();
@@ -139,8 +139,8 @@ void runUnitAndAdversarialTests() {
         CHECK(!cA1.allClean);
         CHECK(!cB1.allClean);
         CHECK(cC1.allClean);
-        CHECK(arena.lookupOutcome({0, 1, "a", roiA, 5, 0, 0, false, 1, 0, 0}, cA1.maxModifiedFrameId) == nullptr);
-        CHECK(arena.lookupOutcome({0, 2, "c", roiC, 5, 0, 0, false, 1, 0, 0}, cC1.maxModifiedFrameId) != nullptr);
+        CHECK(arena.lookupOutcome({0, 1, "a", {0, 0, 0}, roiA, 5, 0, 0, false, 1, 0, 0}, cA1.maxModifiedFrameId) == nullptr);
+        CHECK(arena.lookupOutcome({0, 2, "c", {0, 0, 0}, roiC, 5, 0, 0, false, 1, 0, 0}, cC1.maxModifiedFrameId) != nullptr);
         std::cout << "  [PASS] 1-bit dirty flip invalidates overlapping ROIs, preserves disjoint ROI\n";
     }
 
@@ -149,7 +149,7 @@ void runUnitAndAdversarialTests() {
         TileWaveArena arena;
         CHECK(arena.beginFrame(frame.data, W, H, frame.step, 1));
         const auto s0 = arena.currentStamp();
-        arena.storeOutcome({0, 42, "k", {0, 0, 64, 64}, 5, 0, 0, false, 1, 0, s0.queryRevision},
+        arena.storeOutcome({0, 42, "k", {0, 0, 0}, {0, 0, 64, 64}, 5, 0, 0, false, 1, 0, s0.queryRevision},
                            {true, true, 1.0, 0.0, 32, 32, 64, 64, 0.0, false, 1, s0});
         // Rotate geometry
         cv::Mat rot(W, H, CV_8UC4, cv::Scalar(10, 20, 30, 255));
@@ -201,7 +201,7 @@ void runUnitAndAdversarialTests() {
         bool ok = TileWaveScheduler::execute(arena, TileWaveMode::ExactFull, qs, evs, &tok, evalFn, outRes, outEv, metrics);
         CHECK(!ok && metrics.cancelled);
         // Cancelled image query must NOT have been committed to outcome cache.
-        CHECK(arena.lookupOutcome({1, 2, "i1", {100, 100, 128, 128}, 5, 32, 32, false, 1, 0, arena.currentStamp().queryRevision}, 0) == nullptr);
+        CHECK(arena.lookupOutcome({1, 2, "i1", {0, 0, 0}, {100, 100, 128, 128}, 5, 32, 32, false, 1, 0, arena.currentStamp().queryRevision}, 0) == nullptr);
         std::cout << "  [PASS] Cooperative cancellation aborts cleanly without committing partial cache\n";
     }
 
@@ -212,7 +212,7 @@ void runUnitAndAdversarialTests() {
         CHECK(arena.beginFrame(f0.data, W, H, f0.step, 0));
         auto c0 = arena.checkAndUpdateRoi({100, 100, 64, 64}, 0);
         CHECK(c0.valid && !c0.allClean);
-        arena.storeOutcome({0, 9, "z", {100, 100, 64, 64}, 5, 0, 0, false, 1, 0, 0},
+        arena.storeOutcome({0, 9, "z", {0, 0, 0}, {100, 100, 64, 64}, 5, 0, 0, false, 1, 0, 0},
                            {true, true, 1.0, 0.0, 132, 132, 64, 64, 0.0, false, 0, arena.currentStamp()});
         cv::Mat f1 = frame.clone();
         f1.ptr<uint8_t>(110)[110 * 4] ^= 0xFF;
@@ -220,7 +220,7 @@ void runUnitAndAdversarialTests() {
         arena.advanceFrameCheckFlags();
         auto c1 = arena.checkAndUpdateRoi({100, 100, 64, 64}, 0);
         CHECK(c1.valid && !c1.allClean);
-        CHECK(arena.lookupOutcome({0, 9, "z", {100, 100, 64, 64}, 5, 0, 0, false, 1, 0, 0}, c1.maxModifiedFrameId) == nullptr);
+        CHECK(arena.lookupOutcome({0, 9, "z", {0, 0, 0}, {100, 100, 64, 64}, 5, 0, 0, false, 1, 0, 0}, c1.maxModifiedFrameId) == nullptr);
         std::cout << "  [PASS] Reused caller frameId=0 invalidated by monotonic internal epoch\n";
     }
 
@@ -271,6 +271,42 @@ void runUnitAndAdversarialTests() {
         CHECK(r0->getResultAreaCenterX() == r1->getResultAreaCenterX());
         CHECK(r0->getResultAreaCenterY() == r1->getResultAreaCenterY());
         CHECK(std::abs(r0->getResultConfidence() - r1->getResultConfidence()) < 1e-9);
+        // Check 1g: different targetRgb with same targetDigest/targetKey MUST NOT collide in WaveOutcomeKey
+        {
+            WaveOutcomeKey k1{0, 0, "", {255.0, 0.0, 0.0}, {0, 0, 16, 16}, 5, 0, 0, false, 1, 0, 0};
+            WaveOutcomeKey k2{0, 0, "", {0.0, 255.0, 0.0}, {0, 0, 16, 16}, 5, 0, 0, false, 1, 0, 0};
+            CHECK(!(k1 == k2));
+        }
+        // Check 1h: out-of-bounds queryIndex in event MUST fail closed (return false)
+        {
+            TileWaveArena badArena;
+            CHECK(badArena.beginFrame(frame.data, W, H, frame.step, 1));
+            std::vector<WaveQueryDescriptor> qs = {
+                {WaveQueryType::Color, 1, "c1", {10, 20, 30}, {0, 0, 32, 32}, 5, 0, 0, false, 0},
+            };
+            std::vector<WaveEventDescriptor> evs = {
+                {WaveEventOperator::And, {{0, false}, {99, false}}, false},
+            };
+            std::vector<WaveOutcomeRecord> outRes;
+            std::vector<WaveEventState> outEv;
+            TileWaveMetrics m;
+            CHECK(!TileWaveScheduler::execute(badArena, TileWaveMode::ExactFull, qs, evs, nullptr, nullptr, outRes, outEv, m));
+        }
+        // Check 1i: strideBytes < rowBytes MUST be rejected by OcrPixelVerifiedCropCache
+        {
+            OcrPixelVerifiedCropCache c;
+            uint8_t tinyBuf[16] = {};
+            CHECK(!c.put("latin", tinyBuf, 4, 2, 4, 8, 123ULL, "x", 0.9f));
+        }
+        // Check 1j: endFrame clears valid flag safely
+        {
+            TileWaveArena ea;
+            CHECK(ea.beginFrame(frame.data, W, H, frame.step, 1));
+            CHECK(ea.isFrameValid());
+            ea.endFrame();
+            CHECK(!ea.isFrameValid());
+        }
+        std::cout << "  [PASS] Review regression checks (targetRgb key, OOB queryIndex, stride guard, endFrame)\n";
         std::cout << "  [PASS] Adaptive HSV verifier exact parity on low-contrast decoy (detected="
                   << r1->isDetected() << " center=(" << r1->getResultAreaCenterX() << "," << r1->getResultAreaCenterY() << "))\n";
     }

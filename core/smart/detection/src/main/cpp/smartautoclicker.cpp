@@ -442,6 +442,10 @@ extern "C" {
             jobject self,
             jobject screenBitmap
     ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (detector) {
+            detector->releaseScreenImage();
+        }
         releaseBitmapLock(env, screenBitmap);
     }
 

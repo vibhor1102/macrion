@@ -82,7 +82,9 @@ namespace smartautoclicker {
      *   Wave 2: Demanded IMAGE slots (template matcher / adaptive HSV verifier)
      *   Wave 3: Demanded TEXT/NUMBER slots (only if owning event is STILL undecided)
      *
-     * Cancellation aborts cleanly between slots and NEVER commits partial cache entries.
+     * Cancellation aborts cleanly between slots; it never commits the cancelled slot
+     * or returns a partial batch as valid (earlier completed slots in the same wave
+     * are already valid for the current frame epoch).
      */
     class TileWaveScheduler {
     public:
@@ -125,6 +127,7 @@ namespace smartautoclicker {
                 key.queryType = static_cast<int>(q.type);
                 key.targetDigest = q.targetDigest;
                 key.targetKey = q.targetKey;
+                key.targetRgb = q.targetRgb;
                 key.roi = q.roi;
                 key.threshold = q.threshold;
                 key.targetWidth = q.targetWidth;
@@ -172,7 +175,8 @@ namespace smartautoclicker {
                 eventRemaining[evIdx] = static_cast<int>(ev.conditions.size());
                 for (const WaveConditionRef& ref : ev.conditions) {
                     if (ref.queryIndex < 0 || static_cast<size_t>(ref.queryIndex) >= queries.size()) {
-                        continue;
+                        // Fail closed on invalid condition references.
+                        return false;
                     }
                     const int slotId = queryToSlot[static_cast<size_t>(ref.queryIndex)];
                     slotDemand[slotId]++;
@@ -248,8 +252,7 @@ namespace smartautoclicker {
                 }
             };
 
-            // Reset per-frame tile check flags cleanly before Wave 0.
-            arena.advanceFrameCheckFlags();
+            // Wave 0 uses monotonic arena.currentEpoch() to skip per-tile reset scans.
 
             // --- WAVE 0: Byte-Exact Clean-ROI Cache Resolution ---
             std::vector<TileCheckSummary> slotTileCheck(numSlots);

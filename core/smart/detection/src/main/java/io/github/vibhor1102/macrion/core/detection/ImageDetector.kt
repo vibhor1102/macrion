@@ -145,6 +145,9 @@ interface ImageDetector : AutoCloseable {
     /** Reset the cooperative cancellation token before starting a new evaluation. */
     fun resetTileWaveCancel() {}
 
+    /** Bytes currently retained by the Tile-Wave dirty-tile arena. */
+    fun getTileWaveRetainedBytes(): Long = 0L
+
     /**
      * Try detecting a previously prepared template by [cacheKey].
      * Returns `null` on cache miss so the caller can load the bitmap and call [prepareAndDetectImage].

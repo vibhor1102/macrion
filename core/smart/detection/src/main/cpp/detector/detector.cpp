@@ -48,6 +48,10 @@ void Detector::setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const cha
     }
 }
 
+void Detector::releaseScreenImage() {
+    tileWaveArena.endFrame();
+}
+
 void Detector::setTileWaveMode(TileWaveMode mode) {
     if (tileWaveMode == mode) return;
     tileWaveMode = mode;
@@ -81,12 +85,6 @@ bool Detector::evaluateTileWaveBatch(
     if (colorMat.empty() || colorMat.type() != CV_8UC4) {
         return false;
     }
-    tileWaveArena.beginFrame(
-            colorMat.data,
-            colorMat.cols,
-            colorMat.rows,
-            colorMat.step,
-            screenImage->getFrameId());
 
     auto evaluator = [&](int, const WaveQueryDescriptor& q, TileWaveMode mode) -> WaveOutcomeRecord {
         WaveOutcomeRecord rec{};
@@ -101,7 +99,7 @@ bool Detector::evaluateTileWaveBatch(
                 if (res) {
                     rec.valid = true;
                     rec.detected = res->isDetected();
-                    rec.diff = (1.0 - res->getResultConfidence()) * 255.0;
+                    rec.diff = 1.0 - res->getResultConfidence();
                     rec.centerX = res->getResultAreaCenterX();
                     rec.centerY = res->getResultAreaCenterY();
                     rec.width = q.roi.width;
@@ -162,6 +160,51 @@ bool Detector::evaluateTileWaveBatch(
         }
         return rec;
     };
+
+    // Preserve strict zero-allocation default-OFF Baseline guarantee.
+    if (tileWaveMode == TileWaveMode::Baseline) {
+        outMetrics = TileWaveMetrics{};
+        outMetrics.totalQueries = queries.size();
+        outResults.assign(queries.size(), WaveOutcomeRecord{});
+        outEventStates.assign(events.size(), WaveEventState::Undecided);
+        for (size_t i = 0; i < queries.size(); ++i) {
+            if (tileWaveCancelToken.isCancelled()) {
+                outMetrics.cancelled = true;
+                return false;
+            }
+            outResults[i] = evaluator(static_cast<int>(i), queries[i], TileWaveMode::Baseline);
+        }
+        for (size_t evIdx = 0; evIdx < events.size(); ++evIdx) {
+            const auto& ev = events[evIdx];
+            bool ok = (ev.op == WaveEventOperator::And);
+            for (const auto& ref : ev.conditions) {
+                if (ref.queryIndex < 0 || static_cast<size_t>(ref.queryIndex) >= queries.size()) {
+                    return false;
+                }
+                const bool det = ref.negated
+                        ? !outResults[static_cast<size_t>(ref.queryIndex)].detected
+                        : outResults[static_cast<size_t>(ref.queryIndex)].detected;
+                if (ev.op == WaveEventOperator::And && !det) ok = false;
+                if (ev.op == WaveEventOperator::Or && det) ok = true;
+            }
+            outEventStates[evIdx] = ok ? WaveEventState::Matched : WaveEventState::Rejected;
+        }
+        return true;
+    }
+
+    if (!tileWaveArena.isFrameValid() ||
+        tileWaveArena.frameData() != colorMat.data ||
+        tileWaveArena.frameWidth() != colorMat.cols ||
+        tileWaveArena.frameHeight() != colorMat.rows ||
+        tileWaveArena.frameStrideBytes() != colorMat.step ||
+        tileWaveArena.currentFrameId() != screenImage->getFrameId()) {
+        tileWaveArena.beginFrame(
+                colorMat.data,
+                colorMat.cols,
+                colorMat.rows,
+                colorMat.step,
+                screenImage->getFrameId());
+    }
 
     const bool ok = TileWaveScheduler::execute(
             tileWaveArena,
@@ -247,6 +290,9 @@ TemplateMatchingResult* Detector::prepareAndDetectImage(
     conditionImage->loadPrepared(prepared);
     const size_t entryBytes = prepared.byteSize;
     preparedTemplates.put(cacheKey, std::move(prepared), entryBytes);
+    if (tileWaveMode != TileWaveMode::Baseline) {
+        tileWaveArena.bumpQueryRevision();
+    }
 
     if (!TemplateMatcher::isRoiValidForMatching(screenImage->getRoi(), conditionImage->getEffectiveRoi(), roi)) {
         return templateMatcher->getMatchingResults();

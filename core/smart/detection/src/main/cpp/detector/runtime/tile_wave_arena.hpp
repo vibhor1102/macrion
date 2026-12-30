@@ -111,6 +111,7 @@ namespace smartautoclicker {
         int queryType = 0;          // 0=color, 1=image, 2=text, 3=number
         uint64_t targetDigest = 0;  // color int, template cacheKey hash, text hash, or format
         std::string targetKey;      // exact string key when hash collision must be impossible
+        std::array<double, 3> targetRgb = {0.0, 0.0, 0.0};
         RoiRect roi{};
         int threshold = 0;
         int targetWidth = 0;
@@ -124,6 +125,7 @@ namespace smartautoclicker {
             return queryType == o.queryType &&
                    targetDigest == o.targetDigest &&
                    targetKey == o.targetKey &&
+                   targetRgb == o.targetRgb &&
                    roi == o.roi &&
                    threshold == o.threshold &&
                    targetWidth == o.targetWidth &&
@@ -143,6 +145,9 @@ namespace smartautoclicker {
             };
             mix(k.targetDigest);
             mix(static_cast<uint64_t>(std::hash<std::string>{}(k.targetKey)));
+            mix(static_cast<uint64_t>(std::hash<double>{}(k.targetRgb[0])));
+            mix(static_cast<uint64_t>(std::hash<double>{}(k.targetRgb[1])));
+            mix(static_cast<uint64_t>(std::hash<double>{}(k.targetRgb[2])));
             mix(static_cast<uint64_t>(k.roi.x));
             mix(static_cast<uint64_t>(k.roi.y));
             mix(static_cast<uint64_t>(k.roi.width));
@@ -276,10 +281,16 @@ namespace smartautoclicker {
             return true;
         }
 
+        [[nodiscard]] bool isFrameValid() const {
+            return frameValid_;
+        }
+
         void endFrame() {
             currentData_ = nullptr;
             frameValid_ = false;
-            // Clear color tile cache raw pointer safety is handled on next bind.
+            colorCacheBound_ = false;
+            // Clear raw frame pointer retained by colorTileCache_.
+            colorTileCache_.reset();
         }
 
         /**

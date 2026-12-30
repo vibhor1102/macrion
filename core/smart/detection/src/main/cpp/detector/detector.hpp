@@ -68,6 +68,7 @@ namespace smartautoclicker {
 
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
+        void releaseScreenImage();
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();

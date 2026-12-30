@@ -71,7 +71,9 @@ namespace smartautoclicker {
             mixInt(height);
             mixInt(channels);
             if (!data || width <= 0 || height <= 0 || channels <= 0) return h;
+            if (static_cast<size_t>(width) > (static_cast<size_t>(-1) / static_cast<size_t>(channels))) return h;
             const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(channels);
+            if (strideBytes < rowBytes) return h;
             for (int y = 0; y < height; ++y) {
                 const uint8_t* row = data + static_cast<size_t>(y) * strideBytes;
                 for (size_t i = 0; i < rowBytes; ++i) {
@@ -90,12 +92,13 @@ namespace smartautoclicker {
                 size_t strideBytes,
                 uint64_t digest
         ) {
-            if (!data || width <= 0 || height <= 0 || channels <= 0) return {};
+            if (!data || width <= 0 || height <= 0 || channels <= 0 || maxSingleCropBytes_ == 0) return {};
             const auto it = index_.find(digest);
             if (it == index_.end()) return {};
 
+            if (static_cast<size_t>(width) > maxSingleCropBytes_ / static_cast<size_t>(channels)) return {};
             const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(channels);
-            if (height > 0 && rowBytes > maxSingleCropBytes_ / static_cast<size_t>(height)) return {};
+            if (strideBytes < rowBytes || rowBytes == 0 || static_cast<size_t>(height) > maxSingleCropBytes_ / rowBytes) return {};
             const size_t expectedBytes = rowBytes * static_cast<size_t>(height);
 
             Entry& entry = *it->second;
@@ -136,8 +139,11 @@ namespace smartautoclicker {
                 maxEntries_ == 0 || maxTotalBytes_ == 0 || maxSingleCropBytes_ == 0) {
                 return false;
             }
+            if (static_cast<size_t>(width) > maxSingleCropBytes_ / static_cast<size_t>(channels)) {
+                return false;
+            }
             const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(channels);
-            if (rowBytes == 0 || static_cast<size_t>(height) > maxSingleCropBytes_ / rowBytes) {
+            if (strideBytes < rowBytes || rowBytes == 0 || static_cast<size_t>(height) > maxSingleCropBytes_ / rowBytes) {
                 return false;
             }
             const size_t pixelBytes = rowBytes * static_cast<size_t>(height);

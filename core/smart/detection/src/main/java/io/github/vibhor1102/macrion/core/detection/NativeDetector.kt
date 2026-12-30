@@ -121,6 +121,11 @@ class NativeDetector private constructor() : ImageDetector {
         resetTileWaveCancelNative()
     }
 
+    override fun getTileWaveRetainedBytes(): Long {
+        if (isClosed || nativePtr == 0L) return 0L
+        return getTileWaveRetainedBytesNative()
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
