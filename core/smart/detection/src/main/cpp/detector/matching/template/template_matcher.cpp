@@ -170,27 +170,47 @@ void TemplateMatcher::parseMatchingResult(
     // on 1080x2400 with zero retained screen HSV Mat and zero buffer aliasing.
     const cv::Mat colorCrop = screenImage.cropColor(detectionArea);
     if (colorCrop.empty()) return;
-    cv::Mat rowRgb;
     const std::array<double, 3> conditionHsv = {color.val[0], color.val[1], color.val[2]};
-    const HsvWindowSearchResult search = findBestColorValidCandidateWithRowFiller(
-            [&](int y, uint8_t* dst) {
-                const cv::Mat srcRow = colorCrop.row(y);
-                cv::cvtColor(srcRow, rowRgb, cv::COLOR_RGBA2RGB);
-                cv::Mat dstHsv(1, colorCrop.cols, CV_8UC3, dst);
-                cv::cvtColor(rowRgb, dstHsv, cv::COLOR_RGB2HSV);
-            },
-            colorCrop.cols,
-            colorCrop.rows,
-            size.width,
-            size.height,
-            matchingResult.ptr<float>(0),
-            matchingResult.step / sizeof(float),
-            matchingResult.rows,
-            matchingResult.cols,
-            conditionHsv,
-            threshold,
-            flatTemplate,
-            minimumConfidence);
+    HsvWindowSearchResult search;
+    if (adaptiveHsvVerifierEnabled) {
+        search = findBestColorValidCandidateAdaptive(
+                colorCrop.data,
+                colorCrop.step,
+                colorCrop.cols,
+                colorCrop.rows,
+                size.width,
+                size.height,
+                matchingResult.ptr<float>(0),
+                matchingResult.step / sizeof(float),
+                matchingResult.rows,
+                matchingResult.cols,
+                conditionHsv,
+                threshold,
+                flatTemplate,
+                minimumConfidence,
+                adaptiveHsvWorkspace).match;
+    } else {
+        cv::Mat rowRgb;
+        search = findBestColorValidCandidateWithRowFiller(
+                [&](int y, uint8_t* dst) {
+                    const cv::Mat srcRow = colorCrop.row(y);
+                    cv::cvtColor(srcRow, rowRgb, cv::COLOR_RGBA2RGB);
+                    cv::Mat dstHsv(1, colorCrop.cols, CV_8UC3, dst);
+                    cv::cvtColor(rowRgb, dstHsv, cv::COLOR_RGB2HSV);
+                },
+                colorCrop.cols,
+                colorCrop.rows,
+                size.width,
+                size.height,
+                matchingResult.ptr<float>(0),
+                matchingResult.step / sizeof(float),
+                matchingResult.rows,
+                matchingResult.cols,
+                conditionHsv,
+                threshold,
+                flatTemplate,
+                minimumConfidence);
+    }
     if (search.found) recordMatch({search.bestX, search.bestY}, search.bestRank);
 }
 

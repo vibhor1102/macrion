@@ -49,17 +49,24 @@ add_library( # Sets the name of the library.
         main/cpp/detector/matching/color/color_matcher.hpp
         main/cpp/detector/matching/color/color_matching_result.cpp
         main/cpp/detector/matching/color/color_matching_result.hpp
+        main/cpp/detector/matching/color/color_rgb_tile_cache.hpp
+        main/cpp/detector/matching/template/adaptive_hsv_verifier.hpp
         main/cpp/detector/matching/template/hsv_window_search.hpp
         main/cpp/detector/matching/template/template_matcher.cpp
         main/cpp/detector/matching/template/template_matcher.hpp
         main/cpp/detector/matching/template/template_matching_result.cpp
         main/cpp/detector/matching/template/template_matching_result.hpp
+        main/cpp/detector/matching/text/detection/ocr_fast_text_proposer.hpp
         main/cpp/detector/matching/text/detection/paddle_db_crop.hpp
+        main/cpp/detector/matching/text/detection/paddle_db_fast_path.hpp
         main/cpp/detector/matching/text/detection/paddle_db_input.hpp
         main/cpp/detector/matching/text/detection/paddle_db_padding.hpp
         main/cpp/detector/matching/text/detection/text_detector.cpp
         main/cpp/detector/matching/text/detection/text_detector.hpp
         main/cpp/detector/matching/text/detection/text_detector_result.hpp
+        main/cpp/detector/matching/text/ocr_pixel_verified_crop_cache.hpp
+        main/cpp/detector/matching/text/ocr_svtr_dynamic.hpp
+        main/cpp/detector/matching/text/ocr_svtr_pack.hpp
         main/cpp/detector/matching/text/recognition/alphabet_recognizer.cpp
         main/cpp/detector/matching/text/recognition/alphabet_recognizer.hpp
         main/cpp/detector/matching/text/recognition/text_recognizer.cpp
@@ -70,6 +77,8 @@ add_library( # Sets the name of the library.
         main/cpp/detector/matching/text/text_matcher_debugger.hpp
         main/cpp/detector/matching/text/text_matching_result.cpp
         main/cpp/detector/matching/text/text_matching_result.hpp
+        main/cpp/detector/runtime/tile_wave_arena.hpp
+        main/cpp/detector/runtime/tile_wave_runtime.hpp
         main/cpp/jni/jni.hpp
         main/cpp/jni/jni_bitmap.cpp
         main/cpp/jni/jni_detection_result.cpp

@@ -62,7 +62,22 @@ namespace smartautoclicker {
         };
 
         /** Bounded cache of raw OCR results for repeated checks on the same frame and ROI. */
+        bool desiredCropCacheEnabled = false;
+        bool desiredFastProposerEnabled = false;
+        int desiredNumThreads = 0;
+        bool hasCustomCropBudget = false;
+        size_t desiredMaxEntries = 0;
+        size_t desiredMaxTotalBytes = 0;
+        size_t desiredMaxSingleCropBytes = 0;
         uint64_t cachedFrameId = 0;
+        const uint8_t* cachedFrameData = nullptr;
+        int cachedFrameWidth = 0;
+        int cachedFrameHeight = 0;
+        size_t cachedFrameStride = 0;
+        uint64_t cachedConfigGen = 0;
+        uint64_t ocrConfigGen = 1;
+        uint64_t ocrRoiCacheHits = 0;
+        uint64_t ocrRoiCacheMisses = 0;
         std::vector<OcrRoiCacheEntry> ocrRoiCache;
         static constexpr size_t kMaxOcrRoiCacheEntries = 16;
 
@@ -112,6 +127,21 @@ namespace smartautoclicker {
         /** Resets the matcher state for a new search. */
         void clearResults();
         [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
+
+        void setOcrRuntimeOptions(bool cropCacheEnabled, bool fastProposerEnabled);
+        void setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes);
+        void clearCaches();
+        void clearFrameRoiCache();
+        void setNumThreads(int threads);
+        void resetTelemetry();
+        [[nodiscard]] uint64_t getOcrRoiCacheHits() const { return ocrRoiCacheHits; }
+        [[nodiscard]] uint64_t getOcrRoiCacheMisses() const { return ocrRoiCacheMisses; }
+        [[nodiscard]] uint64_t getOcrCropCacheHits() const { return textRecognizer ? textRecognizer->getCropCacheHits() : 0; }
+        [[nodiscard]] uint64_t getOcrCropCacheMisses() const { return textRecognizer ? textRecognizer->getCropCacheMisses() : 0; }
+        [[nodiscard]] size_t getOcrCropCacheBytes() const { return textRecognizer ? textRecognizer->getCropCacheBytes() : 0; }
+        [[nodiscard]] uint64_t getDbNetCalls() const { return textLocator ? textLocator->getDbNetCalls() : 0; }
+        [[nodiscard]] uint64_t getFastProposerHits() const { return textLocator ? textLocator->getFastProposerHits() : 0; }
+        [[nodiscard]] uint64_t getSvtrCalls() const { return textRecognizer ? textRecognizer->getSvtrCalls() : 0; }
 
         /**
          * Initializes the underlying detector and recognizer.

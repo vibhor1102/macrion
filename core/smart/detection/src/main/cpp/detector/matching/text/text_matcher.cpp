@@ -35,6 +35,15 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
 
     auto locator = std::make_unique<TextDetector>();
     auto recognizer = std::make_unique<TextRecognizer>();
+    if (desiredNumThreads > 0) {
+        locator->setNumThreads(desiredNumThreads);
+        recognizer->setNumThreads(desiredNumThreads);
+    }
+    locator->setFastProposerEnabled(desiredFastProposerEnabled);
+    if (hasCustomCropBudget) {
+        recognizer->setCropCacheBudget(desiredMaxEntries, desiredMaxTotalBytes, desiredMaxSingleCropBytes);
+    }
+    recognizer->setCropCacheEnabled(desiredCropCacheEnabled);
     if (!locator->init(detectionModelPath) || !recognizer->init(recognitionModels)) return false;
 
     const auto latin = recognitionModels.find("LATIN");
@@ -42,8 +51,7 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
     textLocator.swap(locator);
     textRecognizer.swap(recognizer);
     defaultRecognitionModelId.swap(numberModel);
-    ocrRoiCache.clear();
-    cachedFrameId = 0;
+    clearCaches();
     return true;
 }
 
@@ -53,6 +61,65 @@ bool TextMatcher::isInitialized() const {
 
 void TextMatcher::clearResults() {
     currentMatchingResult.reset();
+}
+
+void TextMatcher::setOcrRuntimeOptions(bool cropCacheEnabled, bool fastProposerEnabled) {
+    bool changed = (desiredCropCacheEnabled != cropCacheEnabled) ||
+                   (desiredFastProposerEnabled != fastProposerEnabled);
+    desiredCropCacheEnabled = cropCacheEnabled;
+    desiredFastProposerEnabled = fastProposerEnabled;
+    if (textRecognizer && textRecognizer->isCropCacheEnabled() != cropCacheEnabled) {
+        textRecognizer->setCropCacheEnabled(cropCacheEnabled);
+        changed = true;
+    }
+    if (textLocator && textLocator->isFastProposerEnabled() != fastProposerEnabled) {
+        textLocator->setFastProposerEnabled(fastProposerEnabled);
+        changed = true;
+    }
+    if (changed) {
+        clearCaches();
+    }
+}
+
+void TextMatcher::setCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes) {
+    hasCustomCropBudget = true;
+    desiredMaxEntries = maxEntries;
+    desiredMaxTotalBytes = maxTotalBytes;
+    desiredMaxSingleCropBytes = maxSingleCropBytes;
+    if (textRecognizer) {
+        textRecognizer->setCropCacheBudget(maxEntries, maxTotalBytes, maxSingleCropBytes);
+    }
+    clearCaches();
+}
+
+void TextMatcher::clearCaches() {
+    clearFrameRoiCache();
+    ++ocrConfigGen;
+    if (textRecognizer) {
+        textRecognizer->clearCropCache();
+    }
+}
+
+void TextMatcher::clearFrameRoiCache() {
+    ocrRoiCache.clear();
+    cachedFrameId = 0;
+    cachedFrameData = nullptr;
+    cachedFrameWidth = 0;
+    cachedFrameHeight = 0;
+    cachedFrameStride = 0;
+}
+
+void TextMatcher::setNumThreads(int threads) {
+    desiredNumThreads = threads > 0 ? threads : 0;
+    if (textLocator) textLocator->setNumThreads(desiredNumThreads);
+    if (textRecognizer) textRecognizer->setNumThreads(desiredNumThreads);
+}
+
+void TextMatcher::resetTelemetry() {
+    ocrRoiCacheHits = 0;
+    ocrRoiCacheMisses = 0;
+    if (textLocator) textLocator->resetCounters();
+    if (textRecognizer) textRecognizer->resetCounters();
 }
 
 TextMatchingResult* TextMatcher::matchText(
@@ -239,16 +306,31 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const std::string& recognitionModelId
 ) {
     const uint64_t frameId = screenImage.getFrameId();
-    if (frameId != cachedFrameId) {
+    const cv::Mat& colorMat = screenImage.getColorMat();
+    const bool sameFrame =
+            frameId == cachedFrameId &&
+            colorMat.data == cachedFrameData &&
+            colorMat.cols == cachedFrameWidth &&
+            colorMat.rows == cachedFrameHeight &&
+            colorMat.step == cachedFrameStride &&
+            ocrConfigGen == cachedConfigGen;
+    if (!sameFrame) {
         ocrRoiCache.clear();
         cachedFrameId = frameId;
+        cachedFrameData = colorMat.data;
+        cachedFrameWidth = colorMat.cols;
+        cachedFrameHeight = colorMat.rows;
+        cachedFrameStride = colorMat.step;
+        cachedConfigGen = ocrConfigGen;
     } else {
         for (const auto& entry : ocrRoiCache) {
             if (entry.detectionArea == detectionArea && entry.recognitionModelId == recognitionModelId) {
+                ++ocrRoiCacheHits;
                 return entry.results;
             }
         }
     }
+    ++ocrRoiCacheMisses;
 
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);

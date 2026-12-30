@@ -22,6 +22,7 @@ import androidx.annotation.VisibleForTesting
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.TileWaveRuntimeMode
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -51,7 +52,7 @@ import kotlinx.coroutines.yield
 internal class ScenarioProcessor(
     private val processingTag: String,
     private val imageDetector: ImageDetector,
-    scalingManager: ScalingManager,
+    private val scalingManager: ScalingManager,
     randomize: Boolean,
     screenEvents: List<ScreenEvent>,
     triggerEvents: List<TriggerEvent>,
@@ -185,8 +186,26 @@ internal class ScenarioProcessor(
 
         try {
             if (frameGeneration == null) ensureScreenBitmapBound()
-            // Check all events
-            for (screenEvent in processingState.getScreenEvents()) {
+
+            // Opt-in MTWR single-JNI CSE batch path (strictly skipped in BASELINE, APPROX_FAST_VISION,
+            // when debug/progress listeners are attached, or when frameGeneration caching is active).
+            val tileWaveMode = imageDetector.getTileWaveMode()
+            val startIndex = if (
+                frameGeneration == null &&
+                progressListener == null &&
+                debugReportTimingListener == null &&
+                TileWaveScenarioBatch.isEligibleMode(tileWaveMode)
+            ) {
+                tryProcessScreenEventsWithTileWave(tileWaveMode)
+            } else {
+                0
+            }
+            if (startIndex < 0) return
+
+            val screenEvents = processingState.getScreenEvents().toList()
+            // Check remaining events via untouched baseline path.
+            for (idx in startIndex until screenEvents.size) {
+                val screenEvent = screenEvents[idx]
                 if (canDispatchGesture?.invoke() == false) break
 
                 // Enabled state of the event might have changed during the loop
@@ -226,6 +245,84 @@ internal class ScenarioProcessor(
             // Release the frame only if native detection actually bound it.
             if (boundFrame != null) imageDetector.releaseScreenBitmap(boundFrame)
         }
+    }
+
+    /**
+     * Attempts to evaluate all eligible screen events in a single MTWR batch crossing.
+     * Returns:
+     * - `-1` if all events were completely processed by the batch path (or stopped on `!keepDetecting` / failure).
+     * - `0` if the batch was ineligible/invalid/cancelled and the caller should fall back to baseline from index 0.
+     * - `> 0` if a fulfilled event with `keepDetecting == true` mutated state and remaining events starting at
+     *   that index should be evaluated freshly via the baseline path.
+     */
+    private suspend fun tryProcessScreenEventsWithTileWave(mode: TileWaveRuntimeMode): Int {
+        val screenEvents = processingState.getScreenEvents().toList()
+        val eligibleEvents = ArrayList<ScreenEvent>(screenEvents.size)
+        val eligibleOriginalIndices = ArrayList<Int>(screenEvents.size)
+        for (i in screenEvents.indices) {
+            val ev = screenEvents[i]
+            if (!processingState.isEventEnabled(ev.id)) continue
+            if (ev.conditions.isEmpty()) continue
+            if (processingState.isCooldownRunning(ev)) continue
+            eligibleEvents.add(ev)
+            eligibleOriginalIndices.add(i)
+        }
+        if (eligibleEvents.isEmpty()) return -1
+
+        val currentTsNs = elapsedRealtimeNanos()
+        val plan = TileWaveScenarioBatch.compileEligibleScreenEvents(
+            mode = mode,
+            eligibleEvents = eligibleEvents,
+            state = processingState,
+            imageDetector = imageDetector,
+            scalingManager = scalingManager,
+            currentTsNs = currentTsNs,
+        ) ?: return 0
+
+        currentCoroutineContext().ensureActive()
+        ensureScreenBitmapBound()
+        val batchResult = imageDetector.evaluateTileWaveBatch(
+            queries = plan.plannedBatch.canonicalQueries,
+            events = plan.plannedBatch.canonicalEvents,
+        ) ?: return 0
+
+        if (batchResult.eventStates.size != plan.events.size) return 0
+
+        currentCoroutineContext().ensureActive()
+
+        for (i in plan.events.indices) {
+            val entry = plan.events[i]
+            val screenEvent = entry.event
+            if (canDispatchGesture?.invoke() == false) return -1
+            if (!processingState.isEventEnabled(screenEvent.id)) continue
+            if (processingState.isCooldownRunning(screenEvent)) continue
+
+            val results = TileWaveScenarioBatch.buildEventConditionsResults(
+                entry = entry,
+                plan = plan,
+                batchResult = batchResult,
+                scalingManager = scalingManager,
+                state = processingState,
+                currentTsNs = currentTsNs,
+            ) ?: return eligibleOriginalIndices[i]
+
+            if (results.fulfilled == true) {
+                val executed = executeEventActions(screenEvent, results, emptyList(), null)
+                if (!executed) return -1
+                processingState.startCooldownIfNeeded(screenEvent)
+                val conditionIds = screenEvent.conditions.map { it.id }
+                processingState.invalidateConditionResults(conditionIds)
+                conditionsVerifier.invalidateScreenResults(conditionIds)
+                if (!screenEvent.keepDetecting) return -1
+                // Subsequent events in the same frame may observe side effects of actions executed above;
+                // hand off cleanly to fresh baseline evaluation.
+                return eligibleOriginalIndices[i] + 1
+            }
+
+            currentCoroutineContext().ensureActive()
+        }
+
+        return -1
     }
 
     private suspend fun executeEventActions(

@@ -95,6 +95,141 @@ class NativeDetector private constructor() : ImageDetector {
         clearPreparedTemplatesNative()
     }
 
+    override fun setTileWaveMode(mode: TileWaveRuntimeMode) {
+        if (isClosed || nativePtr == 0L) return
+        setTileWaveModeNative(mode.nativeValue)
+    }
+
+    override fun getTileWaveMode(): TileWaveRuntimeMode {
+        if (isClosed || nativePtr == 0L) return TileWaveRuntimeMode.BASELINE
+        val raw = getTileWaveModeNative()
+        return TileWaveRuntimeMode.entries.firstOrNull { it.nativeValue == raw } ?: TileWaveRuntimeMode.BASELINE
+    }
+
+    override fun clearTileWaveCache() {
+        if (isClosed || nativePtr == 0L) return
+        clearTileWaveCacheNative()
+    }
+
+    override fun cancelTileWave() {
+        if (isClosed || nativePtr == 0L) return
+        cancelTileWaveNative()
+    }
+
+    override fun resetTileWaveCancel() {
+        if (isClosed || nativePtr == 0L) return
+        resetTileWaveCancelNative()
+    }
+
+    override fun getTileWaveRetainedBytes(): Long {
+        if (isClosed || nativePtr == 0L) return 0L
+        return getTileWaveRetainedBytesNative()
+    }
+
+    override fun evaluateTileWaveBatch(
+        queries: List<TileWaveQuerySpec>,
+        events: List<TileWaveEventSpec>,
+    ): TileWaveBatchResult? {
+        if (isClosed || nativePtr == 0L || queries.isEmpty() || events.isEmpty()) return null
+
+        val queryCount = queries.size
+        val queryTypes = IntArray(queryCount)
+        val targetKeys = Array(queryCount) { "" }
+        val targetDigests = LongArray(queryCount)
+        val targetRgbs = IntArray(queryCount)
+        val rois = IntArray(queryCount * 4)
+        val thresholds = IntArray(queryCount)
+        val targetWidths = IntArray(queryCount)
+        val targetHeights = IntArray(queryCount)
+        val decisionOnlyFlags = BooleanArray(queryCount)
+        val marginPxs = IntArray(queryCount)
+
+        for (i in 0 until queryCount) {
+            val q = queries[i]
+            queryTypes[i] = q.type.nativeValue
+            targetKeys[i] = q.targetKey
+            targetDigests[i] = q.targetDigest
+            targetRgbs[i] = if (q.type == TileWaveQueryType.COLOR) q.targetDigest.toInt() else 0
+            rois[i * 4 + 0] = q.roiLeft
+            rois[i * 4 + 1] = q.roiTop
+            rois[i * 4 + 2] = q.roiWidth
+            rois[i * 4 + 3] = q.roiHeight
+            thresholds[i] = q.threshold
+            targetWidths[i] = q.targetWidth
+            targetHeights[i] = q.targetHeight
+            decisionOnlyFlags[i] = (q.contract == TileWaveSlotContract.DECISION_ONLY)
+            marginPxs[i] = q.marginPx
+        }
+
+        val eventCount = events.size
+        val eventOps = IntArray(eventCount)
+        val eventOffsets = IntArray(eventCount + 1)
+        val eventRequireAll = BooleanArray(eventCount)
+        var totalConds = 0
+        for (i in 0 until eventCount) {
+            eventOffsets[i] = totalConds
+            totalConds += events[i].conditions.size
+            eventOps[i] = if (events[i].isAnd) 0 else 1
+            eventRequireAll[i] = events[i].requireAllConditions
+        }
+        eventOffsets[eventCount] = totalConds
+
+        val condQueryIndices = IntArray(totalConds)
+        val condNegatedFlags = BooleanArray(totalConds)
+        var cursor = 0
+        for (ev in events) {
+            for (ref in ev.conditions) {
+                condQueryIndices[cursor] = ref.queryIndex
+                condNegatedFlags[cursor] = ref.negated
+                cursor++
+            }
+        }
+
+        val packed = evaluateTileWaveBatchNative(
+            queryTypes = queryTypes,
+            targetKeys = targetKeys,
+            targetDigests = targetDigests,
+            targetRgbs = targetRgbs,
+            rois = rois,
+            thresholds = thresholds,
+            targetWidths = targetWidths,
+            targetHeights = targetHeights,
+            decisionOnlyFlags = decisionOnlyFlags,
+            marginPxs = marginPxs,
+            eventOps = eventOps,
+            eventOffsets = eventOffsets,
+            eventRequireAll = eventRequireAll,
+            condQueryIndices = condQueryIndices,
+            condNegatedFlags = condNegatedFlags,
+        ) ?: return null
+
+        val expectedSize = eventCount + queryCount * 10
+        if (packed.size != expectedSize) return null
+
+        val eventStates = List(eventCount) { i ->
+            val raw = packed[i].toInt()
+            TileWaveEventState.entries.firstOrNull { it.nativeValue == raw } ?: TileWaveEventState.UNDECIDED
+        }
+        val queryResults = List(queryCount) { i ->
+            val base = eventCount + i * 10
+            val valid = packed[base + 0] > 0.5
+            val detected = packed[base + 1] > 0.5
+            val hasParsedNumber = packed[base + 9] > 0.5
+            TileWaveQueryResult(
+                valid = valid,
+                detected = detected,
+                confidence = packed[base + 2],
+                diff = packed[base + 3],
+                centerX = packed[base + 4].toInt(),
+                centerY = packed[base + 5].toInt(),
+                width = packed[base + 6].toInt(),
+                height = packed[base + 7].toInt(),
+                parsedNumber = if (hasParsedNumber) packed[base + 8] else null,
+            )
+        }
+        return TileWaveBatchResult(eventStates = eventStates, queryResults = queryResults)
+    }
+
     override fun detectPreparedImage(
         cacheKey: String,
         conditionWidth: Int,
@@ -395,6 +530,36 @@ class NativeDetector private constructor() : ImageDetector {
     private external fun setTemplateCacheMaxBytesNative(maxBytes: Long)
 
     private external fun clearPreparedTemplatesNative()
+
+    private external fun setTileWaveModeNative(mode: Int)
+
+    private external fun getTileWaveModeNative(): Int
+
+    private external fun clearTileWaveCacheNative()
+
+    private external fun cancelTileWaveNative()
+
+    private external fun resetTileWaveCancelNative()
+
+    private external fun getTileWaveRetainedBytesNative(): Long
+
+    private external fun evaluateTileWaveBatchNative(
+        queryTypes: IntArray,
+        targetKeys: Array<String>,
+        targetDigests: LongArray,
+        targetRgbs: IntArray,
+        rois: IntArray,
+        thresholds: IntArray,
+        targetWidths: IntArray,
+        targetHeights: IntArray,
+        decisionOnlyFlags: BooleanArray,
+        marginPxs: IntArray,
+        eventOps: IntArray,
+        eventOffsets: IntArray,
+        eventRequireAll: BooleanArray,
+        condQueryIndices: IntArray,
+        condNegatedFlags: BooleanArray,
+    ): DoubleArray?
 
     private external fun detectPreparedImageNative(
         cacheKey: String,

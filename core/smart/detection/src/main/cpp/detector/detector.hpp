@@ -30,6 +30,7 @@
 #include "images/condition_image.hpp"
 #include "images/prepared_template_cache.hpp"
 #include "images/screen_image.hpp"
+#include "runtime/tile_wave_runtime.hpp"
 
 namespace smartautoclicker {
 
@@ -44,12 +45,34 @@ namespace smartautoclicker {
         std::unique_ptr<TemplateMatcher> templateMatcher = std::make_unique<TemplateMatcher>();
         std::unique_ptr<TextMatcher> textMatcher = std::make_unique<TextMatcher>();
 
+        TileWaveMode tileWaveMode = TileWaveMode::Baseline;
+        TileWaveArena tileWaveArena{};
+        CancelToken tileWaveCancelToken{};
+
     public:
 
         Detector() = default;
 
+        void setTileWaveMode(TileWaveMode mode);
+        [[nodiscard]] TileWaveMode getTileWaveMode() const { return tileWaveMode; }
+        void clearTileWaveCache();
+        void cancelTileWave();
+        void resetTileWaveCancel();
+        void setOcrNumThreads(int threads);
+        void setOcrCropCacheBudget(size_t maxEntries, size_t maxTotalBytes, size_t maxSingleCropBytes);
+        void resetOcrTelemetry();
+        [[nodiscard]] const TextMatcher* getTextMatcher() const { return textMatcher.get(); }
+        [[nodiscard]] size_t getTileWaveRetainedBytes() const { return tileWaveArena.retainedTileBytes(); }
+        bool evaluateTileWaveBatch(
+                const std::vector<WaveQueryDescriptor>& queries,
+                const std::vector<WaveEventDescriptor>& events,
+                std::vector<WaveOutcomeRecord>& outResults,
+                std::vector<WaveEventState>& outEventStates,
+                TileWaveMetrics& outMetrics);
+
         bool loadModels(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels);
         void setScreenImage(std::unique_ptr<cv::Mat> screenColorMat, const char* metricsTag);
+        void releaseScreenImage();
 
         void setTemplateCacheMaxBytes(size_t maxBytes);
         void clearPreparedTemplates();
