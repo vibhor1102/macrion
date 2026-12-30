@@ -96,8 +96,8 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
     }
 
     fun loadNormalizedScenario(file: File, archiveName: String): Boolean {
-        val backup = file.inputStream().use {
-            serializer.deserialize(it, BackupArchiveFormat.MACRION_NATIVE)
+        val backup = java.io.BufferedInputStream(file.inputStream(), 64 * 1024).use {
+            serializer.deserializeNormalized(it)
         }
         if (backup == null) {
             Log.w(TAG, "Can't deserialize $archiveName")

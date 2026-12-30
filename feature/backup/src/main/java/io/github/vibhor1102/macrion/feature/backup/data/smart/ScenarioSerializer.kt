@@ -21,6 +21,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.extensions.getInt
 import io.github.vibhor1102.macrion.core.base.extensions.getJsonObject
 import io.github.vibhor1102.macrion.core.base.extensions.getString
+import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.core.database.serialization.DeserializerFactory
 import io.github.vibhor1102.macrion.core.database.entity.normalizeUserEnteredNames
 import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
@@ -98,6 +99,21 @@ internal class ScenarioSerializer : ScenarioBackupSerializer<ScenarioBackup> {
             screenHeight = jsonBackup.getInt("screenHeight") ?: 0,
             scenario = scenario,
         )
+    }
+
+    /**
+     * Streaming single-pass decode for already-audited normalized native JSON (skips the
+     * intermediate JsonObject DOM tree, redundant schema walk, and legacy DeserializerFactory).
+     */
+    override fun deserializeNormalized(jsonStream: InputStream): ScenarioBackup? {
+        val backup = Json.decodeFromStream<ScenarioBackup>(jsonStream)
+        if (backup.format != MACRION_FORMAT_NAME || backup.version != DATABASE_VERSION) {
+            throw MalformedBackupArchiveException()
+        }
+        val normalized = backup.scenario
+            .withRestoredInternalPaths(BackupArchiveFormat.MACRION_NATIVE)
+            .normalizeUserEnteredNames()
+        return backup.copy(scenario = normalized)
     }
 }
 

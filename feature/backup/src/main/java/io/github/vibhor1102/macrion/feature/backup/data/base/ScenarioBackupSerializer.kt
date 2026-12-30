@@ -38,4 +38,11 @@ internal interface ScenarioBackupSerializer<T> {
      * @return the scenario backup deserialized from the json.
      */
     fun deserialize(jsonStream: InputStream, format: BackupArchiveFormat): T?
+
+    /**
+     * Fast streaming deserialization for already-audited, normalized native scenario JSON
+     * produced by BackupImportPreparer. Defaults to [deserialize].
+     */
+    fun deserializeNormalized(jsonStream: InputStream): T? =
+        deserialize(jsonStream, BackupArchiveFormat.MACRION_NATIVE)
 }
