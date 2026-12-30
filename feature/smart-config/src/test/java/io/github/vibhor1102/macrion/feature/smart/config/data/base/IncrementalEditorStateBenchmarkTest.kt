@@ -25,10 +25,14 @@ import io.github.vibhor1102.macrion.core.base.interfaces.Completable
 import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.OR
+import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.smart.config.data.CountersEditor
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
@@ -252,6 +256,243 @@ class IncrementalEditorStateBenchmarkTest {
         assertEquals(baseline, incremental)
     }
 
+    @Test
+    fun `duplicate IDs are replaced consistently in replaceItems and buildAllItemList`() = runBlocking {
+        val dupId = Identifier(databaseId = 7L)
+        val otherId = Identifier(databaseId = 8L)
+
+        fun runDupScenario(enabled: Boolean): Pair<List<String>, List<String>> = runBlocking {
+            EditorReactiveOptimizations.incrementalEditorStateEnabled = enabled
+            val first = CountedItem(dupId, "orig_1", emptyList())
+            val other = CountedItem(otherId, "other", emptyList())
+            val second = CountedItem(dupId, "orig_2", emptyList())
+            val editor = ListEditor<CountedItem, String>(parentItem = MutableStateFlow("p"))
+            editor.startEdition(listOf(first, other, second))
+
+            editor.replaceItems(listOf(first.copy(name = "replaced")))
+            val afterReplace = editor.editedList.value!!.map { it.name }
+
+            editor.startItemEdition(first)
+            editor.updateEditedItem(first.copy(name = "draft_all"))
+            val allAfterDraft = editor.getAllEditedItems().map { it.name }
+            afterReplace to allAfterDraft
+        }
+
+        assertEquals(runDupScenario(enabled = false), runDupScenario(enabled = true))
+    }
+
+    @Test
+    fun `helpers ReplacingListView mapIndexedIfChanged and isSortedByPriority behave identically`() {
+        val backing = listOf("a", "b", "c")
+        val view = ReplacingListView(backing, replaceIndex = 1, replacement = "B")
+        assertEquals(3, view.size)
+        assertEquals("a", view[0])
+        assertEquals("B", view[1])
+        assertEquals("c", view[2])
+        assertEquals(listOf("a", "B", "c"), view)
+        assertEquals(listOf("a", "B", "c").hashCode(), view.hashCode())
+        assertEquals(listOf("a", "B", "c"), view.iterator().asSequence().toList())
+
+        val outOfBoundsLow = runCatching { view[-1] }
+        val outOfBoundsHigh = runCatching { view[3] }
+        assertTrue(outOfBoundsLow.exceptionOrNull() is IndexOutOfBoundsException)
+        assertTrue(outOfBoundsHigh.exceptionOrNull() is IndexOutOfBoundsException)
+
+        val unchanged = backing.mapIndexedIfChanged { _, item -> item }
+        assertTrue("Expected identity reuse when unchanged", unchanged === backing)
+        val changed = backing.mapIndexedIfChanged { index, item -> if (index == 1) "B" else item }
+        assertEquals(listOf("a", "B", "c"), changed)
+        assertEquals(listOf("a", "b", "c"), backing)
+
+        val scenarioId = Identifier(databaseId = 100L)
+        fun ev(id: Long, priority: Int) = ScreenEvent(
+            id = Identifier(databaseId = id),
+            scenarioId = scenarioId,
+            name = "E$id",
+            conditionOperator = AND,
+            priority = priority,
+            enabledOnStart = true,
+            conditions = emptyList(),
+            actions = emptyList(),
+            keepDetecting = false,
+            cooldownMs = 0L,
+        )
+        assertTrue(emptyList<ScreenEvent>().isSortedByPriority())
+        assertTrue(listOf(ev(1L, 0)).isSortedByPriority())
+        assertTrue(listOf(ev(1L, 0), ev(2L, 0), ev(3L, 2)).isSortedByPriority())
+        assertFalse(listOf(ev(1L, 2), ev(2L, 1)).isSortedByPriority())
+    }
+
+    @Test
+    fun `tracker preserves earlier validity snapshot immutability and handles null and flag toggles`() = runBlocking {
+        val a = CountedItem(Identifier(databaseId = 1L), "A", emptyList(), valid = true)
+        val b = CountedItem(Identifier(databaseId = 2L), "B", emptyList(), valid = true)
+        val tracker = IncrementalListStateTracker<CountedItem, Unit>(
+            canBeEmpty = false,
+            itemCanBeSaved = { item, _ -> item?.isComplete() ?: false },
+            parentAffectsValidity = { _, _ -> false },
+        )
+
+        val refNullEmpty = tracker.compute(ref = null, edit = emptyList(), parent = Unit)
+        assertFalse(refNullEmpty.hasChanged)
+        assertFalse(refNullEmpty.canBeSaved)
+
+        val refNullNonEmpty = tracker.compute(ref = null, edit = listOf(a), parent = Unit)
+        assertFalse(refNullNonEmpty.hasChanged)
+        assertTrue(refNullNonEmpty.canBeSaved)
+
+        val editNull = tracker.compute(ref = listOf(a), edit = null, parent = Unit)
+        assertFalse(editNull.hasChanged)
+        assertFalse(editNull.canBeSaved)
+
+        val s1 = tracker.compute(ref = listOf(a, b), edit = listOf(a, b), parent = Unit)
+        val snapshot1 = s1.itemValidity
+        assertEquals(listOf(true, true), snapshot1)
+
+        val s2 = tracker.compute(ref = listOf(a, b), edit = listOf(a, b.copy(valid = false)), parent = Unit)
+        assertEquals(listOf(true, false), s2.itemValidity)
+        // Copy-on-write invariant: earlier emitted snapshot must not mutate.
+        assertEquals(listOf(true, true), snapshot1)
+
+        // Toggle mid-session false -> true -> false and verify stopEdition parity.
+        val editor = ListEditor<CountedItem, String>(parentItem = MutableStateFlow("p"))
+        EditorReactiveOptimizations.incrementalEditorStateEnabled = false
+        editor.startEdition(listOf(a, b))
+        assertFalse(editor.listState.first().hasChanged)
+        EditorReactiveOptimizations.incrementalEditorStateEnabled = true
+        editor.updateList(listOf(a, b.copy(name = "B2")))
+        assertTrue(editor.listState.first().hasChanged)
+        EditorReactiveOptimizations.incrementalEditorStateEnabled = false
+        assertTrue(editor.listState.first().hasChanged)
+        editor.stopEdition()
+        assertFalse(editor.listState.first().hasChanged)
+        assertFalse(editor.listState.first().canBeSaved)
+    }
+
+    @Test
+    fun `action validity detects condition ID replacement changeCounter conditionPosition and splitAction`() = runBlocking {
+        for (enabled in listOf(false, true)) {
+            EditorReactiveOptimizations.incrementalEditorStateEnabled = enabled
+            val scenario = buildScenario()
+            val c1Id = Identifier(databaseId = 10L)
+            val c2Id = Identifier(databaseId = 11L)
+            val eventId = Identifier(databaseId = 1L)
+            val c1 = ScreenCondition.Color(
+                id = c1Id,
+                eventId = eventId,
+                name = "C1",
+                priority = 0,
+                shouldBeDetected = true,
+                color = Color.RED,
+                detectionArea = Rect(0, 0, 50, 50),
+                threshold = 10,
+            )
+            val c2 = c1.copy(id = c2Id, name = "C2")
+            val counterCondPos = ChangeCounter(
+                id = Identifier(databaseId = 30L),
+                eventId = eventId,
+                name = "Store pos",
+                priority = 0,
+                counterName = "x",
+                operation = ChangeCounter.OperationType.SET,
+                operationValue = CounterOperationValue.ConditionPosition(
+                    conditionId = c1Id,
+                    coordinate = io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate.CENTER_X,
+                ),
+            )
+            val splitClick = SplitAction(
+                id = Identifier(databaseId = 31L),
+                eventId = eventId,
+                name = "Split",
+                priority = 1,
+                subActions = listOf(
+                    Click(
+                        id = Identifier(databaseId = 32L),
+                        eventId = eventId,
+                        name = "Sub1",
+                        priority = 0,
+                        pressDuration = 50L,
+                        positionType = Click.PositionType.ON_DETECTED_CONDITION,
+                        clickOnConditionId = c1Id,
+                    ),
+                    Click(
+                        id = Identifier(databaseId = 33L),
+                        eventId = eventId,
+                        name = "Sub2",
+                        priority = 1,
+                        pressDuration = 50L,
+                        positionType = Click.PositionType.USER_SELECTED,
+                        position = Point(10, 10),
+                    ),
+                ),
+            )
+            val event = ScreenEvent(
+                id = eventId,
+                scenarioId = scenario.id,
+                name = "E",
+                conditionOperator = AND,
+                priority = 0,
+                enabledOnStart = true,
+                conditions = listOf(c1),
+                actions = listOf(counterCondPos, splitClick),
+                keepDetecting = false,
+                cooldownMs = 0L,
+            )
+            val editor = ScenarioEditor()
+            editor.startEdition(scenario, listOf(event), emptyList(), emptyList())
+            editor.startEventEdition(event)
+            val actionsEditor = editor.currentEventEditor.value!!.actionsEditor
+            assertTrue("mode=$enabled initial valid", actionsEditor.listState.first().canBeSaved)
+
+            // Replace condition at same index with different ID: both ChangeCounter and SplitAction become invalid.
+            editor.updateEditedEvent(event.copy(conditions = listOf(c2)))
+            assertEquals("mode=$enabled", listOf(false, false), actionsEditor.listState.first().itemValidity)
+
+            // Restore c1: both become valid again.
+            editor.updateEditedEvent(event.copy(conditions = listOf(c1)))
+            assertEquals("mode=$enabled", listOf(true, true), actionsEditor.listState.first().itemValidity)
+        }
+    }
+
+    @Test
+    fun `concurrent collectors observe consistent state and empty-side allEditedEvents works`() = runBlocking {
+        EditorReactiveOptimizations.incrementalEditorStateEnabled = true
+        val scenario = buildScenario()
+        val events = buildScreenEvents(20, conditionsPerEvent = 2, actionsPerEvent = 2)
+        val editor = ScenarioEditor()
+        val state = EditionState(editor)
+        editor.startEdition(scenario, events, emptyList(), emptyList())
+        assertEquals(20, state.allEditedEventsFlow.first().size)
+
+        val trigger = TriggerEvent(
+            id = Identifier(databaseId = 999L),
+            scenarioId = scenario.id,
+            name = "T",
+            conditionOperator = AND,
+            enabledOnStart = true,
+            conditions = emptyList(),
+            actions = emptyList(),
+        )
+        editor.startEdition(scenario, emptyList(), listOf(trigger), emptyList())
+        assertEquals(1, state.allEditedEventsFlow.first().size)
+
+        val listEditor = ListEditor<CountedItem, String>(parentItem = MutableStateFlow("p"))
+        val items = List(10) { i -> CountedItem(Identifier(databaseId = i + 1L), "I$i", emptyList()) }
+        listEditor.startEdition(items)
+        var c1 = false
+        var c2 = false
+        val j1 = launch(start = CoroutineStart.UNDISPATCHED) { listEditor.listState.collect { c1 = it.hasChanged } }
+        val j2 = launch(start = CoroutineStart.UNDISPATCHED) { listEditor.listState.collect { c2 = it.hasChanged } }
+        try {
+            listEditor.updateList(ArrayList(items).apply { this[0] = this[0].copy(name = "Changed") })
+            repeat(3) { yield() }
+            assertTrue("c1=$c1 c2=$c2", c1 && c2)
+        } finally {
+            j1.cancel()
+            j2.cancel()
+        }
+    }
+
     // --- OPERATION-COUNT PROOF ---
 
     @Test
@@ -301,7 +542,7 @@ class IncrementalEditorStateBenchmarkTest {
         val (baseValid, baseEq) = runOpCount(enabled = false)
         val (incValid, incEq) = runOpCount(enabled = true)
         println(
-            "OPCOUNT list250_edits100: " +
+            "OPCOUNT worstcase_distinct_refs_list250_edits100: " +
                 "base_validity=$baseValid inc_validity=$incValid speedup_validity=${"%.1f".format(baseValid.toDouble() / incValid)}x " +
                 "base_equals=$baseEq inc_equals=$incEq speedup_equals=${"%.1f".format(baseEq.toDouble() / incEq)}x",
         )
@@ -316,13 +557,22 @@ class IncrementalEditorStateBenchmarkTest {
         val sizes = listOf(50, 120, 250, 500)
         val runs = 5
 
-        // Workload 1: Persistent collector (mirrors Android viewModelScope / Compose collectAsStateWithLifecycle).
-        // Distinct structurally-equal initial edit list mirrors reopen/clone where ref[i] !== edit[i].
-        println("=== WORKLOAD: Persistent-collector ListEditor single-item edits (200 edits, median of $runs) ===")
+        // Workload 1A: Realistic production startEdition() shared-reference ListEditor single-item edits (200 edits).
+        // Untouched slots satisfy ref[i] === edit[i] just like real editing after opening a scenario.
+        println("=== WORKLOAD: Realistic shared-refs ListEditor single-item edits (200 edits, median of $runs) ===")
         for (n in sizes) {
-            val base = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = false) }
-            val inc = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = true) }
-            printBench("persistent_list_edit_N$n", base, inc)
+            val base = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = false, distinctInitialRefs = false) }
+            val inc = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = true, distinctInitialRefs = false) }
+            printBench("shared_refs_list_edit_N$n", base, inc)
+        }
+
+        // Workload 1B: Worst-case deserialized/distinct-refs ListEditor single-item edits (200 edits).
+        // Ref and edit contain distinct structurally-equal instances so baseline List.equals cannot short-circuit on ===.
+        println("=== WORKLOAD: Worst-case distinct-refs ListEditor single-item edits (200 edits, median of $runs) ===")
+        for (n in sizes) {
+            val base = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = false, distinctInitialRefs = true) }
+            val inc = measureMedian(runs) { runPersistentListEditBurst(n, 200, enabled = true, distinctInitialRefs = true) }
+            printBench("worstcase_distinct_refs_list_edit_N$n", base, inc)
         }
 
         // Workload 2: Persistent-collector ScenarioEditor nested condition edits (200 edits).
@@ -356,31 +606,36 @@ class IncrementalEditorStateBenchmarkTest {
     }
 
     private inline fun measureMedian(runs: Int, block: () -> Unit): BenchSample {
-        // Warmup
+        // Two warmups stabilize JIT/coroutine paths before sampling.
+        block()
         block()
         val bean = ManagementFactory.getThreadMXBean() as? ThreadMXBean
         val tid = Thread.currentThread().id
-        val times = DoubleArray(runs)
-        val allocs = DoubleArray(runs)
-        for (r in 0 until runs) {
+        val samples = MutableList(runs) {
             val a0 = bean?.getThreadAllocatedBytes(tid) ?: 0L
             val t0 = System.nanoTime()
             block()
             val t1 = System.nanoTime()
             val a1 = bean?.getThreadAllocatedBytes(tid) ?: 0L
-            times[r] = (t1 - t0) / 1_000_000.0
-            allocs[r] = (a1 - a0) / 1024.0
+            BenchSample((t1 - t0) / 1_000_000.0, (a1 - a0) / 1024.0)
         }
-        times.sort()
-        allocs.sort()
-        return BenchSample(times[runs / 2], allocs[runs / 2])
+        samples.sortBy { it.durationMs }
+        return samples[runs / 2]
     }
 
-    private fun runPersistentListEditBurst(size: Int, edits: Int, enabled: Boolean) = runBlocking {
+    private fun runPersistentListEditBurst(
+        size: Int,
+        edits: Int,
+        enabled: Boolean,
+        distinctInitialRefs: Boolean,
+    ) = runBlocking {
         EditorReactiveOptimizations.incrementalEditorStateEnabled = enabled
         val refEvents = buildScreenEvents(size, conditionsPerEvent = 5, actionsPerEvent = 5)
-        // Distinct structurally-equal instances so baseline List.equals cannot short-circuit on ===.
-        val initialEdit = buildScreenEvents(size, conditionsPerEvent = 5, actionsPerEvent = 5)
+        val initialEdit = if (distinctInitialRefs) {
+            buildScreenEvents(size, conditionsPerEvent = 5, actionsPerEvent = 5)
+        } else {
+            refEvents
+        }
         val parent = MutableStateFlow<Scenario?>(buildScenario())
         val editor = ListEditor<ScreenEvent, Scenario>(
             parentItem = parent,
@@ -388,7 +643,7 @@ class IncrementalEditorStateBenchmarkTest {
             parentAffectsValidity = { _, _ -> false },
         )
         editor.startEdition(refEvents)
-        editor.updateList(initialEdit)
+        if (distinctInitialRefs) editor.updateList(initialEdit)
 
         var lastStateHasChanged = false
         var lastStateCanBeSaved = false

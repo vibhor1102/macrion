@@ -196,11 +196,26 @@ internal open class ListEditor<Item , Parent>(
         val current = _editedList.value ?: return
         if (EditorReactiveOptimizations.incrementalEditorStateEnabled && updated.size == 1) {
             val replacement = updated[0]
-            val index = current.indexOfFirst { it.id == replacement.id }
-            if (index < 0) return
-            val existing = current[index]
-            if (existing === replacement || existing == replacement) return
-            val newList = ArrayList(current).apply { set(index, replacement) }
+            val targetId = replacement.id
+            var matchCount = 0
+            var firstMatchIndex = -1
+            for (i in current.indices) {
+                if (current[i].id == targetId) {
+                    matchCount++
+                    if (firstMatchIndex < 0) firstMatchIndex = i
+                }
+            }
+            if (matchCount == 0) return
+            if (matchCount == 1) {
+                val existing = current[firstMatchIndex]
+                if (existing === replacement || existing == replacement) return
+                val newList = ArrayList(current).apply { set(firstMatchIndex, replacement) }
+                _editedList.value = newList
+                onListUpdated?.invoke(newList)
+                return
+            }
+            val newList = current.mapIndexedIfChanged { _, item -> if (item.id == targetId) replacement else item }
+            if (newList === current || newList == current) return
             _editedList.value = newList
             onListUpdated?.invoke(newList)
             return
@@ -223,16 +238,27 @@ internal open class ListEditor<Item , Parent>(
         if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
             val items = editedList ?: emptyList()
             if (editedItem == null) return items
+            var matchCount = 0
+            var firstMatchIndex = -1
+            var allMatchesIdentical = true
             for (i in items.indices) {
                 val existing = items[i]
                 if (existing.id == editedItem.id) {
-                    if (existing === editedItem) return items
-                    return ReplacingListView(items, i, editedItem)
+                    matchCount++
+                    if (firstMatchIndex < 0) firstMatchIndex = i
+                    if (existing !== editedItem) allMatchesIdentical = false
                 }
             }
-            return ArrayList<Item>(items.size + 1).apply {
-                addAll(items)
-                add(editedItem)
+            return when {
+                matchCount == 0 -> ArrayList<Item>(items.size + 1).apply {
+                    addAll(items)
+                    add(editedItem)
+                }
+                allMatchesIdentical -> items
+                matchCount == 1 -> ReplacingListView(items, firstMatchIndex, editedItem)
+                else -> items.mapIndexedIfChanged { _, existing ->
+                    if (existing.id == editedItem.id) editedItem else existing
+                }
             }
         }
         return buildList {

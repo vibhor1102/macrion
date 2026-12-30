@@ -184,12 +184,12 @@ internal class ScenarioEditor {
         val after = getScreenEvents()
         val layout = reconcileEventLayout(before, scenario.folders, after)
         if (EditorReactiveOptimizations.incrementalEditorStateEnabled) {
-            if (layout.events !== after) {
-                val samePriorities = layout.events.size == after.size &&
-                    layout.events.indices.all { i -> layout.events[i] === after[i] }
-                if (!samePriorities && layout.events != after) {
-                    imageEventsEditor.updateList(layout.events)
-                }
+            val sameNormalizedElements = layout.events === after &&
+                layout.events.indices.all { i -> layout.events[i].priority == i }
+            val sameElementsByRef = layout.events.size == after.size &&
+                layout.events.indices.all { i -> layout.events[i] === after[i] && layout.events[i].priority == i }
+            if (!sameNormalizedElements && !sameElementsByRef) {
+                imageEventsEditor.updateList(layout.events)
             }
             if (layout.folders != scenario.folders) {
                 _editedScenario.value = scenario.copy(folders = layout.folders)

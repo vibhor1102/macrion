@@ -65,20 +65,17 @@ internal class IncrementalListStateTracker<Item, Parent>(
         }
 
         if (ref == null || edit == null) {
-            val state = EditedListState(
-                value = edit,
+            if (edit != null) {
+                return computeFresh(ref = null, edit = edit, parent = parent)
+            }
+            val state = EditedListState<Item>(
+                value = null,
                 itemValidity = emptyList(),
                 hasChanged = false,
                 canBeSaved = false,
             )
-            // When edit is non-null but ref is null, match baseline validity calculation exactly.
-            val computed = if (edit != null) {
-                computeFresh(ref = null, edit = edit, parent = parent)
-            } else {
-                storeSnapshot(ref, edit = null, parent, state, emptyList(), EMPTY_BOOLEANS, 0, 0)
-                state
-            }
-            return computed
+            storeSnapshot(ref, edit = null, parent, state, emptyList(), EMPTY_BOOLEANS, 0, 0)
+            return state
         }
 
         if (edit.isEmpty()) {
@@ -342,7 +339,8 @@ internal fun <T : Prioritizable> List<T>.isSortedByPriority(): Boolean {
  * O(1)-allocation immutable list view that substitutes a single element at [replaceIndex].
  *
  * Avoids copying an entire N-element [ArrayList] on every keystroke or slider tick while editing
- * a single event or condition inside a large scenario.
+ * a single event or condition inside a large scenario. Callers must not mutate [backing] after
+ * constructing this view.
  */
 internal class ReplacingListView<T>(
     private val backing: List<T>,
