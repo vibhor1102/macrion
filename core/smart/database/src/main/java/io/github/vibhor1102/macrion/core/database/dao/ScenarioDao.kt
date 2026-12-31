@@ -26,7 +26,9 @@ import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.SCENARIO_USAGE_TABLE
 
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
+import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewEventProjection
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
@@ -44,6 +46,84 @@ interface ScenarioDao {
     @Transaction
     @Query("SELECT * FROM scenario_table ORDER BY name ASC")
     fun getScenarioOverviews(): Flow<List<ScenarioOverviewRow>>
+
+    @Query(
+        """
+        SELECT
+            e.scenario_id AS scenario_id,
+            e.id AS event_id,
+            e.name AS event_name,
+            e.type AS event_type,
+            e.priority AS event_priority,
+            (SELECT COUNT(*) FROM action_table a WHERE a.eventId = e.id) AS action_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT COUNT(*) FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                )
+                ELSE 0
+            END AS screen_condition_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT c.id FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                    ORDER BY c.priority ASC, c.id ASC
+                    LIMIT 1
+                )
+                ELSE NULL
+            END AS first_screen_condition_id
+        FROM $EVENT_TABLE e
+        ORDER BY e.scenario_id ASC, e.priority ASC, e.id ASC
+        """
+    )
+    suspend fun getScenarioOverviewEventProjections(): List<ScenarioOverviewEventProjection>
+
+    @Query("SELECT * FROM $CONDITION_TABLE WHERE id IN (:conditionIds)")
+    suspend fun getConditionsByIds(conditionIds: List<Long>): List<ConditionEntity>
+
+    @Query("SELECT COUNT(*) FROM scenario_table")
+    fun observeScenarioCount(): Flow<Int>
+
+    @Query(
+        """
+        SELECT
+            e.scenario_id AS scenario_id,
+            e.id AS event_id,
+            e.name AS event_name,
+            e.type AS event_type,
+            e.priority AS event_priority,
+            (SELECT COUNT(*) FROM action_table a WHERE a.eventId = e.id) AS action_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT COUNT(*) FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                )
+                ELSE 0
+            END AS screen_condition_count,
+            CASE
+                WHEN e.type = 'IMAGE_EVENT' THEN (
+                    SELECT c.id FROM condition_table c
+                    WHERE c.eventId = e.id
+                      AND c.type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_TEXT_DETECTED', 'ON_NUMBER_DETECTED')
+                    ORDER BY c.priority ASC, c.id ASC
+                    LIMIT 1
+                )
+                ELSE NULL
+            END AS first_screen_condition_id
+        FROM $EVENT_TABLE e
+        ORDER BY e.scenario_id ASC, e.priority ASC, e.id ASC
+        """
+    )
+    fun observeScenarioOverviewEventProjections(): Flow<List<ScenarioOverviewEventProjection>>
+
+    @Query("SELECT * FROM scenario_table ORDER BY name ASC")
+    suspend fun getAllScenarioEntities(): List<ScenarioEntity>
+
+    @Query("SELECT * FROM $SCENARIO_USAGE_TABLE")
+    suspend fun getAllScenarioStats(): List<ScenarioStatsEntity>
 
     @Transaction
     @Query("$SELECT_SCENARIO_SUMMARY WHERE scenario.id = :scenarioId")
